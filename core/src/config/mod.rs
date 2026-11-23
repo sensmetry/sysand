@@ -30,6 +30,10 @@ pub struct ConfigProject {
 }
 
 #[derive(Clone, Eq, Debug, Deserialize, Ord, PartialEq, PartialOrd, Serialize)]
+// Serde reports any error raised inside a variant of an untagged enum as
+// `data did not match any variant`, so the local paths are validated after
+// deserialization, which keeps the specific error. Do not move that check
+// into `deserialize_with`.
 #[serde(untagged)]
 pub enum OverrideSource {
     // Path must be a Unix path relative to workspace root

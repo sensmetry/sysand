@@ -398,6 +398,16 @@ impl ReadEnvironment for LocalDirectoryEnvironment {
         Ok(uris.into_iter().map(|uri| Ok(uri.to_owned())).collect())
     }
 
+    fn has<S: AsRef<str>>(&self, uri: S) -> Result<bool, Self::ReadError> {
+        let uri = uri.as_ref();
+        Ok(self.metadata.projects.iter().any(|project| {
+            project
+                .identifiers
+                .first()
+                .is_some_and(|first| first == uri)
+        }))
+    }
+
     type VersionIter = Vec<Result<String, LocalReadError>>;
 
     fn versions<S: AsRef<str>>(&self, uri: S) -> Result<Self::VersionIter, Self::ReadError> {

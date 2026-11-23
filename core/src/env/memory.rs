@@ -375,6 +375,10 @@ impl<Project: ProjectRead + Clone + Debug> ReadEnvironment for MemoryStorageEnvi
         Ok(uri_vec)
     }
 
+    fn has<S: AsRef<str>>(&self, uri: S) -> Result<bool, Self::ReadError> {
+        Ok(self.projects.contains_key(uri.as_ref()))
+    }
+
     type VersionIter = Vec<Result<String, Self::ReadError>>;
 
     fn versions<S: AsRef<str>>(&self, uri: S) -> Result<Self::VersionIter, Self::ReadError> {

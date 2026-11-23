@@ -324,6 +324,10 @@ impl<Policy: HTTPAuthentication> ReadEnvironmentAsync for IndexEnvironmentAsync<
         Ok(futures::stream::iter(items))
     }
 
+    async fn has_async<S: AsRef<str>>(&self, uri: S) -> Result<bool, Self::ReadError> {
+        super::has_by_scan_async(self, uri.as_ref()).await
+    }
+
     type VersionStream = ResultStream<String>;
 
     async fn versions_async<S: AsRef<str>>(

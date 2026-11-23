@@ -217,6 +217,16 @@ impl<Policy: HTTPAuthentication> ReadEnvironmentAsync for AnyIndexEnvironment<Po
         })
     }
 
+    async fn has_async<S: AsRef<str>>(&self, uri: S) -> Result<bool, Self::ReadError> {
+        Ok(match self {
+            Self::Remote(env) => env.has_async(uri).await.map_err(AnyIndexError::Remote)?,
+            Self::Filesystem(env) => env
+                .has_async(uri)
+                .await
+                .map_err(AnyIndexError::Filesystem)?,
+        })
+    }
+
     type VersionStream = Either<
         RemoteStream<<IndexEnvironmentAsync<Policy> as ReadEnvironmentAsync>::VersionStream>,
         FilesystemStream<<LocalIndexEnvironment as ReadEnvironmentAsync>::VersionStream>,

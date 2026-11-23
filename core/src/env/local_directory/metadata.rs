@@ -41,6 +41,9 @@ const MIGRATIONS: &[Migration<EnvProject>] = &[Migration {
 #[derive(Debug, Deserialize, Clone)]
 pub(super) struct EnvMetadata {
     pub version: String,
+    // TODO: how to support multiple versions of the same project? It would be
+    // nice if identifiers did not alias across any projects, including
+    // different versions of the same one. Consider the Cargo approach.
     #[serde(rename = "project", default)]
     pub projects: Vec<EnvProject>,
 }

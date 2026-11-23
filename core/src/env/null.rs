@@ -45,6 +45,10 @@ impl<Pr: ProjectRead + Debug> ReadEnvironment for NullEnvironment<Pr> {
         Ok(empty())
     }
 
+    fn has<S: AsRef<str>>(&self, _uri: S) -> Result<bool, Self::ReadError> {
+        Ok(false)
+    }
+
     type VersionIter = Empty<Result<String, EmptyEnvironmentError>>;
 
     fn versions<S: AsRef<str>>(&self, _uri: S) -> Result<Self::VersionIter, Self::ReadError> {

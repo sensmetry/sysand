@@ -102,6 +102,10 @@ impl ReadEnvironment for LocalBrowserStorageEnvironment {
         Ok(entries.lines().map(|s| Ok(s.to_owned())).collect())
     }
 
+    fn has<S: AsRef<str>>(&self, uri: S) -> Result<bool, Self::ReadError> {
+        sysand_core::env::has_by_scan(self, uri.as_ref())
+    }
+
     type VersionIter = Vec<Result<String, Error>>;
 
     fn versions<S: AsRef<str>>(&self, uri: S) -> Result<Self::VersionIter, Self::ReadError> {

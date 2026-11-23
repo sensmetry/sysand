@@ -9,8 +9,8 @@
 //!
 //! The directory must hold `index.json`; it is checked once, on first use.
 //!
-//! Every path the index names (an archive under a version directory,
-//! `versions.json`, an enumerated `*.kpar`) is canonicalized and must
+//! Every path the index names (an archive under a version directory or
+//! `versions.json`) is canonicalized and must
 //! stay under the canonicalized root: the directory is trusted no more
 //! than an HTTP server, and `..` or a symlink must not turn a dependency
 //! solve into a read elsewhere.
@@ -266,6 +266,10 @@ impl ReadEnvironmentAsync for LocalIndexEnvironment {
             .map(|p| Ok(p.iri))
             .collect();
         Ok(futures::stream::iter(iris))
+    }
+
+    async fn has_async<S: AsRef<str>>(&self, uri: S) -> Result<bool, Self::ReadError> {
+        super::has_by_scan_async(self, uri.as_ref()).await
     }
 
     type VersionStream = ResultStream<String>;

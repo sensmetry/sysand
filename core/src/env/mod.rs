@@ -47,6 +47,31 @@ pub enum ProjectChecksumResult {
     Match,
 }
 
+/// [`ReadEnvironment::has`] by listing every project, which costs a read
+/// of the whole listing.
+pub fn has_by_scan<E: ReadEnvironment>(env: &E, uri: &str) -> Result<bool, E::ReadError> {
+    for res in env.uris()? {
+        if res? == uri {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
+/// [`ReadEnvironmentAsync::has_async`] by listing every project, which costs
+/// a read of the whole listing.
+#[expect(
+    closure_returning_async_block,
+    reason = "`try_any` needs an `FnMut`, which an async closure capturing `needle` is not"
+)]
+pub async fn has_by_scan_async<E: ReadEnvironmentAsync>(
+    env: &E,
+    uri: &str,
+) -> Result<bool, E::ReadError> {
+    let uris = env.uris_async().await?;
+    uris.try_any(|u| async move { u == uri }).await
+}
+
 pub trait ReadEnvironment {
     type ReadError: ErrorBound;
 
@@ -66,15 +91,9 @@ pub trait ReadEnvironment {
         version: T,
     ) -> Result<Self::InterchangeProjectRead, Self::ReadError>;
 
-    fn has<S: AsRef<str>>(&self, uri: S) -> Result<bool, Self::ReadError> {
-        for res in self.uris()? {
-            let u = res?;
-            if u == uri.as_ref() {
-                return Ok(true);
-            }
-        }
-        Ok(false)
-    }
+    /// Whether a project is stored under `uri`, as listed by [`Self::uris`].
+    /// [`has_by_scan`] is the fallback that lists every project.
+    fn has<S: AsRef<str>>(&self, uri: S) -> Result<bool, Self::ReadError>;
 
     fn has_version<S: AsRef<str>, V: AsRef<str>>(
         &self,
@@ -134,20 +153,12 @@ pub trait ReadEnvironmentAsync {
         version: T,
     ) -> impl Future<Output = Result<Self::InterchangeProjectRead, Self::ReadError>>;
 
-    #[expect(
-        closure_returning_async_block,
-        reason = "`try_any` needs an `FnMut`, which an async closure capturing `needle` is not"
-    )]
+    /// Whether a project is stored under `uri`, as listed by [`Self::uris_async`].
+    /// [`has_by_scan_async`] is the fallback that lists every project.
     fn has_async<S: AsRef<str>>(
         &self,
         uri: S,
-    ) -> impl Future<Output = Result<bool, Self::ReadError>> {
-        async move {
-            let needle = uri.as_ref();
-            let uris = self.uris_async().await?;
-            uris.try_any(|u| async move { u == needle }).await
-        }
-    }
+    ) -> impl Future<Output = Result<bool, Self::ReadError>>;
 
     #[expect(
         closure_returning_async_block,
@@ -218,6 +229,10 @@ where
 
     async fn uris_async(&self) -> Result<Self::UriStream, Self::ReadError> {
         Ok(futures::stream::iter(self.inner.uris()?))
+    }
+
+    async fn has_async<S: AsRef<str>>(&self, uri: S) -> Result<bool, Self::ReadError> {
+        self.inner.has(uri)
     }
 
     type VersionStream =
@@ -316,6 +331,10 @@ where
     fn uris(&self) -> Result<Self::UriIter, Self::ReadError> {
         let stream = self.bridge.run(self.inner.uris_async())?;
         Ok(SyncStreamIter::new(self.bridge.clone(), stream))
+    }
+
+    fn has<S: AsRef<str>>(&self, uri: S) -> Result<bool, Self::ReadError> {
+        self.bridge.run(self.inner.has_async(uri))
     }
 
     type VersionIter = SyncStreamIter<<T as ReadEnvironmentAsync>::VersionStream>;

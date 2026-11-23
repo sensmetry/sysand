@@ -188,6 +188,9 @@ fn environment_adapter_propagates_the_token() {
         async fn uris_async(&self) -> Result<Self::UriStream, Self::ReadError> {
             Ok(futures::stream::iter(vec![Ok("urn:one".to_owned())]))
         }
+        async fn has_async<S: AsRef<str>>(&self, uri: S) -> Result<bool, Self::ReadError> {
+            crate::env::has_by_scan_async(self, uri.as_ref()).await
+        }
         type VersionStream = Self::UriStream;
         async fn versions_async<S: AsRef<str>>(
             &self,
