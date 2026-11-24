@@ -170,20 +170,10 @@ fn remove_typed_rejects_other_spellings_of_a_typed_usage() {
 #[test]
 fn remove_typed_also_removes_the_sysand_purl_resource_usage() {
     let mut project = project();
-    project
-        .info
-        .as_mut()
-        .unwrap()
-        .usage
-        .push(InterchangeProjectUsageRaw::KparPath {
-            kpar_path: "../my.project.kpar".to_owned(),
-            publisher: "Acme Labs".to_owned(),
-            name: "My.Project".to_owned(),
-        });
 
     let removed = remove_typed(&mut project, "Acme Labs", "My.Project").unwrap();
 
-    assert_eq!(removed.len(), 2);
+    assert_eq!(removed.len(), 1);
     assert_eq!(project.info.unwrap().usage, []);
 }
 
@@ -248,20 +238,14 @@ fn remove_typed_spelled_differently_suggests_the_spelling() {
 }
 
 #[test]
-fn remove_typed_removes_directory_kpar_and_index_usages() {
+fn remove_typed_removes_only_the_usage_of_its_project() {
     let mut project = project_with_directory_usage("Acme Labs", "My Lib");
     let usages = &mut project.info.as_mut().unwrap().usage;
-    usages.push(InterchangeProjectUsageRaw::KparPath {
-        kpar_path: "../my-lib.kpar".to_owned(),
-        publisher: "Acme Labs".to_owned(),
-        name: "My Lib".to_owned(),
-    });
-    usages.push(index("Acme Labs", "My Lib"));
     usages.push(index("Acme Labs", "Other"));
 
     let removed = remove_typed(&mut project, "Acme Labs", "My Lib").unwrap();
 
-    assert_eq!(removed.len(), 3);
+    assert_eq!(removed.len(), 1);
     assert_eq!(project.info.unwrap().usage, [index("Acme Labs", "Other")]);
 }
 

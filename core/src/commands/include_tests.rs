@@ -30,13 +30,15 @@ fn do_include(
         return edit_in_memory(
             project,
             |document, resolved| include_toml(document, resolved, include),
-            |_, _| unreachable!("a `model.toml` project"),
+            |_| unreachable!("a `model.toml` project"),
         );
     }
-    let mut meta = project.meta.clone().expect("a json project");
-    include_json(&*project, &mut meta, include)?;
-    project.meta = Some(meta);
-    Ok(())
+    let reader = project.clone();
+    edit_in_memory(
+        project,
+        |_, _| unreachable!("a json project"),
+        |definition| include_json(&reader, definition, include),
+    )
 }
 
 const MANIFEST: &str = r#"manifest-version = "1.0"

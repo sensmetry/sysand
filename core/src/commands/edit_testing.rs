@@ -5,19 +5,23 @@
 
 use crate::{
     manifest::{MODEL_TOML_FILE, edit::DocumentMut, kpar_view, project::ResolvedProject},
-    model::{InterchangeProjectInfoRaw, InterchangeProjectMetadataRaw},
-    project::memory::InMemoryProject,
+    project::{JsonEdit, JsonMaps, memory::InMemoryProject},
 };
+
+/// The JSON object `value` serializes to.
+fn object(value: &impl serde::Serialize) -> serde_json::Map<String, serde_json::Value> {
+    match serde_json::to_value(value).expect("a serializable document") {
+        serde_json::Value::Object(object) => object,
+        _ => unreachable!("a document is an object"),
+    }
+}
 
 /// Run `toml` on the project's `model.toml` when it has one, else `json` on
 /// its two documents. The result is stored only when the edit succeeds.
 pub(crate) fn edit_in_memory<T, E>(
     project: &mut InMemoryProject,
     toml: impl FnOnce(&mut DocumentMut, &ResolvedProject) -> Result<T, E>,
-    json: impl FnOnce(
-        &mut InterchangeProjectInfoRaw,
-        &mut InterchangeProjectMetadataRaw,
-    ) -> Result<T, E>,
+    json: impl FnOnce(&mut JsonEdit) -> Result<T, E>,
 ) -> Result<T, E> {
     if let Some(text) = project.model_toml.clone() {
         let resolved = kpar_view::resolved_of_text(MODEL_TOML_FILE, &text)
@@ -29,9 +33,15 @@ pub(crate) fn edit_in_memory<T, E>(
     }
     let info = project.info.as_mut().expect("a project with `info`");
     let meta = project.meta.as_mut().expect("a project with `meta`");
-    let mut edited_info = info.clone();
-    let mut edited_meta = meta.clone();
-    let value = json(&mut edited_info, &mut edited_meta)?;
+    let maps = JsonMaps {
+        info: object(&*info),
+        meta: object(&*meta),
+    };
+    let definition = maps.validate().expect("a valid test project");
+    let mut edit = JsonEdit::new(definition, maps);
+    let value = json(&mut edit)?;
+    let (edited, _) = edit.finish().expect("an edited test project validates");
+    let (edited_info, edited_meta) = edited.into_documents();
     *info = edited_info;
     *meta = edited_meta;
     Ok(value)

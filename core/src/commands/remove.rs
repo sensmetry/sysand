@@ -8,8 +8,9 @@ use crate::model::{InterchangeProjectUsageRaw, InterchangeProjectValidationError
 use crate::{
     context::ManifestEdit,
     manifest::project::ResolvedProject,
-    model::{InterchangeProjectInfoRaw, InterchangeProjectMetadataRaw, UsageRef},
+    model::UsageRef,
     project::{
+        JsonEdit,
         local_src::{LocalSrcError, LocalSrcProject},
         utils::Identifier,
     },
@@ -130,30 +131,37 @@ impl ManifestEdit for RemoveUsage<'_> {
     fn json(
         self,
         _project: &LocalSrcProject,
-        info: &mut InterchangeProjectInfoRaw,
-        _meta: &mut InterchangeProjectMetadataRaw,
+        definition: &mut JsonEdit,
     ) -> Result<Self::Output, Self::Error> {
-        remove_json(info, &self.usage)
+        remove_json(definition, &self.usage)
     }
 }
 
 /// `remove` on a json project.
 #[cfg(feature = "filesystem")]
 pub(crate) fn remove_json<E>(
-    info: &mut InterchangeProjectInfoRaw,
+    definition: &mut JsonEdit,
     usage: &UsageRef<'_>,
 ) -> Result<Vec<InterchangeProjectUsageRaw>, RemoveError<E>> {
-    let popped = info.pop_usage(usage);
+    let usages = &definition.info().usage;
+    let matching: Vec<usize> = (0..usages.len())
+        .filter(|index| usage.matches(&usages[*index]))
+        .collect();
 
-    if !popped.is_empty() {
-        return Ok(popped);
+    if !matching.is_empty() {
+        let removed = matching
+            .iter()
+            .map(|index| usages[*index].clone())
+            .collect();
+        definition.remove_usages(&matching);
+        return Ok(removed);
     }
 
     match *usage {
         // The same project may be declared as a typed usage, which has the
         // same `Identifier` but is not a resource usage.
         UsageRef::Resource(iri) => {
-            if let Some(usage) = info.usage.iter().find(|usage| {
+            if let Some(usage) = usages.iter().find(|usage| {
                 usage.is_typed()
                     && Identifier::from_unvalidated_usage(usage)
                         .is_some_and(|id| id.as_str() == iri.as_str())
@@ -190,7 +198,7 @@ pub(crate) fn remove_json<E>(
                     name: n,
                     version_constraint: _,
                 },
-            ) = info.usage.iter().find(|usage| {
+            ) = usages.iter().find(|usage| {
                 Identifier::from_unvalidated_usage(usage).is_some_and(|id| id == identifier)
             }) {
                 return Err(RemoveError::UsageSpelledDifferently {
@@ -214,7 +222,7 @@ pub(crate) fn remove_in_memory(
     edit_in_memory(
         project,
         |document, _| remove_toml(document, &usage),
-        |info, _| remove_json(info, &usage),
+        |definition| remove_json(definition, &usage),
     )
 }
 

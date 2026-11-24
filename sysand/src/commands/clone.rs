@@ -102,7 +102,7 @@ pub fn command_clone<Policy: HTTPAuthentication>(
         );
     }
 
-    let (provided_usages, locator, local_project, definition, std_resolver) = match obtain_project(
+    let (provided_usages, locator, local_project, std_resolver) = match obtain_project(
         locator,
         version_constraint,
         resolution_opts,
@@ -124,7 +124,11 @@ pub fn command_clone<Policy: HTTPAuthentication>(
 
     // The context of the cloned project. A clone creates a project outside
     // any scope, so no workspace is consulted and no lock is taken.
-    let mut ctx = ProjectContext::new(None, Some(local_project.clone()), Some(definition));
+    let mut ctx = ProjectContext::new(
+        None,
+        Some(local_project.clone()),
+        local_project.get_project_for_edit(None)?,
+    );
     ctx.current_directory.clone_from(&project_path);
     ctx.config_root = project_path;
     ctx.cancellation = cancellation;
@@ -198,7 +202,6 @@ fn obtain_project<Policy: HTTPAuthentication>(
         ProvidedProjects,
         ProjectLocator,
         LocalSrcProject,
-        ProjectDefinition,
         StandardResolver<Policy>,
     ),
     anyhow::Error,
@@ -263,7 +266,7 @@ fn obtain_project<Policy: HTTPAuthentication>(
         auth_policy,
         cancellation,
     );
-    let definition = match &locator {
+    match &locator {
         ProjectLocator::Iri(iri) => {
             log::info!(
                 "{header}{cloning:>12}{header:#} project with IRI `{}` to\n\
@@ -281,7 +284,6 @@ fn obtain_project<Policy: HTTPAuthentication>(
                 json.info().name,
                 json.info().version
             );
-            ProjectDefinition::Json(json)
         }
         ProjectLocator::Index {
             resolve,
@@ -301,7 +303,6 @@ fn obtain_project<Policy: HTTPAuthentication>(
                 json.info().name,
                 json.info().version
             );
-            ProjectDefinition::Json(json)
         }
         ProjectLocator::Dir(path) => {
             if wrapfs::is_file(path)? {
@@ -319,7 +320,7 @@ fn obtain_project<Policy: HTTPAuthentication>(
                 &mut local_project,
                 path,
                 remote_project,
-            )?
+            )?;
         }
         ProjectLocator::KparPath(path) => {
             if wrapfs::is_dir(path)? {
@@ -337,17 +338,11 @@ fn obtain_project<Policy: HTTPAuthentication>(
                 &mut local_project,
                 path,
                 remote_project,
-            )?
+            )?;
         }
-    };
+    }
 
-    Ok((
-        provided_usages,
-        locator,
-        local_project,
-        definition,
-        std_resolver,
-    ))
+    Ok((provided_usages, locator, local_project, std_resolver))
 }
 
 fn clone_local<P: ProjectRead>(

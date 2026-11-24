@@ -161,9 +161,7 @@ impl<Project: ProjectRead + Clone> FromIterator<(String, String, Project)>
     fn from_iter<T: IntoIterator<Item = (String, String, Project)>>(iter: T) -> Self {
         let mut map = HashMap::<String, HashMap<String, Project>>::new();
         for (iri, version, project) in iter {
-            map.entry(iri)
-                .or_default()
-                .insert(version.to_string(), project);
+            map.entry(iri).or_default().insert(version, project);
         }
         Self { projects: map }
     }

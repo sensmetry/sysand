@@ -13,8 +13,7 @@ use thiserror::Error;
 use crate::{
     context::ManifestEdit,
     manifest::project::ResolvedProject,
-    model::{InterchangeProjectInfoRaw, InterchangeProjectMetadataRaw},
-    project::local_src::LocalSrcProject,
+    project::{JsonEdit, local_src::LocalSrcProject},
 };
 use crate::{
     manifest::{
@@ -40,8 +39,6 @@ pub enum ConstraintChange {
 
 #[derive(Debug, Error)]
 pub enum SetConstraintError {
-    #[error("`.project.json` is not a JSON object")]
-    NotAnObject,
     #[error("`usage` is present in `.project.json` but is not an array")]
     UsageNotAnArray,
     #[error("the usage at index {index} of `.project.json` is not a valid usage")]
@@ -104,8 +101,6 @@ pub enum SetConstraintError {
 pub enum SetUsageConstraintError {
     #[error(transparent)]
     Edit(#[from] SetConstraintError),
-    #[error("the edited usage is not one the project model reads")]
-    Reread(#[source] serde_json::Error),
 }
 
 const USAGE_KEY: &str = "usage";
@@ -174,17 +169,24 @@ fn match_usage(usage: InterchangeProjectUsageRaw, identifier: &str) -> Option<Ma
 /// declared more than once or a `usage` entry that does not parse is
 /// refused, before `doc` is modified.
 pub fn do_set_usage_constraint(
-    doc: &mut serde_json::Value,
+    doc: &mut serde_json::Map<String, serde_json::Value>,
     resource: &str,
     constraint: &semver::VersionReq,
 ) -> Result<ConstraintChange, SetConstraintError> {
-    let constraint = constraint.to_string();
+    Ok(match find_resource_usage(doc, resource)? {
+        None => ConstraintChange::NotFound,
+        Some(index) => set_constraint_in(doc, index, constraint),
+    })
+}
 
-    let serde_json::Value::Object(root) = doc else {
-        return Err(SetConstraintError::NotAnObject);
-    };
-    let usages = match root.get_mut(USAGE_KEY) {
-        None => return Ok(ConstraintChange::NotFound),
+/// The index in `usage` of the usage [`do_set_usage_constraint`] changes, if
+/// any.
+pub(crate) fn find_resource_usage(
+    doc: &serde_json::Map<String, serde_json::Value>,
+    resource: &str,
+) -> Result<Option<usize>, SetConstraintError> {
+    let usages = match doc.get(USAGE_KEY) {
+        None => return Ok(None),
         Some(serde_json::Value::Array(usages)) => usages,
         Some(_) => return Err(SetConstraintError::UsageNotAnArray),
     };
@@ -202,7 +204,7 @@ pub fn do_set_usage_constraint(
         .count();
 
     let index = match (resource_matches, matches.len()) {
-        (0, 0) => return Ok(ConstraintChange::NotFound),
+        (0, 0) => return Ok(None),
         // Declared only as a typed usage: the same project, but no kind that
         // can hold a constraint.
         (0, _) => {
@@ -233,29 +235,39 @@ pub fn do_set_usage_constraint(
         }
     };
 
-    let serde_json::Value::Object(usage) = &mut usages[index] else {
-        unreachable!("only object usages can match")
-    };
+    Ok(Some(index))
+}
 
+/// Set the `versionConstraint` of the usage at `index` of `doc`.
+fn set_constraint_in(
+    doc: &mut serde_json::Map<String, serde_json::Value>,
+    index: usize,
+    constraint: &semver::VersionReq,
+) -> ConstraintChange {
+    let constraint = constraint.to_string();
+    let Some(serde_json::Value::Array(usages)) = doc.get_mut(USAGE_KEY) else {
+        return ConstraintChange::NotFound;
+    };
+    let Some(serde_json::Value::Object(usage)) = usages.get_mut(index) else {
+        return ConstraintChange::NotFound;
+    };
     let old = match usage.get(VERSION_CONSTRAINT_KEY) {
         None | Some(serde_json::Value::Null) => None,
         Some(value) => value.as_str().map(str::to_owned),
     };
     if old.as_deref() == Some(constraint.as_str()) {
-        return Ok(ConstraintChange::Unchanged { constraint });
+        return ConstraintChange::Unchanged { constraint };
     }
-
     // Assigning through the existing entry keeps its position; inserting a
     // new key appends it.
     usage.insert(
         VERSION_CONSTRAINT_KEY.to_owned(),
         serde_json::Value::String(constraint.clone()),
     );
-
-    Ok(ConstraintChange::Replaced {
+    ConstraintChange::Replaced {
         old,
         new: constraint,
-    })
+    }
 }
 
 /// Set the `versionConstraint` of the index usage of `publisher`/`name`,
@@ -266,20 +278,29 @@ pub fn do_set_usage_constraint(
 /// differently, or as a usage of another kind), that is an error rather than
 /// [`ConstraintChange::NotFound`].
 pub fn do_set_index_usage_constraint(
-    doc: &mut serde_json::Value,
+    doc: &mut serde_json::Map<String, serde_json::Value>,
     publisher: &IndexPublisher,
     name: &IndexName,
     constraint: &semver::VersionReq,
 ) -> Result<ConstraintChange, SetConstraintError> {
+    Ok(match find_index_usage(doc, publisher, name)? {
+        None => ConstraintChange::NotFound,
+        Some(index) => set_constraint_in(doc, index, constraint),
+    })
+}
+
+/// The index in `usage` of the usage [`do_set_index_usage_constraint`]
+/// changes, if any.
+pub(crate) fn find_index_usage(
+    doc: &serde_json::Map<String, serde_json::Value>,
+    publisher: &IndexPublisher,
+    name: &IndexName,
+) -> Result<Option<usize>, SetConstraintError> {
     let identifier = Identifier::from_index(publisher, name);
     let (publisher, name) = (publisher.as_str(), name.as_str());
-    let constraint = constraint.to_string();
 
-    let serde_json::Value::Object(root) = doc else {
-        return Err(SetConstraintError::NotAnObject);
-    };
-    let usages = match root.get_mut(USAGE_KEY) {
-        None => return Ok(ConstraintChange::NotFound),
+    let usages = match doc.get(USAGE_KEY) {
+        None => return Ok(None),
         Some(serde_json::Value::Array(usages)) => usages,
         Some(_) => return Err(SetConstraintError::UsageNotAnArray),
     };
@@ -303,7 +324,7 @@ pub fn do_set_index_usage_constraint(
 
     let index = match (exact.as_slice(), same_project) {
         ([index], _) => *index,
-        ([], None) => return Ok(ConstraintChange::NotFound),
+        ([], None) => return Ok(None),
         ([], Some(usage)) => {
             return Err(match usage {
                 InterchangeProjectUsageRaw::Index {
@@ -334,25 +355,7 @@ pub fn do_set_index_usage_constraint(
         }
     };
 
-    let serde_json::Value::Object(usage) = &mut usages[index] else {
-        unreachable!("only object usages can match")
-    };
-    let old = usage
-        .get(VERSION_CONSTRAINT_KEY)
-        .and_then(serde_json::Value::as_str)
-        .map(str::to_owned);
-    if old.as_deref() == Some(constraint.as_str()) {
-        return Ok(ConstraintChange::Unchanged { constraint });
-    }
-    usage.insert(
-        VERSION_CONSTRAINT_KEY.to_owned(),
-        serde_json::Value::String(constraint.clone()),
-    );
-
-    Ok(ConstraintChange::Replaced {
-        old,
-        new: constraint,
-    })
+    Ok(Some(index))
 }
 
 /// Which usage [`SetUsageConstraint`] changes.
@@ -400,20 +403,17 @@ impl ManifestEdit for SetUsageConstraint {
     fn json(
         self,
         _project: &LocalSrcProject,
-        info: &mut InterchangeProjectInfoRaw,
-        _meta: &mut InterchangeProjectMetadataRaw,
+        definition: &mut JsonEdit,
     ) -> Result<ConstraintChange, SetUsageConstraintError> {
-        let mut document = serde_json::to_value(&*info).map_err(SetUsageConstraintError::Reread)?;
-        let change = match &self.target {
-            UsageTarget::Resource(resource) => {
-                do_set_usage_constraint(&mut document, resource, &self.constraint)
-            }
-            UsageTarget::Index { publisher, name } => {
-                do_set_index_usage_constraint(&mut document, publisher, name, &self.constraint)
-            }
+        let info = &definition.maps().info;
+        let target = match &self.target {
+            UsageTarget::Resource(resource) => find_resource_usage(info, resource),
+            UsageTarget::Index { publisher, name } => find_index_usage(info, publisher, name),
         }?;
-        *info = serde_json::from_value(document).map_err(SetUsageConstraintError::Reread)?;
-        Ok(change)
+        Ok(match target {
+            None => ConstraintChange::NotFound,
+            Some(index) => definition.set_usage_constraint(index, &self.constraint),
+        })
     }
 }
 

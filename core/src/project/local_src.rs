@@ -30,7 +30,8 @@ use crate::{
         PROJECT_JSON_FILE, PartialManifest,
     },
     project::{
-        FormatError, ManifestError, ProjectDefinition, ProjectMut, ProjectRead, VersionAndUsage,
+        FormatError, JsonDefinition, JsonMaps, ManifestError, ManifestSnapshot, ProjectDefinition,
+        ProjectMut, ProjectRead, TomlDocument, VersionAndUsage,
         utils::{ToPathBuf as _, wrapfs},
         version_and_usage_by_definition,
     },
@@ -40,6 +41,7 @@ use super::{
     CanonicalizationError, ProjectChecksum,
     utils::{
         FsIoError, ProjectDeserializationError, ProjectSerializationError, read_json_manifest,
+        validate_manifest,
     },
 };
 
@@ -227,115 +229,62 @@ impl LocalSrcProject {
 }
 
 impl LocalSrcProject {
-    /// Write the json documents `after` over what is on disk, `.meta.json`
-    /// first. A document equal to its `before` is not written.
-    ///
-    /// Keys the model does not know, and the key order of the file, are
-    /// kept: only the keys the model writes are replaced. Each file is
-    /// replaced atomically; a failure between the two leaves the first
-    /// written.
-    pub fn write_json_documents(
-        &self,
-        before: (&InterchangeProjectInfoRaw, &InterchangeProjectMetadataRaw),
-        after: (&InterchangeProjectInfoRaw, &InterchangeProjectMetadataRaw),
-    ) -> Result<(), LocalSrcError> {
-        self.rewrite_json(META_JSON_FILE, before.1, after.1)?;
-        self.rewrite_json(PROJECT_JSON_FILE, before.0, after.0)
+    /// The json documents as the files hold them.
+    pub fn read_json_documents(&self) -> Result<JsonMaps, LocalSrcError> {
+        let read = |file: &'static str| -> Result<_, LocalSrcError> {
+            let path = self.project_path.join(file);
+            let text = wrapfs::read_to_string(&path)?;
+            Ok(serde_json::from_str(&text)
+                .map_err(|e| ProjectDeserializationError::new(&path, e))?)
+        };
+        Ok(JsonMaps {
+            info: read(PROJECT_JSON_FILE)?,
+            meta: read(META_JSON_FILE)?,
+        })
     }
 
-    fn rewrite_json<T: serde::Serialize>(
+    /// Write the documents of `after` that differ from `before`,
+    /// `.meta.json` first. Each file is replaced atomically; when
+    /// `.project.json` cannot be written, `.meta.json` is put back as it
+    /// was.
+    pub fn write_json_documents(
+        &self,
+        before: &JsonMaps,
+        after: &JsonMaps,
+    ) -> Result<(), LocalSrcError> {
+        self.write_json_document(META_JSON_FILE, &before.meta, &after.meta)?;
+        let written = self.write_json_document(PROJECT_JSON_FILE, &before.info, &after.info);
+        if written.is_err()
+            && let Err(rollback) =
+                self.write_json_document(META_JSON_FILE, &after.meta, &before.meta)
+        {
+            log::error!(
+                "`{META_JSON_FILE}` could not be put back after `{PROJECT_JSON_FILE}` failed to \
+                 be written: {rollback}"
+            );
+        }
+        written
+    }
+
+    fn write_json_document(
         &self,
         file: &'static str,
-        before: &T,
-        after: &T,
+        before: &serde_json::Map<String, serde_json::Value>,
+        after: &serde_json::Map<String, serde_json::Value>,
     ) -> Result<(), LocalSrcError> {
-        let serialization =
-            |e| ProjectSerializationError::new(format!("failed to serialize `{file}`"), e);
-        let before = serde_json::to_value(before).map_err(serialization)?;
-        let after = serde_json::to_value(after).map_err(serialization)?;
         if before == after {
             return Ok(());
         }
         detect_format(&self.project_path)?
             .check_json_write(file)
             .map_err(|problem| self.format_error(problem))?;
-        let path = self.project_path.join(file);
-        let text = wrapfs::read_to_string(&path)?;
-        let mut document: serde_json::Value =
-            serde_json::from_str(&text).map_err(|e| ProjectDeserializationError::new(&path, e))?;
-        overlay_json(&mut document, &before, &after);
-        let mut buf = serde_json::to_vec_pretty(&document).map_err(serialization)?;
+        let mut buf = serde_json::to_vec_pretty(after).map_err(|e| {
+            ProjectSerializationError::new(format!("failed to serialize `{file}`"), e)
+        })?;
         buf.push(b'\n');
-        wrapfs::write_atomic(&path, buf)?;
+        wrapfs::write_atomic(self.project_path.join(file), buf)?;
         Ok(())
     }
-}
-
-/// Make `document` carry `after` where it carried `before`.
-///
-/// What is the same in `before` and `after` is left as `document` has it.
-/// In objects, keys `after` lacks are removed and the others are set, and
-/// keys that are in neither are kept. Arrays of the same length are
-/// overlaid element by element.
-fn overlay_json(
-    document: &mut serde_json::Value,
-    before: &serde_json::Value,
-    after: &serde_json::Value,
-) {
-    use serde_json::Value;
-
-    if before == after {
-        return;
-    }
-    match (&mut *document, before, after) {
-        (Value::Object(document), Value::Object(before), Value::Object(after)) => {
-            for key in before.keys().filter(|key| !after.contains_key(*key)) {
-                document.shift_remove(key);
-            }
-            for (key, value) in after {
-                match (document.get_mut(key), before.get(key)) {
-                    (Some(current), Some(previous)) => overlay_json(current, previous, value),
-                    _ => {
-                        document.insert(key.clone(), value.clone());
-                    }
-                }
-            }
-        }
-        (Value::Array(document), Value::Array(before), Value::Array(after))
-            if document.len() == before.len() && before.len() == after.len() =>
-        {
-            for ((current, previous), value) in document.iter_mut().zip(before).zip(after) {
-                overlay_json(current, previous, value);
-            }
-        }
-        (document, _, after) => *document = after.clone(),
-    }
-}
-
-/// The json documents as reading them back would validate them.
-///
-/// Validation warnings are dropped: they were logged when the documents
-/// were read.
-pub fn validated_json_documents(
-    info: &InterchangeProjectInfoRaw,
-    meta: &InterchangeProjectMetadataRaw,
-) -> Result<(InterchangeProjectInfoRaw, InterchangeProjectMetadataRaw), ProjectDeserializationError>
-{
-    fn revalidate<T: PartialManifest>(
-        partial: T,
-        metamodel: Option<&str>,
-    ) -> Result<T::Validated, ProjectDeserializationError> {
-        match partial.validate_manifest(metamodel) {
-            Ok(validated) => Ok(validated.value),
-            Err(report) => Err(ProjectDeserializationError::invalid(T::FILE, report)),
-        }
-    }
-    let meta = revalidate(InterchangeProjectMetadataPartial::from(meta), None)?;
-    let info = revalidate(
-        InterchangeProjectInfoPartial::from(info),
-        meta.metamodel.as_deref(),
-    )?;
-    Ok((info, meta))
 }
 
 impl LocalSrcProject {
@@ -349,6 +298,21 @@ impl LocalSrcProject {
         Ok(kpar_view::resolved_of_text(MODEL_TOML_FILE, &text)?)
     }
 
+    /// The project's `model.toml` resolved, taking `model_toml` as the read
+    /// of it when one is given and the project is not a workspace member.
+    fn resolved_model_toml(
+        &self,
+        model_toml: Option<ParsedModelToml>,
+    ) -> Result<ResolvedProject, LocalSrcError> {
+        match model_toml {
+            Some(parsed) if self.member_manifest.is_none() => Ok(kpar_view::resolved_of_parsed(
+                MODEL_TOML_FILE,
+                parsed.manifest,
+            )?),
+            Some(_) | None => self.read_model_toml(),
+        }
+    }
+
     /// [`ProjectRead::get_project`], taking `model_toml` as the read of the
     /// project's `model.toml` when one is given and the project has one.
     pub fn get_project_parsed(
@@ -359,12 +323,7 @@ impl LocalSrcProject {
             // Refused before either manifest is read.
             ProjectFormat::Both => return Err(self.ambiguous_error()?),
             ProjectFormat::Toml => {
-                let resolved = match model_toml {
-                    Some(parsed) if self.member_manifest.is_none() => {
-                        kpar_view::resolved_of_parsed(MODEL_TOML_FILE, parsed.manifest)?
-                    }
-                    Some(_) | None => self.read_model_toml()?,
-                };
+                let resolved = self.resolved_model_toml(model_toml)?;
                 return Ok(Some(ProjectDefinition::Toml(Box::new(resolved))));
             }
             ProjectFormat::Json | ProjectFormat::Neither => {}
@@ -377,6 +336,80 @@ impl LocalSrcProject {
             meta.as_ref().and_then(|meta| meta.metamodel.as_deref()),
         )?;
         ProjectDefinition::from_json(info, meta).map_err(|problem| self.format_error(problem))
+    }
+
+    /// [`LocalSrcProject::get_project_parsed`], for a project that is about
+    /// to be edited: the manifest comes with the document it was read from,
+    /// the text of a `model.toml` or a copy of each json document. A
+    /// `model.toml` is not parsed for editing until an edit needs it.
+    pub fn get_project_for_edit(
+        &self,
+        model_toml: Option<ParsedModelToml>,
+    ) -> Result<Option<ManifestSnapshot>, LocalSrcError> {
+        match detect_format(&self.project_path)? {
+            ProjectFormat::Both => return Err(self.ambiguous_error()?),
+            ProjectFormat::Toml => {
+                // The text is the walk's read when there is one, and the
+                // manifest is not a workspace member's.
+                let text = match &model_toml {
+                    Some(parsed) if self.member_manifest.is_none() => parsed.text.clone(),
+                    Some(_) | None => self.model_toml_text()?,
+                };
+                let resolved = self.resolved_model_toml(model_toml)?;
+                return Ok(Some(ManifestSnapshot::toml(
+                    resolved,
+                    TomlDocument::Text(text),
+                )));
+            }
+            ProjectFormat::Json | ProjectFormat::Neither => {}
+        }
+
+        // Metadata first: it carries the metamodel that errors about the
+        // other document may name.
+        let meta = self.read_json_map::<InterchangeProjectMetadataPartial>(None)?;
+        let info = self.read_json_map::<InterchangeProjectInfoPartial>(
+            meta.as_ref()
+                .and_then(|(meta, _)| meta.metamodel.as_deref()),
+        )?;
+        let (info, meta) = match (info, meta) {
+            (Some((info, info_map)), Some((meta, meta_map))) => {
+                let definition = JsonDefinition::new(info, meta)
+                    .map_err(|error| self.format_error(FormatError::Invalid(Box::new(error))))?;
+                let maps = JsonMaps {
+                    info: info_map,
+                    meta: meta_map,
+                };
+                return Ok(Some(ManifestSnapshot::json(definition, maps)));
+            }
+            (info, meta) => (info.map(|(info, _)| info), meta.map(|(meta, _)| meta)),
+        };
+        // One document or none: the error, or no project.
+        match ProjectDefinition::from_json(info, meta) {
+            Ok(_) => Ok(None),
+            Err(problem) => Err(self.format_error(problem)),
+        }
+    }
+
+    /// [`LocalSrcProject::read_json`], with the document as the file has
+    /// it.
+    fn read_json_map<T: PartialManifest>(
+        &self,
+        metamodel: Option<&str>,
+    ) -> Result<Option<(T::Validated, serde_json::Map<String, serde_json::Value>)>, LocalSrcError>
+    {
+        let path = self.project_path.join(T::FILE);
+        let file = match wrapfs::File::open(&path) {
+            Ok(file) => file,
+            Err(err) if err.kind() == ErrorKind::NotFound => return Ok(None),
+            Err(err) => return Err(err.into()),
+        };
+        let map: serde_json::Map<String, serde_json::Value> =
+            serde_json::from_reader(std::io::BufReader::new(file))
+                .map_err(|e| ProjectDeserializationError::new(T::FILE, e))?;
+        let partial = T::deserialize(map.clone())
+            .map_err(|e| ProjectDeserializationError::new(T::FILE, e))?;
+        let validated = validate_manifest(T::FILE, partial.validate_manifest(metamodel))?;
+        Ok(Some((validated, map)))
     }
 
     /// The json manifest document `T`, `None` when the project has no such

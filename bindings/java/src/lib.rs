@@ -649,10 +649,17 @@ fn write_project<'local, T, E: std::error::Error>(
         ret!()
     };
     let Some(value) = convert(env) else { ret!() };
-    let Some(mut ctx) = project_context_at(env, &project_path) else {
+    let Some(ctx) = project_context_at(env, &project_path) else {
         ret!()
     };
-    if let Err(e) = ctx.edit_project(|project| write(project, value)) {
+    let Some(mut project) = ctx.current_project().cloned() else {
+        env.throw_exception(
+            ExceptionKind::SysandException,
+            format!("`{project_path}` is not the root of a project"),
+        );
+        ret!()
+    };
+    if let Err(e) = write(&mut project, value) {
         env.throw_exception(ExceptionKind::SysandException, format_err(e));
     }
     Ok(())

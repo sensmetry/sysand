@@ -15,6 +15,7 @@ use std::{
 use thiserror::Error;
 use utils::FsIoError;
 
+pub use json_documents::{JsonEdit, JsonMaps};
 pub use sysand_macros::ProjectMut;
 pub use sysand_macros::ProjectRead;
 pub use typed_path::Utf8UnixPath;
@@ -26,7 +27,7 @@ use crate::{
     lock::Source,
     manifest::{
         MODEL_TOML_FILE,
-        edit::DocumentMut,
+        edit::{self, DocumentMut},
         kpar_view,
         project::{ResolvedProject, UnlistedFiles},
     },
@@ -46,6 +47,7 @@ pub mod editable;
 pub mod gix_git_download;
 #[cfg(all(feature = "filesystem", feature = "networking"))]
 pub mod index_entry;
+pub mod json_documents;
 #[cfg(feature = "filesystem")]
 pub mod local_kpar;
 #[cfg(feature = "filesystem")]
@@ -352,6 +354,80 @@ pub enum ProjectDefinition {
     /// member of.
     Toml(Box<ResolvedProject>),
     Json(JsonDefinition),
+}
+
+/// A project's manifest together with the document the manifest was read
+/// from, for editing it: an edit keeps the comments and formatting of a
+/// `model.toml`, and the keys and key order of the json documents that the
+/// model does not know.
+#[derive(Clone, Debug)]
+pub struct ManifestSnapshot {
+    definition: ProjectDefinition,
+    documents: ManifestDocuments,
+}
+
+/// The documents of a [`ManifestSnapshot`], in the format of its
+/// definition.
+#[derive(Clone, Debug)]
+pub enum ManifestDocuments {
+    Toml(TomlDocument),
+    Json(JsonMaps),
+}
+
+/// The `model.toml` of a project: the text it was read from until an edit
+/// parses it for changing in place, and the document after.
+#[derive(Clone, Debug)]
+pub enum TomlDocument {
+    Text(String),
+    Parsed(DocumentMut),
+}
+
+impl TomlDocument {
+    /// The document, parsed for editing when it is still text. The text
+    /// was read by the reader of the manifest, so only the editing parser
+    /// has anything to say about it.
+    pub fn into_parsed(self) -> Result<DocumentMut, utils::ProjectDeserializationError> {
+        match self {
+            Self::Parsed(document) => Ok(document),
+            Self::Text(text) => edit::open(MODEL_TOML_FILE, &text).map_err(|problem| {
+                utils::ProjectDeserializationError::invalid(MODEL_TOML_FILE, problem)
+            }),
+        }
+    }
+
+    /// The text of the file.
+    pub fn text(&self) -> String {
+        match self {
+            Self::Text(text) => text.clone(),
+            Self::Parsed(document) => document.to_string(),
+        }
+    }
+}
+
+impl ManifestSnapshot {
+    /// A `model.toml` project: `resolved` is the resolution of `document`.
+    pub fn toml(resolved: ResolvedProject, document: TomlDocument) -> Self {
+        Self {
+            definition: ProjectDefinition::Toml(Box::new(resolved)),
+            documents: ManifestDocuments::Toml(document),
+        }
+    }
+
+    /// A json project: `definition` is the validation of `maps`.
+    pub fn json(definition: JsonDefinition, maps: JsonMaps) -> Self {
+        Self {
+            definition: ProjectDefinition::Json(definition),
+            documents: ManifestDocuments::Json(maps),
+        }
+    }
+
+    pub fn definition(&self) -> &ProjectDefinition {
+        &self.definition
+    }
+
+    pub fn documents(&self) -> &ManifestDocuments {
+        &self.documents
+    }
 }
 
 /// A json project's documents, with what validating them gives.

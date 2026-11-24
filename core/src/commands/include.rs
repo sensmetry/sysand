@@ -16,8 +16,11 @@ use crate::{
         edit::{self, DocumentMut},
         project::ResolvedProject,
     },
-    model::{InterchangeProjectInfoRaw, InterchangeProjectMetadataRaw, KerMlChecksumAlg},
-    project::local_src::{LocalSrcError, LocalSrcProject},
+    model::{InterchangeProjectChecksumRaw, KerMlChecksumAlg},
+    project::{
+        JsonEdit,
+        local_src::{LocalSrcError, LocalSrcProject},
+    },
     symbols::Language,
     utils::sha256_lowercase_hex,
 };
@@ -123,13 +126,8 @@ impl ManifestEdit for IncludeFiles {
         include_toml(document, project, self)
     }
 
-    fn json(
-        self,
-        project: &LocalSrcProject,
-        _info: &mut InterchangeProjectInfoRaw,
-        meta: &mut InterchangeProjectMetadataRaw,
-    ) -> Result<(), Self::Error> {
-        include_json(project, meta, self)
+    fn json(self, project: &LocalSrcProject, definition: &mut JsonEdit) -> Result<(), Self::Error> {
+        include_json(project, definition, self)
     }
 }
 
@@ -137,7 +135,7 @@ impl ManifestEdit for IncludeFiles {
 #[cfg(feature = "filesystem")]
 fn include_json<Pr: ProjectRead>(
     project: &Pr,
-    meta: &mut InterchangeProjectMetadataRaw,
+    definition: &mut JsonEdit,
     include: IncludeFiles,
 ) -> Result<(), IncludeError<Pr::Error>> {
     let IncludeFiles {
@@ -146,7 +144,7 @@ fn include_json<Pr: ProjectRead>(
         index_symbols,
         force_format,
     } = include;
-    if meta.root.is_some() && !index_symbols {
+    if definition.meta().root.is_some() && !index_symbols {
         return Err(IncludeError::NoIndexSymbolsOnRoot);
     }
     for path in paths {
@@ -155,27 +153,27 @@ fn include_json<Pr: ProjectRead>(
         log::info!("{header}{including:>12}{header:#} file `{path}`");
 
         let source = read_project_file_to_string(project, &path)?;
-        if compute_checksum {
-            let checksum = sha256_lowercase_hex(&source);
-            meta.add_checksum(&path, KerMlChecksumAlg::Sha256, checksum, true);
+        let (algorithm, value) = if compute_checksum {
+            (KerMlChecksumAlg::Sha256, sha256_lowercase_hex(&source))
         } else {
-            meta.add_checksum(&path, KerMlChecksumAlg::None, "", true);
-        }
+            (KerMlChecksumAlg::None, String::new())
+        };
+        definition.set_checksum(
+            path.as_str(),
+            &InterchangeProjectChecksumRaw {
+                value,
+                algorithm: algorithm.to_string(),
+            },
+        );
 
         // A document with `root` has no `index` to update.
-        if index_symbols && let Some(index) = meta.index.as_mut() {
+        if index_symbols && definition.meta().index.is_some() {
             // Remove if present any existing symbols from the same file
-            index.retain(|s, v| {
-                if *v == path {
-                    log::debug!("meta.index: removing obsolete symbol `{s}` (file `{v}`)");
-                    false
-                } else {
-                    true
-                }
-            });
-
-            for s in crate::symbols::top_level_symbols(&path, &source, force_format)? {
-                index.insert(s, path.to_string());
+            for symbol in definition.remove_index(path.as_str()) {
+                log::debug!("meta.index: removing obsolete symbol `{symbol}` (file `{path}`)");
+            }
+            for symbol in crate::symbols::top_level_symbols(&path, &source, force_format)? {
+                definition.insert_index(symbol, path.as_str());
             }
         }
     }

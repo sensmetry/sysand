@@ -13,8 +13,11 @@ use crate::{
         project::ResolvedProject,
         usage::{MemberUsage, Usage},
     },
-    model::{InterchangeProjectInfoRaw, InterchangeProjectMetadataRaw, InterchangeProjectUsage},
-    project::local_src::{LocalSrcError, LocalSrcProject},
+    model::InterchangeProjectUsage,
+    project::{
+        JsonEdit,
+        local_src::{LocalSrcError, LocalSrcProject},
+    },
 };
 use crate::{
     env::ReadEnvironment,
@@ -490,10 +493,9 @@ impl ManifestEdit for AddUsage {
     fn json(
         self,
         _project: &LocalSrcProject,
-        info: &mut InterchangeProjectInfoRaw,
-        _meta: &mut InterchangeProjectMetadataRaw,
+        definition: &mut JsonEdit,
     ) -> Result<bool, Self::Error> {
-        add_json(info, &self.usage.into())
+        add_json(definition, &self.usage)
     }
 }
 
@@ -533,17 +535,16 @@ impl ManifestEdit for SettleUsage {
     fn json(
         self,
         _project: &LocalSrcProject,
-        info: &mut InterchangeProjectInfoRaw,
-        _meta: &mut InterchangeProjectMetadataRaw,
+        definition: &mut JsonEdit,
     ) -> Result<(), Self::Error> {
         let settled = InterchangeProjectUsageRaw::Index {
             publisher: self.publisher.as_str().to_owned(),
             name: self.name.as_str().to_owned(),
             version_constraint: self.version_constraint.to_string(),
         };
-        for usage in &mut info.usage {
+        for (index, usage) in definition.info().usage.clone().iter().enumerate() {
             if *usage == self.placeholder {
-                usage.clone_from(&settled);
+                definition.replace_usage(index, usage, &settled);
             }
         }
         Ok(())
@@ -553,16 +554,18 @@ impl ManifestEdit for SettleUsage {
 /// `add` on a json project.
 #[cfg(feature = "filesystem")]
 pub(crate) fn add_json<E>(
-    info: &mut InterchangeProjectInfoRaw,
-    usage: &InterchangeProjectUsageRaw,
+    definition: &mut JsonEdit,
+    validated: &InterchangeProjectUsage,
 ) -> Result<bool, AddError<E>> {
-    let mut dont_add = false;
+    let usage = &InterchangeProjectUsageRaw::from(validated.clone());
+    let existing = definition.info().usage.clone();
+    let mut usages = existing.clone();
     match usage {
         InterchangeProjectUsageRaw::Resource {
             resource: new_resource,
             version_constraint: new_vc,
         } => {
-            for u in &mut info.usage {
+            for u in &mut usages {
                 if let InterchangeProjectUsageRaw::Resource {
                     resource,
                     version_constraint,
@@ -592,7 +595,6 @@ pub(crate) fn add_json<E>(
                                      {SP:>8} `{vc}` will be added to it",
                             );
                             *vc_current = Some(vc.to_owned());
-                            dont_add = true;
                         }
                         (Some(vc_new), Some(vc_current)) => {
                             if vc_new == vc_current {
@@ -608,7 +610,6 @@ pub(crate) fn add_json<E>(
                                          {SP:>8} `{vc_current}`, which is replaced by `{vc_new}`",
                                 );
                                 vc_new.clone_into(vc_current);
-                                dont_add = true;
                             }
                         }
                     }
@@ -625,7 +626,7 @@ pub(crate) fn add_json<E>(
             // (`file:`, dir, kpar_path) or alternatively error out if
             // a path-like usage of that path already exists, but it is not
             // currently done.
-            for u in &mut info.usage {
+            for u in &mut usages {
                 let InterchangeProjectUsageRaw::Directory {
                     dir,
                     publisher,
@@ -645,7 +646,6 @@ pub(crate) fn add_json<E>(
                 ) {
                     Merge::Identical => return Ok(false),
                     Merge::Merged => {
-                        dont_add = true;
                         break;
                     }
                     Merge::Unrelated => {}
@@ -657,7 +657,7 @@ pub(crate) fn add_json<E>(
             publisher: new_publisher,
             name: new_name,
         } => {
-            for u in &mut info.usage {
+            for u in &mut usages {
                 let InterchangeProjectUsageRaw::KparPath {
                     kpar_path,
                     publisher,
@@ -677,7 +677,6 @@ pub(crate) fn add_json<E>(
                 ) {
                     Merge::Identical => return Ok(false),
                     Merge::Merged => {
-                        dont_add = true;
                         break;
                     }
                     Merge::Unrelated => {}
@@ -689,7 +688,7 @@ pub(crate) fn add_json<E>(
             publisher: new_publisher,
             name: new_name,
         } => {
-            for u in &mut info.usage {
+            for u in &mut usages {
                 let InterchangeProjectUsageRaw::RemoteKpar {
                     kpar_url,
                     publisher,
@@ -709,7 +708,6 @@ pub(crate) fn add_json<E>(
                 ) {
                     Merge::Identical => return Ok(false),
                     Merge::Merged => {
-                        dont_add = true;
                         break;
                     }
                     Merge::Unrelated => {}
@@ -721,7 +719,7 @@ pub(crate) fn add_json<E>(
             name: new_name,
             version_constraint: new_vc,
         } => {
-            for u in &mut info.usage {
+            for u in &mut usages {
                 let InterchangeProjectUsageRaw::Index {
                     publisher,
                     name,
@@ -746,28 +744,34 @@ pub(crate) fn add_json<E>(
                      {SP:>8} constraint `{version_constraint}`, which is replaced by `{new_vc}`",
                 );
                 new_vc.clone_into(version_constraint);
-                dont_add = true;
                 break;
             }
         }
     }
-    if !dont_add {
-        // Every same-kind usage spelled the same has been merged above, so
-        // anything left sharing this usage's identity is either of the
-        // same kind but spelled differently, or of a different kind: the
-        // same project declared twice, from two sources.
-        if let Some(identifier) = Identifier::from_unvalidated_usage(usage)
-            && let Some(existing) = declared(&info.usage, &identifier)
-        {
-            return Err(refusal(
-                identifier,
-                existing,
-                usage.kind_with_article(),
-                usage.typed_publisher_name(),
-            ));
-        }
-        info.usage.push(usage.clone());
+    // At most one usage was merged into.
+    if let Some(index) = usages
+        .iter()
+        .zip(&existing)
+        .position(|(merged, old)| merged != old)
+    {
+        definition.replace_usage(index, &existing[index], &usages[index]);
+        return Ok(true);
     }
+    // Every same-kind usage spelled the same has been merged above, so
+    // anything left sharing this usage's identity is either of the same
+    // kind but spelled differently, or of a different kind: the same
+    // project declared twice, from two sources.
+    if let Some(identifier) = Identifier::from_unvalidated_usage(usage)
+        && let Some(existing) = declared(&existing, &identifier)
+    {
+        return Err(refusal(
+            identifier,
+            existing,
+            usage.kind_with_article(),
+            usage.typed_publisher_name(),
+        ));
+    }
+    definition.push_usage(validated);
     Ok(true)
 }
 

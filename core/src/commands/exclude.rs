@@ -13,8 +13,10 @@ use crate::{
         edit::{self, DocumentMut},
         project::ResolvedProject,
     },
-    model::{InterchangeProjectInfoRaw, InterchangeProjectMetadataRaw},
-    project::local_src::{LocalSrcError, LocalSrcProject},
+    project::{
+        JsonEdit,
+        local_src::{LocalSrcError, LocalSrcProject},
+    },
 };
 use crate::{
     manifest::edit::EditError,
@@ -83,17 +85,16 @@ impl ManifestEdit for ExcludeFiles {
     fn json(
         self,
         _project: &LocalSrcProject,
-        _info: &mut InterchangeProjectInfoRaw,
-        meta: &mut InterchangeProjectMetadataRaw,
+        definition: &mut JsonEdit,
     ) -> Result<Self::Output, Self::Error> {
-        exclude_json(meta, &self.paths)
+        exclude_json(definition, &self.paths)
     }
 }
 
 /// `exclude` on a json project.
 #[cfg(feature = "filesystem")]
 fn exclude_json<E>(
-    meta: &mut InterchangeProjectMetadataRaw,
+    definition: &mut JsonEdit,
     paths: &[Utf8UnixPathBuf],
 ) -> Result<Vec<SourceExclusionOutcome>, ExcludeError<E>> {
     let mut outcomes = Vec::new();
@@ -103,8 +104,8 @@ fn exclude_json<E>(
         let header = crate::style::get_style_config().header;
         log::info!("{header}{excluding:>12}{header:#} file: `{path}`");
 
-        let removed_checksum = meta.remove_checksum(&path);
-        let removed_symbols = meta.remove_index(&path);
+        let removed_checksum = definition.remove_checksum(path.as_str());
+        let removed_symbols = definition.remove_index(path.as_str());
         let outcome = SourceExclusionOutcome {
             removed_checksum,
             removed_symbols,
@@ -162,7 +163,7 @@ pub(crate) fn exclude_in_memory<P: AsRef<typed_path::Utf8UnixPath>>(
     edit_in_memory(
         project,
         |document, resolved| exclude_toml(document, resolved, &paths),
-        |_, meta| exclude_json(meta, &paths),
+        |definition| exclude_json(definition, &paths),
     )
 }
 

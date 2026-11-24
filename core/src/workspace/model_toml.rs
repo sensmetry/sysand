@@ -96,6 +96,8 @@ pub struct Member {
     pub dir: Utf8PathBuf,
     /// Its manifest, resolved against the workspace table.
     pub project: ResolvedProject,
+    /// The text of its `model.toml`.
+    pub text: String,
 }
 
 #[derive(Clone, Debug)]
@@ -208,6 +210,7 @@ impl Workspace {
             path: path.clone(),
             dir,
             project,
+            text: member_text.to_owned(),
         });
         let mut report = Diagnostics::new();
         let added = &members[index];
@@ -241,9 +244,10 @@ impl Workspace {
         &self,
         index: usize,
         project: ResolvedProject,
+        text: String,
     ) -> Result<Self, LoadError> {
         let mut candidate = self.clone();
-        candidate.replace_member(index, project)?;
+        candidate.replace_member(index, project, text)?;
         Ok(candidate)
     }
 
@@ -257,8 +261,10 @@ impl Workspace {
         &mut self,
         index: usize,
         project: ResolvedProject,
+        text: String,
     ) -> Result<(), LoadError> {
         self.members[index].project = project;
+        self.members[index].text = text;
         let mut report = Diagnostics::new();
         report.extend(cross_member_checks(&self.members));
         if report.is_empty() {
@@ -287,17 +293,6 @@ impl Workspace {
     ) -> Result<ResolvedProject, ProjectDeserializationError> {
         self.config
             .resolve_member_text(index, MODEL_TOML_FILE, text)
-    }
-
-    /// Read the `model.toml` of the member at `index` again and resolve it
-    /// with [`Self::resolve_member`].
-    ///
-    /// # Panics
-    ///
-    /// If `index` is not the index of a member.
-    pub fn reread_member(&self, index: usize) -> Result<ResolvedProject, ReadMemberError> {
-        let text = wrapfs::read_to_string(self.members[index].dir.join(MODEL_TOML_FILE))?;
-        Ok(self.resolve_member(index, &text)?)
     }
 
     /// The member whose directory is `dir`, if there is one.
@@ -810,6 +805,7 @@ fn load_member(
                     path: path.clone(),
                     dir,
                     project,
+                    text,
                 })),
                 Err(error) => {
                     broken.push(error);

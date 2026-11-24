@@ -2,6 +2,7 @@
 // SPDX-FileCopyrightText: © 2026 Sysand contributors <opensource@sensmetry.com>
 
 use anyhow::{Context as _, Result, bail};
+use serde_json::{Map, Value as Json};
 use sysand_core::{
     context::{EditError, ManifestEdit, ManifestStep, ProjectContext},
     manifest::{
@@ -9,11 +10,8 @@ use sysand_core::{
         edit::{self, Array, DocumentMut, ListKey, ProjectKey, Value},
         project::ResolvedProject,
     },
-    model::{
-        IndexName, IndexPublisher, InterchangeProjectInfoRaw, InterchangeProjectMetadataRaw,
-        KnownMetamodel, MetamodelFamily,
-    },
-    project::local_src::LocalSrcProject,
+    model::{IndexName, IndexPublisher, KnownMetamodel, MetamodelFamily},
+    project::{JsonEdit, local_src::LocalSrcProject},
     utils::format_err,
 };
 
@@ -45,17 +43,13 @@ impl ManifestEdit for EditCommand<'_> {
         edit_toml(document, self.edits).map_err(EditFailed)
     }
 
-    fn json(
-        self,
-        _project: &LocalSrcProject,
-        info: &mut InterchangeProjectInfoRaw,
-        meta: &mut InterchangeProjectMetadataRaw,
-    ) -> Result<(), EditFailed> {
+    fn json(self, _project: &LocalSrcProject, definition: &mut JsonEdit) -> Result<(), EditFailed> {
+        let maps = definition.maps_mut();
         if edits_info(self.edits) {
-            edit_info(self.edits, info).map_err(EditFailed)?;
+            edit_info(self.edits, &mut maps.info).map_err(EditFailed)?;
         }
         if edits_meta(self.edits) {
-            edit_meta(self.edits, meta);
+            edit_meta(self.edits, &mut maps.meta);
         }
         Ok(())
     }
@@ -177,41 +171,72 @@ fn edits_meta(edits: &EditArgs) -> bool {
         || *clear_includes_implied
 }
 
-fn edit_info(edits: &EditArgs, info: &mut InterchangeProjectInfoRaw) -> Result<()> {
+/// Sets `key` of `document` to `value`, or removes it when there is none.
+fn set_key(document: &mut Map<String, Json>, key: &str, value: Option<Json>) {
+    match value {
+        Some(value) => {
+            document.insert(key.to_owned(), value);
+        }
+        None => {
+            document.shift_remove(key);
+        }
+    }
+}
+
+/// Applies a `--<set>`/`--clear-<set>` pair to `key`.
+fn set_or_clear(document: &mut Map<String, Json>, key: &str, set: Option<Json>, clear: bool) {
+    if set.is_some() {
+        set_key(document, key, set);
+    } else if clear {
+        set_key(document, key, None);
+    }
+}
+
+fn edit_info(edits: &EditArgs, info: &mut Map<String, Json>) -> Result<()> {
+    let string = |value: &str| Some(Json::String(value.to_owned()));
     if let Some(name) = &edits.name {
-        info.name = name.as_str().to_owned();
+        set_key(info, "name", string(name.as_str()));
     }
     if let Some(publisher) = &edits.publisher {
-        info.publisher = Some(publisher.as_str().to_owned());
+        set_key(info, "publisher", string(publisher.as_str()));
     }
     if let Some(version) = &edits.version {
-        info.version = version.to_string();
+        set_key(info, "version", string(&version.to_string()));
     }
-    if let Some(description) = &edits.description {
-        info.description = Some(description.clone());
-    } else if edits.clear_description {
-        info.description = None;
-    }
-    if let Some(license) = &edits.license {
-        info.license = Some(license.to_string());
-    } else if edits.clear_license {
-        info.license = None;
-    }
-    if let Some(website) = &edits.website {
-        info.website = Some(website.to_string());
-    } else if edits.clear_website {
-        info.website = None;
-    }
+    set_or_clear(
+        info,
+        "description",
+        edits.description.as_deref().and_then(string),
+        edits.clear_description,
+    );
+    set_or_clear(
+        info,
+        "license",
+        edits
+            .license
+            .as_ref()
+            .and_then(|license| string(license.as_ref())),
+        edits.clear_license,
+    );
+    set_or_clear(
+        info,
+        "website",
+        edits
+            .website
+            .as_ref()
+            .and_then(|website| string(website.as_ref())),
+        edits.clear_website,
+    );
     edit_list(
         "maintainer",
-        &mut info.maintainer,
+        info,
         edits.clear_maintainers,
         &edits.remove_maintainer,
         &edits.add_maintainer,
     )?;
     edit_list(
         "topic",
-        &mut info.topic,
+        info,
         edits.clear_topics,
         &edits.remove_topic,
         &edits.add_topic,
@@ -219,27 +244,33 @@ fn edit_info(edits: &EditArgs, info: &mut InterchangeProjectInfoRaw) -> Result<(
     Ok(())
 }
 
-/// Clears `list` (if `clear`), then removes every entry equal to one of
-/// `remove`, then appends `add`. A value to remove that is not in the list
-/// is an error.
+/// Clears the list `kind` of `document` (if `clear`), then removes every
+/// entry equal to one of `remove`, then appends `add`. A value to remove
+/// that is not in the list is an error.
 fn edit_list(
     kind: &str,
-    list: &mut Vec<String>,
+    document: &mut Map<String, Json>,
     clear: bool,
     remove: &[String],
     add: &[String],
 ) -> Result<()> {
-    if clear {
-        list.clear();
-    }
+    let mut list = match document.get(kind) {
+        Some(Json::Array(list)) if !clear => list.clone(),
+        _ => Vec::new(),
+    };
     for value in remove {
         let len = list.len();
-        list.retain(|entry| entry != value);
+        list.retain(|entry| entry.as_str() != Some(value));
         if list.len() == len {
             bail!("project has no {kind} `{value}`");
         }
     }
-    list.extend(add.iter().cloned());
+    list.extend(add.iter().cloned().map(Json::String));
+    if list.is_empty() {
+        document.shift_remove(kind);
+    } else {
+        document.insert(kind.to_owned(), Json::Array(list));
+    }
     Ok(())
 }
 
@@ -273,29 +304,39 @@ fn refuse_computed_field(field: &str, verb: &str) -> Result<()> {
     );
 }
 
-fn edit_meta(edits: &EditArgs, meta: &mut InterchangeProjectMetadataRaw) {
+fn edit_meta(edits: &EditArgs, meta: &mut Map<String, Json>) {
     if let Some(kind) = edits.metamodel {
-        meta.metamodel = Some(omg_metamodel(kind, edits).to_string());
+        set_key(
+            meta,
+            "metamodel",
+            Some(Json::String(omg_metamodel(kind, edits).to_string())),
+        );
     } else if let Some(metamodel) = &edits.custom_metamodel {
-        meta.metamodel = Some(metamodel.clone());
+        set_key(meta, "metamodel", Some(Json::String(metamodel.clone())));
     } else if edits.clear_metamodel {
-        meta.metamodel = None;
+        set_key(meta, "metamodel", None);
     }
-    if let Some(root) = &edits.root {
-        meta.root = Some(root.to_string());
-    } else if edits.clear_root {
-        meta.root = None;
-    }
-    if let Some(includes_derived) = edits.includes_derived {
-        meta.includes_derived = Some(includes_derived);
-    } else if edits.clear_includes_derived {
-        meta.includes_derived = None;
-    }
-    if let Some(includes_implied) = edits.includes_implied {
-        meta.includes_implied = Some(includes_implied);
-    } else if edits.clear_includes_implied {
-        meta.includes_implied = None;
-    }
+    set_or_clear(
+        meta,
+        "root",
+        edits
+            .root
+            .as_ref()
+            .map(|root| Json::String(root.to_string())),
+        edits.clear_root,
+    );
+    set_or_clear(
+        meta,
+        "includesDerived",
+        edits.includes_derived.map(Json::Bool),
+        edits.clear_includes_derived,
+    );
+    set_or_clear(
+        meta,
+        "includesImplied",
+        edits.includes_implied.map(Json::Bool),
+        edits.clear_includes_implied,
+    );
 }
 
 // --- `model.toml` projects --------------------------------------------

@@ -823,10 +823,6 @@ metamodel = "https://www.omg.org/spec/SysML/20250201"
 }
 
 #[cfg(feature = "filesystem")]
-#[expect(
-    clippy::result_large_err,
-    reason = "the lock's own error, returned as is so tests can match on it"
-)]
 fn lock_workspace(
     dir: &camino_tempfile::Utf8TempDir,
 ) -> Result<

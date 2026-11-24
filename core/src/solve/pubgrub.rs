@@ -366,10 +366,6 @@ impl<R: ResolveRead> CandidateError<R> {
 }
 
 /// Read what the solver needs out of one resolved alternative
-#[expect(
-    clippy::result_large_err,
-    reason = "the error type is large and boxing it is not worthwhile"
-)]
 fn read_candidate<R: ResolveRead>(
     alternative: Result<R::ProjectStorage, R::Error>,
 ) -> Result<Candidate<R::ProjectStorage>, CandidateError<R>> {

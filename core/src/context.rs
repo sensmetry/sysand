@@ -17,21 +17,18 @@ use crate::{
     env::local_directory::LocalDirectoryEnvironment,
     manifest::{
         MODEL_TOML_FILE,
-        diagnostics::Diagnostic,
         edit::{self, DocumentMut},
         kpar_view,
         project::ResolvedProject,
     },
-    model::{InterchangeProjectInfoRaw, InterchangeProjectMetadataRaw, PROJECT_JSON_FILE},
     paths::{RelativizePathError, relativize_path},
     project::{
-        JsonDefinition, ManifestError, ManifestWriteError, ProjectDefinition, ProjectFormat,
-        ProjectRead as _, edit_manifest_document,
-        local_src::{LocalSrcError, LocalSrcProject, detect_format, validated_json_documents},
+        JsonEdit, ManifestDocuments, ManifestError, ManifestSnapshot, ManifestWriteError,
+        ProjectDefinition, ProjectMut as _, TomlDocument,
+        local_src::{LocalSrcError, LocalSrcProject},
         utils::{FsIoError, ProjectDeserializationError, wrapfs},
     },
-    utils::format_err,
-    workspace::model_toml::{DiscoverError, LoadError, ReadMemberError, Workspace},
+    workspace::model_toml::{DiscoverError, LoadError, Workspace},
     workspace_lock::WorkspaceLock,
 };
 
@@ -46,10 +43,11 @@ pub struct ProjectContext {
     /// Current project if found
     #[cfg(feature = "filesystem")]
     current_project: Option<LocalSrcProject>,
-    /// The manifest of `current_project`, as read. `Some` whenever there
-    /// is a current project that has one.
+    /// The manifest of `current_project` and the document it was read
+    /// from, as of the last read or write. `Some` whenever there is a
+    /// current project that has a manifest.
     #[cfg(feature = "filesystem")]
-    current_definition: Option<ProjectDefinition>,
+    current: Option<ManifestSnapshot>,
     /// Path to current directory
     #[cfg(feature = "filesystem")]
     pub current_directory: Utf8PathBuf,
@@ -87,14 +85,7 @@ pub struct ProjectContext {
 /// [`ProjectContext::restore_manifest`].
 #[cfg(feature = "filesystem")]
 #[derive(Debug, Clone)]
-pub struct ManifestBackup(BackedUp);
-
-#[cfg(feature = "filesystem")]
-#[derive(Debug, Clone)]
-enum BackedUp {
-    Toml(String),
-    Json(Box<JsonDefinition>),
-}
+pub struct ManifestBackup(Box<ManifestSnapshot>);
 
 /// Why the manifest could not be backed up or put back.
 #[cfg(feature = "filesystem")]
@@ -108,8 +99,9 @@ pub enum BackupError {
     Io(#[from] Box<FsIoError>),
     #[error(transparent)]
     Write(#[from] LocalSrcError),
+    /// The workspace would not hold together with the backed-up manifest.
     #[error(transparent)]
-    Reload(#[from] ReloadError),
+    Workspace(#[from] Box<LoadError>),
     /// The backup is of a manifest in the other format.
     #[error("the manifest is not in the format the backup was taken in")]
     FormatChanged,
@@ -169,28 +161,8 @@ pub trait ManifestEdit {
     fn json(
         self,
         project: &LocalSrcProject,
-        info: &mut InterchangeProjectInfoRaw,
-        meta: &mut InterchangeProjectMetadataRaw,
+        definition: &mut JsonEdit,
     ) -> Result<Self::Output, Self::Error>;
-}
-
-/// Why a snapshot could not be brought up to date after a write.
-#[cfg(feature = "filesystem")]
-#[derive(Debug, Error)]
-pub enum ReloadError {
-    #[error(transparent)]
-    Project(#[from] LocalSrcError),
-    #[error(transparent)]
-    Io(#[from] Box<FsIoError>),
-    /// The workspace no longer holds together with the written manifest.
-    #[error(transparent)]
-    Workspace(#[from] Box<LoadError>),
-    /// The member's `model.toml` could not be read again.
-    #[error(transparent)]
-    Member(#[from] ReadMemberError),
-    /// A member that is not a `model.toml` project.
-    #[error("the member at `{0}` is not a `model.toml` project")]
-    NotAModelToml(Utf8PathBuf),
 }
 
 /// Why a write to the current project's manifest failed.
@@ -204,10 +176,8 @@ pub enum EditError<E> {
     /// The edit itself failed.
     #[error(transparent)]
     Edit(E),
-    /// The edit was written, and the files no longer pass the checks the
-    /// context makes.
     #[error(transparent)]
-    Reload(ReloadError),
+    Io(Box<FsIoError>),
 }
 
 /// The failures of [`ProjectContext::edit_manifest`] that are about the
@@ -235,17 +205,16 @@ impl ProjectContext {
     /// A context holding the given snapshot; every other field starts at
     /// its default.
     ///
-    /// `current_definition` is the manifest of `current_project`, and
-    /// `workspace` has the current project among its members when it is
+    /// `current` is the manifest of `current_project`, and `workspace` has the current project among its members when it is
     /// one.
     pub fn new(
         workspace: Option<Workspace>,
         current_project: Option<LocalSrcProject>,
-        current_definition: Option<ProjectDefinition>,
+        current: Option<ManifestSnapshot>,
     ) -> Self {
         Self {
             current_project,
-            current_definition,
+            current,
             workspace,
             ..Self::default()
         }
@@ -258,7 +227,7 @@ impl ProjectContext {
 
     /// The manifest of the current project, as of the last read or write.
     pub fn current_definition(&self) -> Option<&ProjectDefinition> {
-        self.current_definition.as_ref()
+        self.current.as_ref().map(ManifestSnapshot::definition)
     }
 
     /// The workspace the command runs in, with every member loaded.
@@ -360,55 +329,35 @@ impl ProjectContext {
         }
     }
 
-    /// Let `edit` change the current project, then read it again, so the
-    /// snapshot matches what `edit` wrote. In a workspace the checks that
-    /// span members run again over the members in hand.
+    /// Let `edit` change the document of the current `model.toml` project,
+    /// and write it, refusing a manifest that does not resolve. A member's
+    /// manifest is resolved by its workspace, and the checks that span
+    /// members run before the write.
     ///
-    /// The snapshot is read again also when `edit` fails, as it may have
-    /// written before failing; the error of `edit` is the one returned.
-    pub fn edit_project<T, E>(
-        &mut self,
-        edit: impl FnOnce(&mut LocalSrcProject) -> Result<T, E>,
-    ) -> Result<T, EditError<E>> {
-        let index = self
-            .current_member_index()
-            .map_err(|error| EditError::Reload(ReloadError::Io(error)))?;
-        let Some(project) = self.current_project.as_mut() else {
-            return Err(EditError::NoProject);
-        };
-        let edited = edit(project);
-        let reloaded = self.reload_current(index);
-        match edited {
-            Err(error) => Err(EditError::Edit(error)),
-            Ok(value) => match reloaded {
-                Ok(()) => Ok(value),
-                Err(error) => Err(EditError::Reload(error)),
-            },
-        }
-    }
-
-    /// [`ProjectContext::edit_project`] for a `model.toml` project:
-    /// loads the manifest document, applies `edit` to it, and writes it,
-    /// refusing a manifest that does not resolve. A member's manifest is
-    /// resolved by its workspace.
-    ///
-    /// The snapshot becomes the resolution of the written text. Only a
-    /// failed write can have changed the file, so only then is the
-    /// snapshot read again. In a workspace the checks that span members
-    /// run before the write.
+    /// The snapshot becomes the resolution of the written text and the
+    /// edited document. A failed write leaves the file as it was, and so
+    /// the snapshot.
     pub fn edit_manifest<T, E>(
         &mut self,
         edit: impl FnOnce(&mut DocumentMut) -> Result<T, E>,
     ) -> Result<T, EditError<ManifestStep<E>>> {
-        let index = self
-            .current_member_index()
-            .map_err(|error| EditError::Reload(ReloadError::Io(error)))?;
+        let index = self.current_member_index().map_err(EditError::Io)?;
         let Some(project) = self.current_project.as_mut() else {
             return Err(EditError::NoProject);
         };
+        let Some(ManifestDocuments::Toml(stored)) =
+            self.current.as_ref().map(ManifestSnapshot::documents)
+        else {
+            return Err(EditError::NoManifest);
+        };
         let member = self.workspace.as_ref().zip(index);
-        let edited = edit_manifest_document(project, |_, document| {
-            let value = edit(document).map_err(ManifestStep::Edit)?;
+        let edited = (|| {
+            let mut document = stored
+                .clone()
+                .into_parsed()
+                .map_err(ManifestStep::Invalid)?;
+            let before = document.to_string();
+            let value = edit(&mut document).map_err(ManifestStep::Edit)?;
             let text = document.to_string();
             let resolved = match member {
                 Some((workspace, index)) => workspace.resolve_member(index, &text),
@@ -416,34 +365,27 @@ impl ProjectContext {
             }
             .map_err(ManifestStep::Invalid)?;
             let workspace = member
-                .map(|(workspace, index)| workspace.with_member_replaced(index, resolved.clone()))
+                .map(|(workspace, index)| {
+                    workspace.with_member_replaced(index, resolved.clone(), text.clone())
+                })
                 .transpose()
                 .map_err(|error| ManifestStep::Workspace(Box::new(error)))?;
-            Ok((value, resolved, workspace))
-        });
+            if text != before {
+                project.put_manifest_document(&document, true)?;
+            }
+            Ok::<_, ManifestStep<E>>((value, resolved, workspace, document))
+        })();
         match edited {
-            Ok((value, resolved, workspace)) => {
-                if let Some(project) = self.current_project.as_mut()
-                    && workspace.is_some()
-                {
-                    project.set_member_manifest(resolved.clone());
-                }
+            Ok((value, resolved, workspace, document)) => {
                 if workspace.is_some() {
+                    project.set_member_manifest(resolved.clone());
                     self.workspace = workspace;
                 }
-                self.current_definition = Some(ProjectDefinition::Toml(Box::new(resolved)));
+                self.current = Some(ManifestSnapshot::toml(
+                    resolved,
+                    TomlDocument::Parsed(document),
+                ));
                 Ok(value)
-            }
-            Err(error @ ManifestStep::Write(_)) => {
-                // The write's error is the cause, and the one returned.
-                #[expect(
-                    clippy::let_underscore_must_use,
-                    let_underscore_drop,
-                    reason = "the snapshot is brought up to date; the write's error is reported"
-                )]
-                // ast-grep-ignore: let-underscore-result
-                let _ = self.reload_current(index);
-                Err(EditError::Edit(error))
             }
             Err(error) => Err(EditError::Edit(error)),
         }
@@ -458,13 +400,13 @@ impl ProjectContext {
         &mut self,
         edit: E,
     ) -> Result<E::Output, EditError<ManifestStep<E::Error>>> {
-        match &self.current_definition {
+        match self.current.as_ref().map(ManifestSnapshot::definition) {
             Some(ProjectDefinition::Toml(resolved)) => {
                 let resolved = (**resolved).clone();
                 self.edit_manifest(|document| edit.toml(document, &resolved))
             }
             Some(ProjectDefinition::Json(_)) => {
-                self.edit_json(|project, info, meta| edit.json(project, info, meta))
+                self.edit_json(|project, definition| edit.json(project, definition))
             }
             None if self.current_project.is_some() => Err(EditError::NoManifest),
             None => Err(EditError::NoProject),
@@ -474,52 +416,33 @@ impl ProjectContext {
     /// [`ProjectContext::edit`] for a json project.
     fn edit_json<T, E>(
         &mut self,
-        edit: impl FnOnce(
-            &LocalSrcProject,
-            &mut InterchangeProjectInfoRaw,
-            &mut InterchangeProjectMetadataRaw,
-        ) -> Result<T, E>,
+        edit: impl FnOnce(&LocalSrcProject, &mut JsonEdit) -> Result<T, E>,
     ) -> Result<T, EditError<ManifestStep<E>>> {
-        let Some(ProjectDefinition::Json(before)) = &self.current_definition else {
+        let Some(snapshot) = &self.current else {
+            return Err(EditError::NoManifest);
+        };
+        let (ProjectDefinition::Json(definition), ManifestDocuments::Json(before)) =
+            (snapshot.definition(), snapshot.documents())
+        else {
             return Err(EditError::NoManifest);
         };
         let Some(project) = &self.current_project else {
             return Err(EditError::NoProject);
         };
-        let mut info = before.info().clone();
-        let mut meta = before.meta().clone();
-        let value = edit(project, &mut info, &mut meta)
+        let mut edit_state = JsonEdit::new(definition.clone(), before.clone());
+        let value = edit(project, &mut edit_state)
             .map_err(|error| EditError::Edit(ManifestStep::Edit(error)))?;
-        let (info, meta) = validated_json_documents(&info, &meta)
+        let (edited, after) = edit_state
+            .finish()
             .map_err(|error| EditError::Edit(ManifestStep::Invalid(error)))?;
-        let edited = JsonDefinition::new(info, meta).map_err(|error| {
-            EditError::Edit(ManifestStep::Invalid(ProjectDeserializationError::invalid(
-                PROJECT_JSON_FILE,
-                Diagnostic::error(format_err(error)),
-            )))
-        })?;
-        let written = project.write_json_documents(
-            (before.info(), before.meta()),
-            (edited.info(), edited.meta()),
-        );
-        match written {
+        match project.write_json_documents(before, &after) {
             Ok(()) => {
-                self.current_definition = Some(ProjectDefinition::Json(edited));
+                self.current = Some(ManifestSnapshot::json(edited, after));
                 Ok(value)
             }
-            Err(error) => {
-                // A json project is never a workspace member.
-                #[expect(
-                    clippy::let_underscore_must_use,
-                    let_underscore_drop,
-                    reason = "the snapshot is brought up to date; the write's error is reported"
-                )]
-                // ast-grep-ignore: let-underscore-result
-                let _ = self.reload_current(None);
-                Err(EditError::Edit(ManifestStep::Write(
-                    ManifestWriteError::Project(error),
-                )))
-            }
+            Err(error) => Err(EditError::Edit(ManifestStep::Write(
+                ManifestWriteError::Project(error),
+            ))),
         }
     }
 
@@ -564,45 +487,44 @@ impl ProjectContext {
     }
 
     /// The current project's manifest as it is, for
-    /// [`ProjectContext::restore_manifest`]. A `model.toml` is read from
-    /// disk, as the snapshot does not keep its text.
+    /// [`ProjectContext::restore_manifest`].
     pub fn backup_manifest(&self) -> Result<ManifestBackup, BackupError> {
-        let Some(project) = &self.current_project else {
+        if self.current_project.is_none() {
             return Err(BackupError::NoProject);
-        };
-        match &self.current_definition {
-            Some(ProjectDefinition::Toml(_)) => Ok(ManifestBackup(BackedUp::Toml(
-                wrapfs::read_to_string(project.root_path().join(MODEL_TOML_FILE))?,
-            ))),
-            Some(ProjectDefinition::Json(json)) => {
-                Ok(ManifestBackup(BackedUp::Json(Box::new(json.clone()))))
-            }
-            None => Err(BackupError::NoManifest),
         }
+        let snapshot = self.current.clone().ok_or(BackupError::NoManifest)?;
+        Ok(ManifestBackup(Box::new(snapshot)))
     }
 
     /// Write the manifest `backup` holds back, over whatever is there.
     pub fn restore_manifest(&mut self, backup: &ManifestBackup) -> Result<(), BackupError> {
         let index = self.current_member_index()?;
-        let Some(project) = &self.current_project else {
+        let Some(project) = self.current_project.as_mut() else {
             return Err(BackupError::NoProject);
         };
-        match (&backup.0, &self.current_definition) {
-            (BackedUp::Toml(text), Some(ProjectDefinition::Toml(_))) => {
-                wrapfs::write_atomic(project.root_path().join(MODEL_TOML_FILE), text)?;
-                Ok(self.reload_current(index)?)
+        let Some(current) = &self.current else {
+            return Err(BackupError::NoManifest);
+        };
+        match (backup.0.documents(), current.documents()) {
+            (ManifestDocuments::Toml(document), ManifestDocuments::Toml(_)) => {
+                let text = document.text();
+                wrapfs::write_atomic(project.root_path().join(MODEL_TOML_FILE), &text)?;
+                if let (Some(workspace), Some(index), ProjectDefinition::Toml(resolved)) =
+                    (self.workspace.as_mut(), index, backup.0.definition())
+                {
+                    project.set_member_manifest((**resolved).clone());
+                    workspace
+                        .replace_member(index, (**resolved).clone(), text)
+                        .map_err(Box::new)?;
+                }
             }
-            (BackedUp::Json(backup), Some(ProjectDefinition::Json(current))) => {
-                project.write_json_documents(
-                    (current.info(), current.meta()),
-                    (backup.info(), backup.meta()),
-                )?;
-                self.current_definition = Some(ProjectDefinition::Json((**backup).clone()));
-                Ok(())
+            (ManifestDocuments::Json(backed_up), ManifestDocuments::Json(current)) => {
+                project.write_json_documents(current, backed_up)?;
             }
-            (_, Some(_)) => Err(BackupError::FormatChanged),
-            (_, None) => Err(BackupError::NoManifest),
+            _ => return Err(BackupError::FormatChanged),
         }
+        self.current = Some((*backup.0).clone());
+        Ok(())
     }
 
     /// The index of the workspace member the current project is, if it is
@@ -612,51 +534,6 @@ impl ProjectContext {
             (Some(workspace), Some(project)) => workspace.member_index_of(project.root_path()),
             _ => Ok(None),
         }
-    }
-
-    /// Read the current project again into the snapshot. `index` is the
-    /// member the current project is, if it is one; a member is read by its
-    /// workspace.
-    fn reload_current(&mut self, index: Option<usize>) -> Result<(), ReloadError> {
-        let Some(project) = &self.current_project else {
-            return Ok(());
-        };
-        let (Some(workspace), Some(index)) = (&self.workspace, index) else {
-            self.current_definition = project.get_project()?;
-            return Ok(());
-        };
-        if detect_format(project.root_path())? != ProjectFormat::Toml {
-            return Err(ReloadError::NotAModelToml(project.root_path().to_owned()));
-        }
-        let resolved = workspace.reread_member(index)?;
-        self.settle(Some(index), resolved)
-    }
-
-    /// Put `resolved`, the current project's manifest as it is on disk,
-    /// into the snapshot. `index` is the member the current project is, if
-    /// it is one; the workspace then runs the checks that span members.
-    fn settle(
-        &mut self,
-        index: Option<usize>,
-        resolved: ResolvedProject,
-    ) -> Result<(), ReloadError> {
-        let member = match (
-            self.workspace.as_mut(),
-            self.current_project.as_mut(),
-            index,
-        ) {
-            (Some(workspace), Some(project), Some(index)) => {
-                project.set_member_manifest(resolved.clone());
-                Some((workspace, index))
-            }
-            _ => None,
-        };
-        let replaced = match member {
-            Some((workspace, index)) => workspace.replace_member(index, resolved.clone()),
-            None => Ok(()),
-        };
-        self.current_definition = Some(ProjectDefinition::Toml(Box::new(resolved)));
-        replaced.map_err(|error| ReloadError::Workspace(Box::new(error)))
     }
 }
 

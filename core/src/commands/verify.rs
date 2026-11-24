@@ -66,7 +66,7 @@ impl ManifestUsages {
     /// outside a project.
     pub fn for_context(ctx: &ProjectContext) -> Result<Vec<Self>, VerifyError> {
         if let Some(workspace) = ctx.workspace() {
-            return workspace
+            return Ok(workspace
                 .members()
                 .iter()
                 .map(|member| {
@@ -75,7 +75,7 @@ impl ManifestUsages {
                         member.dir.join(crate::manifest::MODEL_TOML_FILE),
                     )
                 })
-                .collect();
+                .collect());
         }
         let Some(project) = ctx.current_project() else {
             return Ok(Vec::new());
@@ -107,14 +107,11 @@ impl ManifestUsages {
             }
             ProjectDefinition::Json(_) => project.info_path(),
         };
-        Self::of_definition(&definition, manifest)
+        Ok(Self::of_definition(&definition, manifest))
     }
 
     /// The usages of an already-read manifest; `manifest` is its path.
-    fn of_definition(
-        definition: &ProjectDefinition,
-        manifest: Utf8PathBuf,
-    ) -> Result<Self, VerifyError> {
+    fn of_definition(definition: &ProjectDefinition, manifest: Utf8PathBuf) -> Self {
         let usages = definition
             .validated_usages()
             .iter()
@@ -123,12 +120,12 @@ impl ManifestUsages {
                 constraint: usage.version_constraint().cloned(),
             })
             .collect();
-        Ok(Self {
+        Self {
             manifest,
             publisher: definition.publisher().map(ToOwned::to_owned),
             name: definition.name().to_owned(),
             usages,
-        })
+        }
     }
 }
 

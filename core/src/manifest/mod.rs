@@ -104,6 +104,8 @@ pub struct ParsedModelToml {
     pub kind: ModelTomlKind,
     /// The result of [`ModelToml::parse`].
     pub manifest: Result<Validated<ModelToml>, Diagnostics>,
+    /// The text that was read.
+    pub text: String,
 }
 
 /// A whole `model.toml`, whichever of the two tables it defines.
@@ -152,6 +154,7 @@ impl ModelToml {
                 return ParsedModelToml {
                     kind: ModelTomlKind::NotToml,
                     manifest: Err(Diagnostics::from(diagnostic)),
+                    text: text.to_owned(),
                 };
             }
         };
@@ -164,6 +167,7 @@ impl ModelToml {
         ParsedModelToml {
             kind,
             manifest: read_manifest(&source, &top),
+            text: text.to_owned(),
         }
     }
 

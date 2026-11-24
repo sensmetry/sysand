@@ -15,11 +15,10 @@ fn do_add(
     usage: &InterchangeProjectUsageRaw,
 ) -> Result<bool, AddError<std::convert::Infallible>> {
     let validated = usage.validate()?;
-    let usage: InterchangeProjectUsageRaw = validated.clone().into();
     edit_in_memory(
         project,
         |document, _| add_toml(document, &validated),
-        |info, _| add_json(info, &usage),
+        |definition| add_json(definition, &validated),
     )
 }
 

@@ -98,13 +98,17 @@ metamodel = "https://www.omg.org/spec/SysML/20250201"
 
 #[cfg(feature = "filesystem")]
 fn member_context(dir: &camino_tempfile::Utf8TempDir, member: &str) -> ProjectContext {
-    use crate::project::{ProjectRead as _, local_src::LocalSrcProject};
+    use crate::project::local_src::LocalSrcProject;
     let workspace = Workspace::load(dir.path()).unwrap();
     let dir = workspace.root().join(member);
-    let manifest = workspace.member_at(&dir).unwrap().unwrap().project.clone();
-    let project = LocalSrcProject::new_member(dir, None, manifest);
+    let member = workspace.member_at(&dir).unwrap().unwrap();
+    let (manifest, text) = (member.project.clone(), member.text.clone());
+    let project = LocalSrcProject::new_member(dir, None, manifest.clone());
     ProjectContext {
-        current_definition: project.get_project().unwrap(),
+        current: Some(crate::project::ManifestSnapshot::toml(
+            manifest,
+            crate::project::TomlDocument::Text(text),
+        )),
         current_project: Some(project),
         workspace: Some(workspace),
         ..Default::default()
@@ -125,7 +129,7 @@ fn edit_manifest_brings_the_snapshot_up_to_date() {
     })
     .unwrap();
 
-    let Some(ProjectDefinition::Toml(definition)) = &ctx.current_definition else {
+    let Some(ProjectDefinition::Toml(definition)) = ctx.current_definition() else {
         panic!("a `model.toml` definition");
     };
     assert_eq!(definition.version.to_string(), "2.0.0");
@@ -343,18 +347,6 @@ fn restore_manifest_puts_the_manifest_back() {
     );
 }
 
-/// Without a current project there is nothing to edit.
-#[cfg(feature = "filesystem")]
-#[test]
-fn edit_project_needs_a_current_project() {
-    use crate::context::EditError;
-    let mut ctx = ProjectContext::default();
-    assert_matches!(
-        ctx.edit_project(|_| Ok::<(), !>(())),
-        Err(EditError::NoProject)
-    );
-}
-
 /// A json edit is checked as reading the result would be, and refused
 /// before anything is written.
 #[cfg(feature = "filesystem")]
@@ -363,8 +355,7 @@ fn a_json_edit_that_does_not_validate_is_not_written() {
     use crate::{
         context::{EditError, ManifestEdit, ManifestStep},
         manifest::project::ResolvedProject,
-        model::{InterchangeProjectInfoRaw, InterchangeProjectMetadataRaw},
-        project::{ProjectRead as _, local_src::LocalSrcProject},
+        project::{JsonEdit, local_src::LocalSrcProject},
     };
 
     struct SwitchFamily;
@@ -383,11 +374,13 @@ fn a_json_edit_that_does_not_validate_is_not_written() {
         fn json(
             self,
             _project: &LocalSrcProject,
-            _info: &mut InterchangeProjectInfoRaw,
-            meta: &mut InterchangeProjectMetadataRaw,
+            definition: &mut JsonEdit,
         ) -> Result<(), Self::Error> {
             // A Syside project needs a `root`, which this has none of.
-            meta.metamodel = Some("https://www.sysand.com/spec/SysML/20250201".to_owned());
+            definition.maps_mut().meta.insert(
+                "metamodel".to_owned(),
+                "https://www.sysand.com/spec/SysML/20250201".into(),
+            );
             Ok(())
         }
     }
@@ -404,7 +397,7 @@ fn a_json_edit_that_does_not_validate_is_not_written() {
     )
     .unwrap();
     let project = LocalSrcProject::new_access(dir.path(), None);
-    let definition = project.get_project().unwrap();
+    let definition = project.get_project_for_edit(None).unwrap();
     let mut ctx = ProjectContext::new(None, Some(project), definition);
     let before = std::fs::read_to_string(dir.path().join(".meta.json")).unwrap();
 
@@ -414,5 +407,286 @@ fn a_json_edit_that_does_not_validate_is_not_written() {
     assert_eq!(
         std::fs::read_to_string(dir.path().join(".meta.json")).unwrap(),
         before
+    );
+}
+
+// ------------------- json edits keep what the model does not know
+
+/// `.project.json` with a key before, between and after the keys the model
+/// reads, and a key the model does not read inside a usage.
+#[cfg(feature = "filesystem")]
+const PRESERVING_INFO: &str = r#"{
+  "x-first": {"nested": [1, 2]},
+  "name": "p",
+  "publisher": "acme",
+  "x-middle": "kept",
+  "version": "1.0.0",
+  "usage": [
+    {"x-note": "kept", "resource": "https://example.com/a.kpar", "versionConstraint": "^1"},
+    {"resource": "https://example.com/b.kpar", "x-b": true}
+  ],
+  "x-last": null
+}"#;
+
+#[cfg(feature = "filesystem")]
+const PRESERVING_META: &str = r#"{
+  "x-meta": {"keep": true},
+  "index": {"A": "a.sysml", "B": "b.sysml"},
+  "created": "1970-01-01T00:00:00Z",
+  "checksum": {
+    "a.sysml": {"value": "", "algorithm": "NONE", "x-sum": 1},
+    "b.sysml": {"value": "", "algorithm": "NONE"}
+  },
+  "x-meta-last": 2
+}"#;
+
+/// A context over a json project holding the documents above.
+#[cfg(feature = "filesystem")]
+fn preserving_context() -> (camino_tempfile::Utf8TempDir, ProjectContext) {
+    let dir = camino_tempfile::tempdir().unwrap();
+    std::fs::write(dir.path().join(".project.json"), PRESERVING_INFO).unwrap();
+    std::fs::write(dir.path().join(".meta.json"), PRESERVING_META).unwrap();
+    let project = local_src::LocalSrcProject::new_access(dir.path(), None);
+    let definition = project.get_project_for_edit(None).unwrap();
+    (dir, ProjectContext::new(None, Some(project), definition))
+}
+
+#[cfg(feature = "filesystem")]
+fn document(dir: &camino_tempfile::Utf8TempDir, file: &str) -> serde_json::Value {
+    serde_json::from_str(&std::fs::read_to_string(dir.path().join(file)).unwrap()).unwrap()
+}
+
+#[cfg(feature = "filesystem")]
+fn keys(value: &serde_json::Value) -> Vec<&str> {
+    value
+        .as_object()
+        .unwrap()
+        .keys()
+        .map(String::as_str)
+        .collect()
+}
+
+/// A constraint change reaches only the constraint: every other key, in the
+/// usage and around it, and the key order stay as the file has them.
+#[cfg(feature = "filesystem")]
+#[test]
+fn a_json_edit_keeps_unknown_keys_and_key_order() {
+    use crate::commands::usage::{SetUsageConstraint, UsageTarget};
+
+    let (dir, mut ctx) = preserving_context();
+    let before_meta = std::fs::read_to_string(dir.path().join(".meta.json")).unwrap();
+
+    ctx.edit(SetUsageConstraint {
+        target: UsageTarget::Resource("https://example.com/a.kpar".to_owned()),
+        constraint: "^2".parse().unwrap(),
+    })
+    .unwrap();
+
+    let info = document(&dir, ".project.json");
+    assert_eq!(
+        keys(&info),
+        [
+            "x-first",
+            "name",
+            "publisher",
+            "x-middle",
+            "version",
+            "usage",
+            "x-last"
+        ]
+    );
+    assert_eq!(info["x-first"], serde_json::json!({"nested": [1, 2]}));
+    assert_eq!(info["x-middle"], "kept");
+    assert!(info["x-last"].is_null());
+    let usage = &info["usage"][0];
+    assert_eq!(keys(usage), ["x-note", "resource", "versionConstraint"]);
+    assert_eq!(usage["x-note"], "kept");
+    assert_eq!(usage["versionConstraint"], "^2");
+    assert_eq!(info["usage"][1]["x-b"], true);
+    // A document the edit did not change is not rewritten.
+    assert_eq!(
+        std::fs::read_to_string(dir.path().join(".meta.json")).unwrap(),
+        before_meta
+    );
+}
+
+/// Adding replaces a constraint in place and appends a usage; removing drops
+/// a usage. Each keeps the keys of the usages it does not drop.
+#[cfg(feature = "filesystem")]
+#[test]
+fn successive_json_edits_keep_unknown_keys() {
+    use crate::{
+        commands::{add::AddUsage, remove::RemoveUsage},
+        model::{InterchangeProjectUsageRaw, UsageRef},
+    };
+
+    let (dir, mut ctx) = preserving_context();
+
+    // Replaces the constraint of an existing usage.
+    ctx.edit(
+        AddUsage::new(&InterchangeProjectUsageRaw::Resource {
+            resource: "https://example.com/a.kpar".to_owned(),
+            version_constraint: Some("^3".to_owned()),
+        })
+        .unwrap(),
+    )
+    .unwrap();
+    // Appends a usage.
+    ctx.edit(
+        AddUsage::new(&InterchangeProjectUsageRaw::Resource {
+            resource: "https://example.com/c.kpar".to_owned(),
+            version_constraint: None,
+        })
+        .unwrap(),
+    )
+    .unwrap();
+    // Drops the first usage's neighbour.
+    let removed = ctx
+        .edit(RemoveUsage::new(UsageRef::Resource(
+            fluent_uri::Iri::parse("https://example.com/b.kpar").unwrap(),
+        )))
+        .unwrap();
+    assert_eq!(removed.len(), 1);
+
+    let info = document(&dir, ".project.json");
+    assert_eq!(
+        keys(&info),
+        [
+            "x-first",
+            "name",
+            "publisher",
+            "x-middle",
+            "version",
+            "usage",
+            "x-last"
+        ]
+    );
+    let usages = info["usage"].as_array().unwrap();
+    assert_eq!(usages.len(), 2);
+    assert_eq!(usages[0]["x-note"], "kept");
+    assert_eq!(usages[0]["versionConstraint"], "^3");
+    assert_eq!(usages[1]["resource"], "https://example.com/c.kpar");
+    assert_eq!(info["x-middle"], "kept");
+}
+
+/// Changes to the metadata keep its unknown keys too, nested ones included.
+#[cfg(feature = "filesystem")]
+#[test]
+fn a_json_meta_edit_keeps_unknown_keys_and_key_order() {
+    use crate::commands::exclude::ExcludeFiles;
+
+    let (dir, mut ctx) = preserving_context();
+    let before_info = std::fs::read_to_string(dir.path().join(".project.json")).unwrap();
+
+    ctx.edit(ExcludeFiles {
+        paths: vec!["b.sysml".into()],
+    })
+    .unwrap();
+
+    let meta = document(&dir, ".meta.json");
+    assert_eq!(
+        keys(&meta),
+        ["x-meta", "index", "created", "checksum", "x-meta-last"]
+    );
+    assert_eq!(meta["x-meta"], serde_json::json!({"keep": true}));
+    assert_eq!(meta["x-meta-last"], 2);
+    assert_eq!(meta["index"], serde_json::json!({"A": "a.sysml"}));
+    assert_eq!(keys(&meta["checksum"]), ["a.sysml"]);
+    assert_eq!(meta["checksum"]["a.sysml"]["x-sum"], 1);
+    assert_eq!(
+        std::fs::read_to_string(dir.path().join(".project.json")).unwrap(),
+        before_info
+    );
+}
+
+/// A backup restores the documents as they were, unknown keys included.
+#[cfg(feature = "filesystem")]
+#[test]
+fn restoring_a_json_manifest_brings_back_unknown_keys() {
+    use crate::commands::exclude::ExcludeFiles;
+
+    let (dir, mut ctx) = preserving_context();
+    let backup = ctx.backup_manifest().unwrap();
+    ctx.edit(ExcludeFiles {
+        paths: vec!["a.sysml".into()],
+    })
+    .unwrap();
+
+    ctx.restore_manifest(&backup).unwrap();
+
+    assert_eq!(
+        document(&dir, ".meta.json"),
+        serde_json::from_str::<serde_json::Value>(PRESERVING_META).unwrap()
+    );
+    assert_eq!(
+        keys(&document(&dir, ".meta.json")),
+        ["x-meta", "index", "created", "checksum", "x-meta-last"]
+    );
+}
+
+/// An edit works on the documents the context holds: a file that changed
+/// since the context was made is not read, and is overwritten by the edit.
+#[cfg(feature = "filesystem")]
+#[test]
+fn edits_use_the_documents_the_context_holds() {
+    use crate::commands::usage::{SetUsageConstraint, UsageTarget};
+
+    let (dir, mut ctx) = preserving_context();
+    std::fs::write(dir.path().join(".project.json"), "not json").unwrap();
+
+    ctx.edit(SetUsageConstraint {
+        target: UsageTarget::Resource("https://example.com/a.kpar".to_owned()),
+        constraint: "^2".parse().unwrap(),
+    })
+    .unwrap();
+
+    assert_eq!(
+        document(&dir, ".project.json")["usage"][0]["versionConstraint"],
+        "^2"
+    );
+
+    let dir = two_members("");
+    let mut ctx = member_context(&dir, "app");
+    std::fs::write(dir.path().join("app/model.toml"), "not toml").unwrap();
+
+    ctx.edit_manifest(|document| {
+        edit::set_project_key(document, edit::ProjectKey::Version, "2.0.0".into())
+    })
+    .unwrap();
+
+    assert!(
+        std::fs::read_to_string(dir.path().join("app/model.toml"))
+            .unwrap()
+            .contains("2.0.0")
+    );
+}
+
+/// A write that fails leaves the snapshot as it was.
+#[cfg(feature = "filesystem")]
+#[test]
+fn a_failed_write_keeps_the_snapshot() {
+    use crate::project::ProjectDefinition;
+
+    let dir = two_members("");
+    let mut ctx = member_context(&dir, "app");
+    // A directory where the manifest should be written.
+    std::fs::remove_file(dir.path().join("app/model.toml")).unwrap();
+    std::fs::create_dir(dir.path().join("app/model.toml")).unwrap();
+
+    let result = ctx.edit_manifest(|document| {
+        edit::set_project_key(document, edit::ProjectKey::Version, "2.0.0".into())
+    });
+
+    assert!(result.is_err());
+    let Some(ProjectDefinition::Toml(definition)) = ctx.current_definition() else {
+        panic!("a `model.toml` definition");
+    };
+    assert_eq!(definition.version.to_string(), "1.0.0");
+    assert_eq!(
+        ctx.workspace.as_ref().unwrap().members()[0]
+            .project
+            .version
+            .to_string(),
+        "1.0.0"
     );
 }

@@ -19,7 +19,7 @@ use crate::{
     },
     manifest::{ParsedModelToml, workspace_config::WorkspaceConfig},
     project::{
-        ProjectDefinition,
+        ManifestSnapshot, TomlDocument,
         local_src::{LocalSrcError, LocalSrcProject},
         utils::FsIoError,
     },
@@ -220,11 +220,11 @@ fn discover_files(
     let member = match (&acting_root, &workspace) {
         (Some(root), Some(workspace)) => workspace
             .member_at(root)?
-            .map(|member| member.project.clone()),
+            .map(|member| (member.project.clone(), member.text.clone())),
         _ => None,
     };
     let current_project = acting_root.map(|root| match &member {
-        Some(project) => LocalSrcProject::new_member(root, None, project.clone()),
+        Some((project, _)) => LocalSrcProject::new_member(root, None, project.clone()),
         // FIXME: assuming nominal path "." is incorrect
         None => LocalSrcProject::new_access(root, Some(".".into())),
     });
@@ -235,9 +235,11 @@ fn discover_files(
 
     // A member's manifest was parsed with the workspace; any other
     // project's is the walk's parse, or the json pair.
-    let current_definition = match (&current_project, member) {
-        (Some(_), Some(project)) => Some(ProjectDefinition::Toml(Box::new(project))),
-        (Some(project), None) => project.get_project_parsed(project_parse)?,
+    let current = match (&current_project, member) {
+        (Some(_), Some((project, text))) => {
+            Some(ManifestSnapshot::toml(project, TomlDocument::Text(text)))
+        }
+        (Some(project), None) => project.get_project_for_edit(project_parse)?,
         (None, _) => None,
     };
 
@@ -246,7 +248,7 @@ fn discover_files(
     let config_root = workspace_root
         .or_else(|| project_root.clone())
         .unwrap_or_else(|| cwd.clone());
-    let mut ctx = ProjectContext::new(workspace, current_project, current_definition);
+    let mut ctx = ProjectContext::new(workspace, current_project, current);
     ctx.cancellation = cancellation;
     ctx.current_directory = cwd;
     ctx.config_root = config_root;

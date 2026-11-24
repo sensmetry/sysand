@@ -72,7 +72,8 @@ fn one_line_diff<'a>(before: &'a str, after: &'a str) -> (&'a str, &'a str) {
 fn replace_touches_exactly_one_line() {
     let mut d = doc(MANIFEST);
 
-    let change = do_set_usage_constraint(&mut d, LIBRARY, &req(TARGET)).unwrap();
+    let change =
+        do_set_usage_constraint(d.as_object_mut().unwrap(), LIBRARY, &req(TARGET)).unwrap();
 
     assert_eq!(
         change,
@@ -99,7 +100,8 @@ fn the_shorthand_is_not_expanded() {
     // `pkg:sysand` usage it abbreviates.
     let mut d = doc(MANIFEST);
 
-    let change = do_set_usage_constraint(&mut d, "mock/library", &req(TARGET)).unwrap();
+    let change =
+        do_set_usage_constraint(d.as_object_mut().unwrap(), "mock/library", &req(TARGET)).unwrap();
 
     assert_eq!(change, ConstraintChange::NotFound);
     assert_eq!(render(&d), MANIFEST);
@@ -113,7 +115,8 @@ fn set_when_absent_appends_the_key() {
         "",
     ));
 
-    let change = do_set_usage_constraint(&mut d, LIBRARY, &req("^0.11")).unwrap();
+    let change =
+        do_set_usage_constraint(d.as_object_mut().unwrap(), LIBRARY, &req("^0.11")).unwrap();
 
     assert_eq!(
         change,
@@ -129,7 +132,8 @@ fn set_when_absent_appends_the_key() {
 fn null_constraint_counts_as_absent_and_keeps_its_position() {
     let mut d = doc(&MANIFEST.replace(&format!("\"{LEGACY}\""), "null"));
 
-    let change = do_set_usage_constraint(&mut d, LIBRARY, &req(TARGET)).unwrap();
+    let change =
+        do_set_usage_constraint(d.as_object_mut().unwrap(), LIBRARY, &req(TARGET)).unwrap();
 
     assert_eq!(
         change,
@@ -145,7 +149,8 @@ fn null_constraint_counts_as_absent_and_keeps_its_position() {
 fn unchanged_leaves_the_document_alone() {
     let mut d = doc(MANIFEST);
 
-    let change = do_set_usage_constraint(&mut d, LIBRARY, &req(LEGACY)).unwrap();
+    let change =
+        do_set_usage_constraint(d.as_object_mut().unwrap(), LIBRARY, &req(LEGACY)).unwrap();
 
     assert_eq!(
         change,
@@ -159,12 +164,22 @@ fn unchanged_leaves_the_document_alone() {
 #[test]
 fn not_found_without_usage_key_and_without_match() {
     let mut d = doc(r#"{"name": "n", "version": "1.0.0"}"#);
-    let change = do_set_usage_constraint(&mut d, "pkg:sysand/acme/absent", &req("1")).unwrap();
+    let change = do_set_usage_constraint(
+        d.as_object_mut().unwrap(),
+        "pkg:sysand/acme/absent",
+        &req("1"),
+    )
+    .unwrap();
     assert_eq!(change, ConstraintChange::NotFound);
     assert_eq!(d, doc(r#"{"name": "n", "version": "1.0.0"}"#));
 
     let mut d = doc(MANIFEST);
-    let change = do_set_usage_constraint(&mut d, "pkg:sysand/acme/absent", &req("1")).unwrap();
+    let change = do_set_usage_constraint(
+        d.as_object_mut().unwrap(),
+        "pkg:sysand/acme/absent",
+        &req("1"),
+    )
+    .unwrap();
     assert_eq!(change, ConstraintChange::NotFound);
     assert_eq!(render(&d), MANIFEST);
 }
@@ -174,7 +189,8 @@ fn directory_usage_is_refused_rather_than_reported_missing() {
     // The directory usage is the same project the PURL names, so
     // "not declared" would be false; it just cannot carry a constraint.
     let mut d = doc(MANIFEST);
-    let err = do_set_usage_constraint(&mut d, LOCAL_LIB, &req("1")).unwrap_err();
+    let err =
+        do_set_usage_constraint(d.as_object_mut().unwrap(), LOCAL_LIB, &req("1")).unwrap_err();
 
     assert_matches!(
         err,
@@ -199,7 +215,8 @@ fn directory_usage_matches_through_the_normalized_identifier() {
     });
     let before = d.clone();
 
-    let err = do_set_usage_constraint(&mut d, LOCAL_LIB, &req("1")).unwrap_err();
+    let err =
+        do_set_usage_constraint(d.as_object_mut().unwrap(), LOCAL_LIB, &req("1")).unwrap_err();
 
     assert_matches!(
         err,
@@ -220,7 +237,8 @@ fn kpar_path_usage_is_refused_by_its_identifier() {
         "name": "local-lib",
     });
 
-    let err = do_set_usage_constraint(&mut d, LOCAL_LIB, &req("1")).unwrap_err();
+    let err =
+        do_set_usage_constraint(d.as_object_mut().unwrap(), LOCAL_LIB, &req("1")).unwrap_err();
 
     assert_matches!(
         err,
@@ -242,7 +260,8 @@ fn a_resource_and_a_typed_usage_of_one_project_are_ambiguous() {
     });
     let before = d.clone();
 
-    let err = do_set_usage_constraint(&mut d, LIBRARY, &req(TARGET)).unwrap_err();
+    let err =
+        do_set_usage_constraint(d.as_object_mut().unwrap(), LIBRARY, &req(TARGET)).unwrap_err();
 
     assert_matches!(
         err,
@@ -260,7 +279,7 @@ fn an_unrecognized_usage_shape_is_refused() {
     d["usage"][0] = serde_json::json!({ "x-future-kind": "somewhere" });
     let before = d.clone();
 
-    let err = do_set_usage_constraint(&mut d, LIBRARY, &req("1")).unwrap_err();
+    let err = do_set_usage_constraint(d.as_object_mut().unwrap(), LIBRARY, &req("1")).unwrap_err();
 
     assert_matches!(
         err,
@@ -279,7 +298,8 @@ fn ambiguous_is_refused_before_editing() {
     d["usage"][0] = serde_json::json!({ "resource": LIBRARY });
     let before = d.clone();
 
-    let err = do_set_usage_constraint(&mut d, LIBRARY, &req(TARGET)).unwrap_err();
+    let err =
+        do_set_usage_constraint(d.as_object_mut().unwrap(), LIBRARY, &req(TARGET)).unwrap_err();
 
     assert_matches!(
         err,
@@ -293,15 +313,9 @@ fn ambiguous_is_refused_before_editing() {
 
 #[test]
 fn malformed_documents_are_rejected() {
-    let mut d = doc("[]");
-    assert_matches!(
-        do_set_usage_constraint(&mut d, LIBRARY, &req("1")).unwrap_err(),
-        SetConstraintError::NotAnObject
-    );
-
     let mut d = doc(r#"{"usage": {"resource": "x"}}"#);
     assert_matches!(
-        do_set_usage_constraint(&mut d, LIBRARY, &req("1")).unwrap_err(),
+        do_set_usage_constraint(d.as_object_mut().unwrap(), LIBRARY, &req("1")).unwrap_err(),
         SetConstraintError::UsageNotAnArray
     );
 }
@@ -342,7 +356,7 @@ mod filesystem {
 
     fn context(dir: &Utf8TempDir) -> ProjectContext {
         let project = LocalSrcProject::new_access(dir.path(), None);
-        let definition = project.get_project().unwrap();
+        let definition = project.get_project_for_edit(None).unwrap();
         ProjectContext::new(None, Some(project), definition)
     }
 
@@ -498,7 +512,7 @@ mod index_usage {
         let mut d = doc(INDEX_MANIFEST);
 
         let change = do_set_index_usage_constraint(
-            &mut d,
+            d.as_object_mut().unwrap(),
             &index_publisher("Acme Labs"),
             &index_name("My Lib"),
             &req("^2"),
@@ -526,7 +540,7 @@ mod index_usage {
         let mut d = doc(INDEX_MANIFEST);
 
         let change = do_set_index_usage_constraint(
-            &mut d,
+            d.as_object_mut().unwrap(),
             &index_publisher("Acme Labs"),
             &index_name("Other"),
             &req("^2"),
@@ -544,7 +558,7 @@ mod index_usage {
         let before = d.clone();
 
         let err = do_set_index_usage_constraint(
-            &mut d,
+            d.as_object_mut().unwrap(),
             &index_publisher("Acme Labs"),
             &index_name("My Lib"),
             &req("^2"),
@@ -566,7 +580,7 @@ mod index_usage {
         let mut d = doc(INDEX_MANIFEST);
 
         let err = do_set_index_usage_constraint(
-            &mut d,
+            d.as_object_mut().unwrap(),
             &index_publisher("acme labs"),
             &index_name("my lib"),
             &req("^2"),
@@ -586,7 +600,7 @@ mod index_usage {
         let mut d = doc(INDEX_MANIFEST);
 
         let err = do_set_index_usage_constraint(
-            &mut d,
+            d.as_object_mut().unwrap(),
             &index_publisher("mock"),
             &index_name("library"),
             &req("^2"),
@@ -601,8 +615,12 @@ mod index_usage {
     fn purl_of_an_index_usage_points_at_publisher_and_name() {
         let mut d = doc(INDEX_MANIFEST);
 
-        let err =
-            do_set_usage_constraint(&mut d, "pkg:sysand/acme-labs/my-lib", &req("^2")).unwrap_err();
+        let err = do_set_usage_constraint(
+            d.as_object_mut().unwrap(),
+            "pkg:sysand/acme-labs/my-lib",
+            &req("^2"),
+        )
+        .unwrap_err();
 
         assert_matches!(
             err,

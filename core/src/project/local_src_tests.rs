@@ -452,7 +452,7 @@ fn including_a_file_does_not_turn_a_toml_project_into_both() {
     std::fs::write(dir.path().join("a.sysml"), "part def A;").expect("write a.sysml");
 
     let project = toml_project(dir.path());
-    let definition = project.get_project().expect("readable");
+    let definition = project.get_project_for_edit(None).expect("readable");
     let mut ctx = ProjectContext::new(None, Some(project), definition);
     ctx.edit(IncludeFiles {
         paths: vec![typed_path::Utf8UnixPathBuf::from("a.sysml")],
