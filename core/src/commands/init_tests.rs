@@ -11,7 +11,7 @@ use crate::manifest::common::InheritFrom;
 use crate::manifest::workspace_config::{GroupProperties, WorkspaceConfig};
 use crate::model::{KnownMetamodel, ProjectName, ProjectPublisher};
 use crate::project::memory::InMemoryError;
-use crate::project::{ProjectRead as _, memory::InMemoryProject};
+use crate::project::memory::InMemoryProject;
 
 const OMG_SYSML: &str = "https://www.omg.org/spec/SysML/20250201";
 const SYSIDE_SYSML: &str = "https://www.sysand.com/spec/SysML/20250201";
@@ -67,7 +67,7 @@ fn bare(workspace: Option<&WorkspaceConfig>) -> InitProject<'_> {
 fn init_ext(init: InitProject<'_>) -> Result<String, InitError<InMemoryError>> {
     let mut storage = InMemoryProject::default();
     do_init_toml(init, &mut storage)?;
-    Ok(storage.manifest_document().expect("a manifest").to_string())
+    Ok(storage.model_toml.expect("a manifest"))
 }
 
 /// A workspace whose default group gives every inheritable key `init`
@@ -277,9 +277,7 @@ fn init_with_a_syside_metamodel_writes_the_layout_and_the_root_file() {
         "https://www.sysand.com/spec/KerML/20250201".to_owned(),
     )
     .expect("the project is created");
-    let manifest = crate::project::ProjectRead::manifest_document(&project)
-        .expect("a manifest")
-        .to_string();
+    let manifest = project.model_toml.clone().expect("a manifest");
     assert!(!manifest.contains("sources"), "{manifest}");
     assert!(
         manifest.contains("root = \"my-widgets.kerml\"\n"),

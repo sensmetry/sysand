@@ -13,7 +13,6 @@ use crate::project::VersionAndUsage;
 use crate::{
     context::ProjectContext,
     lock::Source,
-    manifest::edit::DocumentMut,
     project::{ProjectDefinition, ProjectRead, ProjectReadAsync},
 };
 
@@ -58,10 +57,6 @@ impl ProjectRead for NullProject {
         match self.nothing {}
     }
 
-    fn manifest_document(&self) -> Result<DocumentMut, crate::project::ManifestError<Self::Error>> {
-        match self.nothing {}
-    }
-
     fn get_project(&self) -> Result<Option<ProjectDefinition>, Self::Error> {
         match self.nothing {}
     }
@@ -103,10 +98,6 @@ impl ProjectReadAsync for NullProject {
     type Error = NotARealProjectError;
 
     fn format(&self) -> Result<crate::project::ProjectFormat, Self::Error> {
-        match self.nothing {}
-    }
-
-    fn manifest_document(&self) -> Result<DocumentMut, crate::project::ManifestError<Self::Error>> {
         match self.nothing {}
     }
 

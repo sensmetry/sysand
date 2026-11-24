@@ -10,20 +10,14 @@ use sysand_core::project::{
     version_and_usage_by_definition,
 };
 use sysand_core::{
-    manifest::{
-        MODEL_TOML_FILE,
-        edit::{self, DocumentMut},
-        kpar_view,
-        project::ResolvedProject,
-    },
+    manifest::{MODEL_TOML_FILE, edit::DocumentMut, kpar_view, project::ResolvedProject},
     model::{
         InterchangeProjectInfoPartial, InterchangeProjectInfoRaw,
         InterchangeProjectMetadataPartial, InterchangeProjectMetadataRaw, META_JSON_FILE,
         PROJECT_JSON_FILE, PartialManifest,
     },
     project::{
-        ManifestError, ManifestWriteError, ProjectDefinition, ProjectFormat, ProjectMut,
-        ProjectRead,
+        ManifestWriteError, ProjectDefinition, ProjectFormat, ProjectMut, ProjectRead,
         utils::{FsIoError, ProjectDeserializationError, read_json_manifest},
     },
 };
@@ -174,17 +168,6 @@ impl ProjectLocalBrowserStorage {
 impl ProjectRead for ProjectLocalBrowserStorage {
     type Error = Error;
 
-    fn manifest_document(&self) -> Result<DocumentMut, ManifestError<Self::Error>> {
-        if self.format()? != ProjectFormat::Toml {
-            return Err(ManifestError::NoTomlManifest);
-        }
-        let text = self
-            .vfs
-            .read_string(self.root_path.join(MODEL_TOML_FILE))
-            .map_err(Error::from)?;
-        Ok(edit::validated(MODEL_TOML_FILE, &text).map_err(Error::from)?)
-    }
-
     fn format(&self) -> Result<ProjectFormat, Self::Error> {
         let toml = self.vfs.exists(self.root_path.join(MODEL_TOML_FILE))?;
         let json = self.vfs.exists(self.root_path.join(PROJECT_JSON_FILE))?
@@ -301,9 +284,8 @@ impl ProjectMut for ProjectLocalBrowserStorage {
             return Err(Error::AlreadyExists(MODEL_TOML_FILE.into()).into());
         }
 
-        let text = edit::checked_text(MODEL_TOML_FILE, document).map_err(Error::from)?;
         self.vfs
-            .write_string(&manifest_path, text)
+            .write_string(&manifest_path, document.to_string())
             .map_err(Error::from)?;
         Ok(())
     }

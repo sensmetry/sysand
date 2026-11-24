@@ -18,7 +18,6 @@ use crate::{
     context::ProjectContext,
     lock::Source,
     manifest::MODEL_TOML_FILE,
-    manifest::edit::DocumentMut,
     model::InterchangeProjectUsage,
     project::{
         self, ProjectDefinition, ProjectFormat, ProjectRead,
@@ -346,18 +345,6 @@ impl ProjectRead for FileResolverProject {
         match self {
             Self::LocalSrcProject(project) => Ok(project.format()?),
             Self::LocalKParProject(project) => Ok(project.format()?),
-        }
-    }
-
-    /// Forwarded for the same reason as [`Self::format`].
-    fn manifest_document(&self) -> Result<DocumentMut, project::ManifestError<Self::Error>> {
-        match self {
-            Self::LocalSrcProject(project) => project
-                .manifest_document()
-                .map_err(|e| e.map_project_read(Into::into)),
-            Self::LocalKParProject(project) => project
-                .manifest_document()
-                .map_err(|e| e.map_project_read(Into::into)),
         }
     }
 

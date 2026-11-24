@@ -38,6 +38,21 @@ pub struct JsonMaps {
 }
 
 impl JsonMaps {
+    /// The documents a project writes for `definition`: its typed forms,
+    /// serialized.
+    pub fn of_written(definition: &JsonDefinition) -> Self {
+        fn object(value: &impl serde::Serialize) -> Map<String, Value> {
+            match serde_json::to_value(value).expect("a document serializes") {
+                Value::Object(object) => object,
+                _ => unreachable!("a document is an object"),
+            }
+        }
+        Self {
+            info: object(definition.info()),
+            meta: object(definition.meta()),
+        }
+    }
+
     /// The documents as reading them would validate them, with the
     /// warnings dropped.
     pub fn validate(&self) -> Result<JsonDefinition, ProjectDeserializationError> {

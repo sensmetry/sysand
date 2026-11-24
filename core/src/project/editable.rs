@@ -7,7 +7,6 @@ use crate::project::VersionAndUsage;
 use crate::{
     context::ProjectContext,
     lock::Source,
-    manifest::edit::DocumentMut,
     project::{ProjectDefinition, ProjectFormat, ProjectRead},
 };
 
@@ -43,10 +42,6 @@ impl<P: ProjectRead> EditableProject<P> {
 impl<P: ProjectRead> ProjectRead for EditableProject<P> {
     fn format(&self) -> Result<ProjectFormat, Self::Error> {
         self.inner.format()
-    }
-
-    fn manifest_document(&self) -> Result<DocumentMut, crate::project::ManifestError<Self::Error>> {
-        self.inner.manifest_document()
     }
 
     type Error = P::Error;

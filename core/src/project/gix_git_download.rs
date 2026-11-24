@@ -13,7 +13,6 @@ use crate::{
     cancel::CancellationToken,
     context::ProjectContext,
     lock::Source,
-    manifest::edit::DocumentMut,
     project::{
         ProjectDefinition, ProjectRead, VersionAndUsage,
         local_src::{LocalSrcError, LocalSrcProject, PathError},
@@ -164,14 +163,6 @@ impl ProjectRead for GixDownloadedProject {
     fn format(&self) -> Result<super::ProjectFormat, Self::Error> {
         self.ensure_downloaded()?;
         Ok(self.inner.format()?)
-    }
-
-    /// A `model.toml` project is refused, as [`Self::get_project`] refuses it.
-    fn manifest_document(&self) -> Result<DocumentMut, super::ManifestError<Self::Error>> {
-        if self.format()? == super::ProjectFormat::Toml {
-            return Err(GixDownloadedError::TomlProject(self.url.to_string()).into());
-        }
-        Err(super::ManifestError::NoTomlManifest)
     }
 
     fn version_and_usage(&self) -> Result<Option<VersionAndUsage>, Self::Error> {

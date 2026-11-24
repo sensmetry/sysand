@@ -7,11 +7,7 @@ use crate::project::VersionAndUsage;
 use crate::{
     context::ProjectContext,
     lock::Source,
-    manifest::edit::DocumentMut,
-    project::{
-        CanonicalizationError, ManifestError, ProjectDefinition, ProjectFormat, ProjectRead,
-        Utf8UnixPath,
-    },
+    project::{CanonicalizationError, ProjectDefinition, ProjectFormat, ProjectRead, Utf8UnixPath},
 };
 
 /// Pair of project storages where `local` and `remote` contain the same project
@@ -44,12 +40,6 @@ pub enum CachedProjectError<LocalError, RemoteError> {
 impl<Local: ProjectRead, Remote: ProjectRead> ProjectRead for CachedProject<Local, Remote> {
     fn format(&self) -> Result<ProjectFormat, Self::Error> {
         self.local.format().map_err(CachedProjectError::Local)
-    }
-
-    fn manifest_document(&self) -> Result<DocumentMut, ManifestError<Self::Error>> {
-        self.local
-            .manifest_document()
-            .map_err(|error| error.map_project_read(CachedProjectError::Local))
     }
 
     type Error = CachedProjectError<Local::Error, Remote::Error>;

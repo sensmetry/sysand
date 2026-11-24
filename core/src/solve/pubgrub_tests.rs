@@ -11,7 +11,6 @@ use semver::VersionReq;
 use super::solve;
 use crate::{
     env::memory::MemoryStorageEnvironment,
-    manifest::edit::DocumentMut,
     model::{
         InterchangeProjectInfoRaw, InterchangeProjectMetadataRaw, InterchangeProjectUsage,
         InterchangeProjectUsageRaw,
@@ -556,10 +555,6 @@ impl ProjectRead for StubProject {
 
     fn format(&self) -> Result<crate::project::ProjectFormat, Self::Error> {
         Ok(crate::project::ProjectFormat::Json)
-    }
-
-    fn manifest_document(&self) -> Result<DocumentMut, crate::project::ManifestError<Self::Error>> {
-        Err(crate::project::ManifestError::NoTomlManifest)
     }
 
     fn get_project(&self) -> Result<Option<crate::project::ProjectDefinition>, Self::Error> {

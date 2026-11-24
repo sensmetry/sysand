@@ -20,7 +20,7 @@ use sysand_core::{
     lock::Lockfile,
     model::InterchangeProjectUsage,
     project::{
-        ProjectDefinition, ProjectRead,
+        JsonDefinition, JsonMaps, ManifestSnapshot, ProjectRead,
         editable::EditableProject,
         local_kpar::LocalKParProjectRaw,
         local_src::LocalSrcProject,
@@ -102,32 +102,34 @@ pub fn command_clone<Policy: HTTPAuthentication>(
         );
     }
 
-    let (provided_usages, locator, local_project, std_resolver) = match obtain_project(
-        locator,
-        version_constraint,
-        resolution_opts,
-        config,
-        &client,
-        &runtime,
-        auth_policy.clone(),
-        project_path.clone(),
-        cancellation.clone(),
-    ) {
-        Ok(ret) => ret,
-        Err(e) => {
-            // Safe: the dir was checked to be initially empty, so no
-            // unrelated files are affected.
-            clean_dir(target);
-            return Err(e);
-        }
-    };
+    let (provided_usages, locator, local_project, cloned_project, std_resolver) =
+        match obtain_project(
+            locator,
+            version_constraint,
+            resolution_opts,
+            config,
+            &client,
+            &runtime,
+            auth_policy.clone(),
+            project_path.clone(),
+            cancellation.clone(),
+        ) {
+            Ok(ret) => ret,
+            Err(e) => {
+                // Safe: the dir was checked to be initially empty, so no
+                // unrelated files are affected.
+                clean_dir(target);
+                return Err(e);
+            }
+        };
 
     // The context of the cloned project. A clone creates a project outside
     // any scope, so no workspace is consulted and no lock is taken.
+    let written = JsonMaps::of_written(&cloned_project);
     let mut ctx = ProjectContext::new(
         None,
         Some(local_project.clone()),
-        local_project.get_project_for_edit(None)?,
+        Some(ManifestSnapshot::json(cloned_project, written)),
     );
     ctx.current_directory.clone_from(&project_path);
     ctx.config_root = project_path;
@@ -202,6 +204,7 @@ fn obtain_project<Policy: HTTPAuthentication>(
         ProvidedProjects,
         ProjectLocator,
         LocalSrcProject,
+        JsonDefinition,
         StandardResolver<Policy>,
     ),
     anyhow::Error,
@@ -266,7 +269,7 @@ fn obtain_project<Policy: HTTPAuthentication>(
         auth_policy,
         cancellation,
     );
-    match &locator {
+    let json = match &locator {
         ProjectLocator::Iri(iri) => {
             log::info!(
                 "{header}{cloning:>12}{header:#} project with IRI `{}` to\n\
@@ -284,6 +287,7 @@ fn obtain_project<Policy: HTTPAuthentication>(
                 json.info().name,
                 json.info().version
             );
+            json
         }
         ProjectLocator::Index {
             resolve,
@@ -303,6 +307,7 @@ fn obtain_project<Policy: HTTPAuthentication>(
                 json.info().name,
                 json.info().version
             );
+            json
         }
         ProjectLocator::Dir(path) => {
             if wrapfs::is_file(path)? {
@@ -320,7 +325,7 @@ fn obtain_project<Policy: HTTPAuthentication>(
                 &mut local_project,
                 path,
                 remote_project,
-            )?;
+            )?
         }
         ProjectLocator::KparPath(path) => {
             if wrapfs::is_dir(path)? {
@@ -338,11 +343,11 @@ fn obtain_project<Policy: HTTPAuthentication>(
                 &mut local_project,
                 path,
                 remote_project,
-            )?;
+            )?
         }
-    }
+    };
 
-    Ok((provided_usages, locator, local_project, std_resolver))
+    Ok((provided_usages, locator, local_project, json, std_resolver))
 }
 
 fn clone_local<P: ProjectRead>(
@@ -353,7 +358,7 @@ fn clone_local<P: ProjectRead>(
     local_project: &mut LocalSrcProject,
     path: &Utf8PathBuf,
     remote_project: P,
-) -> Result<ProjectDefinition, anyhow::Error> {
+) -> Result<JsonDefinition, anyhow::Error> {
     if let Some(vc) = version_constraint {
         let version = remote_project
             .get_project()?
@@ -380,7 +385,7 @@ fn clone_local<P: ProjectRead>(
         json.info().name,
         json.info().version
     );
-    Ok(ProjectDefinition::Json(json))
+    Ok(json)
 }
 
 /// Obtains a project identified by `resolve` via `resolver`. If

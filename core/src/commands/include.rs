@@ -68,8 +68,6 @@ pub enum IncludeError<ProjectError> {
     #[error(transparent)]
     Edit(EditError),
     #[error(transparent)]
-    Manifest(#[from] crate::project::ManifestError<ProjectError>),
-    #[error(transparent)]
     ManifestWrite(#[from] crate::project::ManifestWriteError<ProjectError>),
 }
 

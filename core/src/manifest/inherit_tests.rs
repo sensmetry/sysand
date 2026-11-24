@@ -1,25 +1,25 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 // SPDX-FileCopyrightText: © 2026 Sysand contributors <opensource@sensmetry.com>
 
-use toml::Spanned;
-use toml::de::DeTable;
+use toml_edit::Document;
 
 use crate::manifest::common::InheritFrom;
 use crate::manifest::diagnostics::{Diagnostics, KeyLocation};
 use crate::manifest::inherit::{MetaProperty, inheritable, inheritable_table, own};
 use crate::manifest::reader::TableReader;
 use crate::manifest::spans::Source;
+use crate::manifest::view::TableView;
 
 /// A document read the way `[project]` is read, but at the top level, so
 /// that a test writes one key and nothing else.
-fn parse(text: &'static str) -> (Spanned<DeTable<'static>>, Source<'static>) {
+fn parse(text: &'static str) -> (Document<String>, Source<'static>) {
     let source = Source::new("model.toml", text);
     let table = source.read().expect("the test document parses");
     (table, source)
 }
 
-fn top<'a>(table: &'a Spanned<DeTable<'a>>, source: &'a Source<'a>) -> TableReader<'a> {
-    TableReader::new(table.get_ref(), None, KeyLocation::TopLevel, source)
+fn top<'a>(table: &'a Document<String>, source: &'a Source<'a>) -> TableReader<'a> {
+    TableReader::new(TableView::root(table), None, KeyLocation::TopLevel, source)
 }
 
 fn texts(report: &Diagnostics) -> Vec<&str> {

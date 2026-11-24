@@ -44,15 +44,6 @@ pub enum RemoveError<ProjectError> {
     MissingInfo,
 }
 
-impl<ProjectError> From<crate::project::ManifestError<ProjectError>> for RemoveError<ProjectError> {
-    fn from(error: crate::project::ManifestError<ProjectError>) -> Self {
-        match error {
-            crate::project::ManifestError::Project(e) => Self::Project(e),
-            crate::project::ManifestError::NoTomlManifest => Self::MissingInfo,
-        }
-    }
-}
-
 impl<ProjectError> From<crate::project::ManifestWriteError<ProjectError>>
     for RemoveError<ProjectError>
 {

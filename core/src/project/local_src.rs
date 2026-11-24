@@ -19,9 +19,7 @@ use crate::{
     context::ProjectContext,
     lock::Source,
     manifest::{
-        MODEL_TOML_FILE, ParsedModelToml,
-        edit::{self, DocumentMut},
-        kpar_view,
+        MODEL_TOML_FILE, ModelToml, ParsedModelToml, TomlDocument, edit::DocumentMut, kpar_view,
         project::ResolvedProject,
     },
     model::{
@@ -30,8 +28,8 @@ use crate::{
         PROJECT_JSON_FILE, PartialManifest,
     },
     project::{
-        FormatError, JsonDefinition, JsonMaps, ManifestError, ManifestSnapshot, ProjectDefinition,
-        ProjectMut, ProjectRead, TomlDocument, VersionAndUsage,
+        FormatError, JsonDefinition, JsonMaps, ManifestSnapshot, ProjectDefinition, ProjectMut,
+        ProjectRead, VersionAndUsage,
         utils::{ToPathBuf as _, wrapfs},
         version_and_usage_by_definition,
     },
@@ -349,16 +347,33 @@ impl LocalSrcProject {
         match detect_format(&self.project_path)? {
             ProjectFormat::Both => return Err(self.ambiguous_error()?),
             ProjectFormat::Toml => {
-                // The text is the walk's read when there is one, and the
-                // manifest is not a workspace member's.
-                let text = match &model_toml {
-                    Some(parsed) if self.member_manifest.is_none() => parsed.text.clone(),
-                    Some(_) | None => self.model_toml_text()?,
+                // The walk's read is the document, unless the manifest is a
+                // workspace member's.
+                if self.member_manifest.is_none()
+                    && let Some(ParsedModelToml {
+                        kind: _,
+                        manifest,
+                        document: Some(document),
+                    }) = model_toml
+                {
+                    let resolved = kpar_view::resolved_of_parsed(MODEL_TOML_FILE, manifest)?;
+                    return Ok(Some(ManifestSnapshot::toml(
+                        resolved,
+                        TomlDocument::Parsed(document),
+                    )));
+                }
+                let text = self.model_toml_text()?;
+                let parsed = ModelToml::parse_with_kind(MODEL_TOML_FILE, &text);
+                let resolved = match &self.member_manifest {
+                    Some(manifest) => (**manifest).clone(),
+                    None => kpar_view::resolved_of_parsed(MODEL_TOML_FILE, parsed.manifest)?,
                 };
-                let resolved = self.resolved_model_toml(model_toml)?;
+                let Some(document) = parsed.document else {
+                    unreachable!("a manifest that resolved is TOML")
+                };
                 return Ok(Some(ManifestSnapshot::toml(
                     resolved,
-                    TomlDocument::Text(text),
+                    TomlDocument::Parsed(document),
                 )));
             }
             ProjectFormat::Json | ProjectFormat::Neither => {}
@@ -520,9 +535,13 @@ impl ProjectMut for LocalSrcProject {
             .map_err(|problem| self.format_error(problem))?;
 
         let path = self.project_path.join(MODEL_TOML_FILE);
-        let text = edit::checked_text(MODEL_TOML_FILE, document).map_err(LocalSrcError::from)?;
         wrapfs::create_dir_all(&self.project_path).map_err(LocalSrcError::from)?;
-        write_file(&path, text.as_bytes(), overwrite, MODEL_TOML_FILE)?;
+        write_file(
+            &path,
+            document.to_string().as_bytes(),
+            overwrite,
+            MODEL_TOML_FILE,
+        )?;
 
         Ok(())
     }
@@ -614,14 +633,6 @@ impl ProjectRead for LocalSrcProject {
 
     fn format(&self) -> Result<ProjectFormat, Self::Error> {
         Ok(detect_format(&self.project_path)?)
-    }
-
-    fn manifest_document(&self) -> Result<DocumentMut, ManifestError<Self::Error>> {
-        if self.format()? != ProjectFormat::Toml {
-            return Err(ManifestError::NoTomlManifest);
-        }
-        let text = self.model_toml_text()?;
-        Ok(edit::validated(MODEL_TOML_FILE, &text).map_err(LocalSrcError::from)?)
     }
 
     fn get_project(&self) -> Result<Option<ProjectDefinition>, LocalSrcError> {

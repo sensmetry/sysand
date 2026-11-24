@@ -1,23 +1,23 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 // SPDX-FileCopyrightText: © 2026 Sysand contributors <opensource@sensmetry.com>
 
-use toml::Spanned;
-use toml::de::DeTable;
+use toml_edit::Document;
 
 use crate::manifest::diagnostics::{Diagnostics, KeyLocation, Severity};
 use crate::manifest::reader::TableReader;
 use crate::manifest::spans::Source;
+use crate::manifest::view::TableView;
 
 /// Parse a test document the way a reader does: once, keeping both the
 /// values and where they came from.
-fn parse(text: &'static str) -> (Spanned<DeTable<'static>>, Source<'static>) {
+fn parse(text: &'static str) -> (Document<String>, Source<'static>) {
     let source = Source::new("model.toml", text);
     let table = source.read().expect("the test document parses");
     (table, source)
 }
 
-fn top<'a>(table: &'a Spanned<DeTable<'a>>, source: &'a Source<'a>) -> TableReader<'a> {
-    TableReader::new(table.get_ref(), None, KeyLocation::TopLevel, source)
+fn top<'a>(table: &'a Document<String>, source: &'a Source<'a>) -> TableReader<'a> {
+    TableReader::new(TableView::root(table), None, KeyLocation::TopLevel, source)
 }
 
 fn texts(report: &Diagnostics) -> Vec<&str> {

@@ -15,7 +15,6 @@ use crate::{
     context::ProjectContext,
     env::utils::ErrorBound,
     lock::Source,
-    manifest::edit::DocumentMut,
     project::{CanonicalizationError, ProjectDefinition, ProjectFormat, ProjectRead},
     resolve::{ResolutionInfo, ResolveRead},
 };
@@ -110,17 +109,6 @@ impl<HigherProject: ProjectRead, LowerProject: ProjectRead> ProjectRead
     for PriorityProject<HigherProject, LowerProject>
 {
     type Error = PriorityError<HigherProject::Error, LowerProject::Error>;
-
-    fn manifest_document(&self) -> Result<DocumentMut, crate::project::ManifestError<Self::Error>> {
-        match self {
-            Self::HigherProject(project) => project
-                .manifest_document()
-                .map_err(|e| e.map_project_read(PriorityError::Higher)),
-            Self::LowerProject(project) => project
-                .manifest_document()
-                .map_err(|e| e.map_project_read(PriorityError::Lower)),
-        }
-    }
 
     fn get_project(&self) -> Result<Option<ProjectDefinition>, Self::Error> {
         match self {

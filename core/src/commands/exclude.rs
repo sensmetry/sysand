@@ -41,8 +41,6 @@ pub enum ExcludeError<ProjectError> {
     #[error(transparent)]
     Edit(EditError),
     #[error(transparent)]
-    Manifest(#[from] crate::project::ManifestError<ProjectError>),
-    #[error(transparent)]
     ManifestWrite(#[from] crate::project::ManifestWriteError<ProjectError>),
     /// A Syside-metamodel `model.toml` has no `sources` to remove from.
     #[error("a Syside-metamodel project lists no `sources`; its files are reached from its `root`")]

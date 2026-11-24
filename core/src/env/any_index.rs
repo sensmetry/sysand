@@ -23,10 +23,8 @@ use crate::{
         local_index::{LocalIndexEnvironment, LocalIndexError},
     },
     lock::Source,
-    manifest::edit::DocumentMut,
     project::{
-        AsAsyncProject, CanonicalizationError, ManifestError, ProjectDefinition, ProjectFormat,
-        ProjectReadAsync,
+        AsAsyncProject, CanonicalizationError, ProjectDefinition, ProjectFormat, ProjectReadAsync,
         index_entry::{IndexEntryProject, IndexEntryProjectError},
         local_kpar::{LocalKParError, LocalKParProject},
     },
@@ -72,17 +70,6 @@ pub enum AnyIndexProjectError {
 
 impl<Policy: HTTPAuthentication> ProjectReadAsync for AnyIndexProject<Policy> {
     type Error = AnyIndexProjectError;
-
-    fn manifest_document(&self) -> Result<DocumentMut, ManifestError<Self::Error>> {
-        match self {
-            Self::Remote(project) => project
-                .manifest_document()
-                .map_err(|e| e.map_project_read(Into::into)),
-            Self::Filesystem(project) => project
-                .manifest_document()
-                .map_err(|e| e.map_project_read(Into::into)),
-        }
-    }
 
     async fn get_project_async(&self) -> Result<Option<ProjectDefinition>, Self::Error> {
         match self {

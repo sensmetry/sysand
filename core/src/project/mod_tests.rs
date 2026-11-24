@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 // SPDX-FileCopyrightText: © 2026 Sysand contributors <opensource@sensmetry.com>
 
-use std::assert_matches;
 use std::collections::HashMap;
 
 use indexmap::IndexMap;
@@ -16,8 +15,8 @@ use crate::{
         KerMlChecksumAlg,
     },
     project::{
-        ManifestError, ManifestWriteError, ProjectChecksum, ProjectDefinition, ProjectFormat,
-        ProjectMut, ProjectRead, VersionAndUsage, hash_reader,
+        ManifestWriteError, ProjectChecksum, ProjectDefinition, ProjectFormat, ProjectMut,
+        ProjectRead, VersionAndUsage, hash_reader,
         memory::{InMemoryError, InMemoryProject},
         reference::ProjectReference,
     },
@@ -113,10 +112,6 @@ impl ProjectRead for Silent {
         Ok(ProjectFormat::Json)
     }
 
-    fn manifest_document(&self) -> Result<DocumentMut, ManifestError<Self::Error>> {
-        Err(ManifestError::NoTomlManifest)
-    }
-
     /// These stubs stand in for a single project, not an index listing.
     fn source_may_offer_multiple_versions(&self) -> bool {
         false
@@ -165,10 +160,6 @@ struct Toml;
 
 impl ProjectRead for Toml {
     type Error = InMemoryError;
-
-    fn manifest_document(&self) -> Result<DocumentMut, ManifestError<Self::Error>> {
-        unreachable!("the tests read only the format")
-    }
 
     /// These stubs stand in for a single project, not an index listing.
     fn source_may_offer_multiple_versions(&self) -> bool {
@@ -261,72 +252,4 @@ fn a_mutable_reference_forwards_a_manifest_write() {
     store(&mut project, &a_manifest()).expect("an in-memory project stores a manifest");
 
     assert_eq!(project.format().expect("a format"), ProjectFormat::Toml);
-}
-
-#[test]
-fn a_project_without_a_manifest_has_no_document() {
-    assert_matches!(
-        Silent.manifest_document(),
-        Err(ManifestError::NoTomlManifest)
-    );
-}
-
-#[test]
-fn a_memory_project_hands_back_its_manifest_document() {
-    // Comments included: what an editor needs is what the file says,
-    // not the values `manifest()` resolves out of it.
-    let commented = r#"manifest-version = "1.0"
-
-[project]
-# who publishes it
-publisher = "acme"
-name = "widgets"
-version = "1.0.0"
-sources = []
-"#;
-    let mut project = InMemoryProject::default();
-    project
-        .put_manifest_document(&commented.parse().expect("a manifest"), false)
-        .expect("stores a manifest");
-
-    let document = project.manifest_document().expect("a document");
-    assert!(document.to_string().contains("# who publishes it"));
-}
-
-#[test]
-fn a_manifest_this_sysand_cannot_read_is_refused_before_it_is_edited() {
-    // Parsing TOML is not reading a manifest. A file written for a
-    // version this Sysand does not support parses perfectly well and
-    // must not be edited.
-    let newer = r#"manifest-version = "2.0"
-
-[project]
-publisher = "acme"
-name = "widgets"
-version = "1.0.0"
-sources = []
-"#;
-    let project = InMemoryProject {
-        model_toml: Some(newer.to_owned()),
-        ..InMemoryProject::default()
-    };
-
-    let error = project
-        .manifest_document()
-        .expect_err("a manifest from the future is not editable");
-    assert!(error.to_string().contains("manifest-version 2"));
-}
-
-#[test]
-fn a_mutable_reference_forwards_the_manifest_document() {
-    fn document<P: ProjectRead>(project: P) -> Result<DocumentMut, ManifestError<P::Error>> {
-        project.manifest_document()
-    }
-
-    let mut project = InMemoryProject::default();
-    project
-        .put_manifest_document(&a_manifest(), false)
-        .expect("stores a manifest");
-
-    document(&project).expect("a reference forwards the manifest document");
 }

@@ -10,7 +10,7 @@
 //! Sysand's own validation, which reports every problem it finds in one
 //! report, with the position of each.
 //!
-//! Values are read straight off the parsed [`DeTable`], which accepts every
+//! Values are read straight off the parsed document, which accepts every
 //! type and keeps the span of every key and value; every judgement about a
 //! value is made here.
 //!
@@ -25,12 +25,11 @@ use std::ops::Range;
 use fluent_uri::Iri;
 use semver::Version;
 use spdx::Expression;
-use toml::Spanned;
-use toml::de::{DeTable, DeValue};
 
 use crate::manifest::common::{Maintainer, URL_KEYS, UrlsG};
 use crate::manifest::diagnostics::{Diagnostic, Diagnostics, KeyLocation, Position, ReadWarning};
 use crate::manifest::spans::Source;
+use crate::manifest::view::{Node, Spanned, TableView};
 use crate::model::{IndexPublisher, KnownMetamodel};
 
 /// How a message names a TOML type, given as the `type_str` of a value,
@@ -51,21 +50,23 @@ pub fn describe(type_str: &str) -> &'static str {
 /// A marker is the table `{ workspace = <bool-or-string> }` sitting where
 /// a plain value would otherwise go; this is the value it carries, when it
 /// is one.
-fn marker_value<'v, 'i>(value: &'v DeValue<'i>) -> Option<&'v DeValue<'i>> {
+fn marker_value<'i>(value: &Node<'i>) -> Option<Node<'i>> {
     match value {
-        DeValue::Table(table) if table.len() == 1 => table.get("workspace").map(Spanned::get_ref),
+        Node::Table(table) if table.len() == 1 => {
+            table.get("workspace").map(|value| value.get_ref().clone())
+        }
         _ => None,
     }
 }
 
-fn is_marker(value: &DeValue<'_>) -> bool {
+fn is_marker(value: &Node<'_>) -> bool {
     marker_value(value).is_some()
 }
 
 /// One table of a `model.toml` being read.
 #[derive(Clone, Debug)]
 pub struct TableReader<'a> {
-    table: &'a DeTable<'a>,
+    table: TableView<'a>,
     /// Where the table itself is written: the key that names it, or the
     /// `[[...]]` header of an entry of an array of tables. `None` for the
     /// document itself and for a table the file does not write.
@@ -76,7 +77,7 @@ pub struct TableReader<'a> {
 
 impl<'a> TableReader<'a> {
     pub fn new(
-        table: &'a DeTable<'a>,
+        table: TableView<'a>,
         span: Option<Range<usize>>,
         location: KeyLocation,
         source: &'a Source<'a>,
@@ -96,18 +97,18 @@ impl<'a> TableReader<'a> {
 
     /// The table as it was written, for the few readers that take it
     /// whole.
-    pub fn raw(&self) -> &'a DeTable<'a> {
+    pub fn raw(&self) -> TableView<'a> {
         self.table
     }
 
     /// The value of a key, whatever its type.
-    pub fn get(&self, key: &str) -> Option<&'a Spanned<DeValue<'a>>> {
+    pub fn get(&self, key: &str) -> Option<Spanned<'a>> {
         self.table.get(key)
     }
 
     /// The value a key's inheritance marker carries, when the key holds
     /// one.
-    pub fn marker(&self, key: &str) -> Option<&'a DeValue<'a>> {
+    pub fn marker(&self, key: &str) -> Option<Node<'a>> {
         marker_value(self.get(key)?.get_ref())
     }
 
@@ -125,24 +126,28 @@ impl<'a> TableReader<'a> {
     /// table that should carry it is.
     pub fn at(&self, key: &str) -> Option<Position> {
         match self.table.get_key_value(key) {
-            Some((key, _)) => Some(self.source.position(key.span())),
+            Some((key, _)) => self.source.position(key.span()),
             None => self.here(),
         }
     }
 
     /// Where the table itself is.
     pub fn here(&self) -> Option<Position> {
-        self.span.clone().map(|span| self.source.position(span))
+        let span = self.span.clone()?;
+        self.source.position(span)
     }
 
     /// Where one element of an array-valued key is; for an element that is
     /// not there, where the key is.
     pub fn at_element(&self, key: &str, index: usize) -> Option<Position> {
-        match self.get(key).map(Spanned::get_ref) {
-            Some(DeValue::Array(elements)) if index < elements.len() => {
-                Some(self.source.position(elements[index].span()))
-            }
-            _ => self.at(key),
+        match self.get(key) {
+            Some(value) => match value.get_ref() {
+                Node::Array(elements) if index < elements.len() => {
+                    self.source.position(elements[index].span())
+                }
+                _ => self.at(key),
+            },
+            None => self.at(key),
         }
     }
 
@@ -151,41 +156,41 @@ impl<'a> TableReader<'a> {
     pub fn unknown_keys(&self, known: &[&str], metamodel: Option<&str>) -> Vec<Diagnostic> {
         self.table
             .keys()
-            .filter(|key| !known.contains(&key.get_ref().as_ref()))
+            .filter(|key| !known.contains(&key.get_ref()))
             .map(|key| {
                 Diagnostic::from(ReadWarning::UnknownKey {
                     location: self.location.clone(),
-                    key: key.get_ref().clone().into_owned(),
+                    key: key.get_ref().to_owned(),
                     unrecognized_metamodel: metamodel.map(ToOwned::to_owned),
                 })
-                .at(self.source.position(key.span()))
+                .at_opt(self.source.position(key.span()))
             })
             .collect()
     }
 
     /// The value of a key that holds a string.
     pub fn string(&self, key: &str, report: &mut Diagnostics) -> Option<&'a str> {
-        let value = self.get(key)?.get_ref();
-        if let DeValue::String(text) = value {
+        let value = self.get(key)?;
+        if let Node::String(text) = value.get_ref() {
             return Some(text);
         }
-        report.push(self.wrong_type(key, "a string", value));
+        report.push(self.wrong_type(key, "a string", value.get_ref()));
         None
     }
 
     /// The values of a key that holds an array of strings. Every element
     /// that is not one is reported on its own.
     pub fn strings(&self, key: &str, report: &mut Diagnostics) -> Option<Vec<&'a str>> {
-        let value = self.get(key)?.get_ref();
-        let DeValue::Array(elements) = value else {
-            report.push(self.wrong_type(key, "an array of strings", value));
+        let value = self.get(key)?;
+        let Node::Array(elements) = value.get_ref() else {
+            report.push(self.wrong_type(key, "an array of strings", value.get_ref()));
             return None;
         };
         let mut strings = Vec::with_capacity(elements.len());
         let mut complete = true;
         for (index, element) in elements.iter().enumerate() {
-            if let DeValue::String(text) = element.get_ref() {
-                strings.push(&**text);
+            if let Node::String(text) = element.get_ref() {
+                strings.push(*text);
             } else {
                 report.push(self.wrong_element(key, index, "a string", element));
                 complete = false;
@@ -199,11 +204,11 @@ impl<'a> TableReader<'a> {
         let (name, value) = self.table.get_key_value(key)?;
         let value = value.get_ref();
         // A marker is a table too, but not one to read.
-        if let DeValue::Table(table) = value
+        if let Node::Table(table) = value
             && !is_marker(value)
         {
             return Some(Self::new(
-                table,
+                *table,
                 Some(name.span()),
                 nested(&self.location, key),
                 self.source,
@@ -220,7 +225,7 @@ impl<'a> TableReader<'a> {
         let Some(value) = self.get(key) else {
             return Vec::new();
         };
-        let DeValue::Array(elements) = value.get_ref() else {
+        let Node::Array(elements) = value.get_ref() else {
             report.push(self.wrong_type(key, "an array of tables", value.get_ref()));
             return Vec::new();
         };
@@ -229,9 +234,9 @@ impl<'a> TableReader<'a> {
         for (index, element) in elements.iter().enumerate() {
             // An entry is where its `[[...]]` header is, or, written
             // inline, where its `{ ... }` is.
-            if let DeValue::Table(table) = element.get_ref() {
+            if let Node::Table(table) = element.get_ref() {
                 entries.push(Self::new(
-                    table,
+                    *table,
                     Some(element.span()),
                     location.clone(),
                     self.source,
@@ -251,13 +256,13 @@ impl<'a> TableReader<'a> {
             return Vec::new();
         };
         let mut entries = Vec::with_capacity(outer.table.len());
-        for (name, value) in outer.table {
+        for (name, value) in outer.table.iter() {
             let name_text: &'a str = name.get_ref();
-            if let DeValue::Table(table) = value.get_ref() {
+            if let Node::Table(table) = value.get_ref() {
                 entries.push((
                     name_text,
                     Self::new(
-                        table,
+                        *table,
                         Some(name.span()),
                         nested(&outer.location, name_text),
                         self.source,
@@ -270,7 +275,7 @@ impl<'a> TableReader<'a> {
         entries
     }
 
-    fn wrong_type(&self, key: &str, expected: &str, value: &DeValue<'_>) -> Diagnostic {
+    fn wrong_type(&self, key: &str, expected: &str, value: &Node<'_>) -> Diagnostic {
         if is_marker(value) {
             return Diagnostic::error(format!(
                 "`{key}` in {} is an inheritance marker, but a workspace has nothing to \
@@ -292,14 +297,14 @@ impl<'a> TableReader<'a> {
         key: &str,
         index: usize,
         expected: &str,
-        element: &Spanned<DeValue<'_>>,
+        element: &Spanned<'_>,
     ) -> Diagnostic {
         Diagnostic::error(format!(
             "entry {index} of `{key}` in {} must be {expected}, but it is {}",
             self.location,
             describe(element.get_ref().type_str())
         ))
-        .at(self.source.position(element.span()))
+        .at_opt(self.source.position(element.span()))
     }
 }
 

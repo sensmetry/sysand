@@ -11,7 +11,6 @@ use crate::workspace::model_toml::Workspace;
 use crate::{
     context::ProjectContext,
     lock::Source,
-    manifest::edit::DocumentMut,
     project::{CanonicalizationError, ProjectDefinition, ProjectRead},
     resolve::{ResolutionInfo, ResolveRead, null::NullResolver},
 };
@@ -80,17 +79,6 @@ impl<HTTPProject: ProjectRead, GitProject: ProjectRead> ProjectRead
         match self {
             Self::HTTPProject(project) => project.format().map_err(RemoteProjectError::HTTPRead),
             Self::GitProject(project) => project.format().map_err(RemoteProjectError::GitRead),
-        }
-    }
-
-    fn manifest_document(&self) -> Result<DocumentMut, crate::project::ManifestError<Self::Error>> {
-        match self {
-            Self::HTTPProject(project) => project
-                .manifest_document()
-                .map_err(|e| e.map_project_read(RemoteProjectError::HTTPRead)),
-            Self::GitProject(project) => project
-                .manifest_document()
-                .map_err(|e| e.map_project_read(RemoteProjectError::GitRead)),
         }
     }
 

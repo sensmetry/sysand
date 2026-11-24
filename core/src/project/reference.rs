@@ -7,7 +7,6 @@ use crate::project::VersionAndUsage;
 use crate::{
     context::ProjectContext,
     lock::Source,
-    manifest::edit::DocumentMut,
     project::{ProjectDefinition, ProjectFormat, ProjectRead},
 };
 
@@ -36,10 +35,6 @@ impl<Project: ProjectRead> Clone for ProjectReference<Project> {
 impl<Project: ProjectRead> ProjectRead for ProjectReference<Project> {
     fn format(&self) -> Result<ProjectFormat, Self::Error> {
         self.project.format()
-    }
-
-    fn manifest_document(&self) -> Result<DocumentMut, crate::project::ManifestError<Self::Error>> {
-        self.project.manifest_document()
     }
 
     type Error = Project::Error;

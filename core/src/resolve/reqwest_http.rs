@@ -11,7 +11,6 @@ use crate::{
     auth::HTTPAuthentication,
     context::ProjectContext,
     lock::Source,
-    manifest::edit::DocumentMut,
     model::{InterchangeProjectUsage, is_http_url},
     project::{
         CanonicalizationError, ProjectDefinition, ProjectReadAsync,
@@ -79,17 +78,6 @@ impl<Policy: HTTPAuthentication> ProjectReadAsync for HTTPProjectAsync<Policy> {
             Self::HTTPKParProjectDownloaded(project) => {
                 project.format().map_err(HTTPProjectError::KparDownloaded)
             }
-        }
-    }
-
-    fn manifest_document(&self) -> Result<DocumentMut, crate::project::ManifestError<Self::Error>> {
-        match self {
-            Self::HTTPSrcProject(project) => project
-                .manifest_document()
-                .map_err(|e| e.map_project_read(HTTPProjectError::SrcProject)),
-            Self::HTTPKParProjectDownloaded(project) => project
-                .manifest_document()
-                .map_err(|e| e.map_project_read(HTTPProjectError::KparDownloaded)),
         }
     }
 

@@ -16,7 +16,6 @@ use std::hash::Hash;
 
 use fluent_uri::Iri;
 use serde::Serialize;
-use toml::de::{DeTable, DeValue};
 use typed_path::{Utf8UnixPath, Utf8UnixPathBuf};
 
 use crate::manifest::common::InheritMarker;
@@ -27,6 +26,7 @@ use crate::manifest::diagnostics::{
     Diagnostic, Diagnostics, KeyLocation, Position, UnknownKeys, missing_key,
 };
 use crate::manifest::reader::{TableReader, describe};
+use crate::manifest::view::{Node, TableView};
 use crate::model::{
     IndexName, IndexPublisher, InterchangeProjectUsage, is_http_url, is_omg_stdlib_iri,
 };
@@ -378,7 +378,7 @@ impl UsageSite<'_> {
 /// `git`, `rev`, `tag` and `branch` are recognized fields because the git
 /// kind is reserved.
 ///
-/// Read from a [`DeTable`] by [`UsageRaw::from_table`]. `Serialize`
+/// Read from a table by [`UsageRaw::from_table`]. `Serialize`
 /// writes a usage back out through `From<Usage>`.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize)]
 pub struct UsageRaw {
@@ -427,11 +427,11 @@ impl UsageRaw {
     ///
     /// Nothing is judged or reported here: what has the right shape is
     /// taken, and what does not is remembered for validation.
-    pub fn from_table(table: &DeTable<'_>) -> Self {
+    pub fn from_table(table: TableView<'_>) -> Self {
         let mut raw = Self::default();
         let mut unknown: BTreeSet<String> = BTreeSet::new();
 
-        for (key, value) in table {
+        for (key, value) in table.iter() {
             let key: &str = key.get_ref();
             let value = value.get_ref();
             let field = match key {
@@ -449,11 +449,11 @@ impl UsageRaw {
                 // table: a marker is a bool or a group name.
                 "workspace" => {
                     match value {
-                        DeValue::Boolean(flag) => {
+                        Node::Boolean(flag) => {
                             raw.workspace = Some(InheritMarker::Flag(*flag));
                         }
-                        DeValue::String(group) => {
-                            raw.workspace = Some(InheritMarker::Group(group.clone().into_owned()));
+                        Node::String(group) => {
+                            raw.workspace = Some(InheritMarker::Group((*group).to_owned()));
                         }
                         _ => {
                             raw.wrong_typed
@@ -468,7 +468,7 @@ impl UsageRaw {
                 }
             };
             match value {
-                DeValue::String(text) => *field = Some(text.clone().into_owned()),
+                Node::String(text) => *field = Some((*text).to_owned()),
                 _ => {
                     raw.wrong_typed
                         .insert(key.to_owned(), describe(value.type_str()));

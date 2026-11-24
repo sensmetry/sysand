@@ -16,15 +16,15 @@ use crate::cancel::CancellationToken;
 use crate::{
     env::local_directory::LocalDirectoryEnvironment,
     manifest::{
-        MODEL_TOML_FILE,
+        MODEL_TOML_FILE, TomlDocument,
         edit::{self, DocumentMut},
         kpar_view,
         project::ResolvedProject,
     },
     paths::{RelativizePathError, relativize_path},
     project::{
-        JsonEdit, ManifestDocuments, ManifestError, ManifestSnapshot, ManifestWriteError,
-        ProjectDefinition, ProjectMut as _, TomlDocument,
+        JsonEdit, ManifestDocuments, ManifestSnapshot, ManifestWriteError, ProjectDefinition,
+        ProjectMut as _,
         local_src::{LocalSrcError, LocalSrcProject},
         utils::{FsIoError, ProjectDeserializationError, wrapfs},
     },
@@ -185,8 +185,6 @@ pub enum EditError<E> {
 #[cfg(feature = "filesystem")]
 #[derive(Debug, Error)]
 pub enum ManifestStep<E> {
-    #[error(transparent)]
-    Read(#[from] ManifestError<LocalSrcError>),
     #[error(transparent)]
     Edit(E),
     /// The edited manifest does not resolve, so it is not written.
@@ -352,27 +350,24 @@ impl ProjectContext {
         };
         let member = self.workspace.as_ref().zip(index);
         let edited = (|| {
-            let mut document = stored
-                .clone()
-                .into_parsed()
-                .map_err(ManifestStep::Invalid)?;
-            let before = document.to_string();
+            let mut document = stored.clone().into_editable();
             let value = edit(&mut document).map_err(ManifestStep::Edit)?;
-            let text = document.to_string();
             let resolved = match member {
-                Some((workspace, index)) => workspace.resolve_member(index, &text),
-                None => kpar_view::resolved_of_text(MODEL_TOML_FILE, &text),
+                Some((workspace, index)) => workspace.resolve_member_document(index, &document),
+                None => kpar_view::resolved_of_document(MODEL_TOML_FILE, &document),
             }
             .map_err(ManifestStep::Invalid)?;
             let workspace = member
                 .map(|(workspace, index)| {
-                    workspace.with_member_replaced(index, resolved.clone(), text.clone())
+                    workspace.with_member_replaced(
+                        index,
+                        resolved.clone(),
+                        TomlDocument::Editable(document.clone()),
+                    )
                 })
                 .transpose()
                 .map_err(|error| ManifestStep::Workspace(Box::new(error)))?;
-            if text != before {
-                project.put_manifest_document(&document, true)?;
-            }
+            project.put_manifest_document(&document, true)?;
             Ok::<_, ManifestStep<E>>((value, resolved, workspace, document))
         })();
         match edited {
@@ -383,7 +378,7 @@ impl ProjectContext {
                 }
                 self.current = Some(ManifestSnapshot::toml(
                     resolved,
-                    TomlDocument::Parsed(document),
+                    TomlDocument::Editable(document),
                 ));
                 Ok(value)
             }
@@ -466,13 +461,11 @@ impl ProjectContext {
             return Err(AddMemberError::NoWorkspace);
         };
         let file = workspace.root().join(MODEL_TOML_FILE);
-        let text = wrapfs::read_to_string(&file)?;
-        let mut document = edit::validated(file.as_str(), &text)?;
+        let mut document = workspace.document().clone().into_editable();
         edit::push_member(&mut document, relative)?;
-        let edited = edit::checked_text(file.as_str(), &document)?;
-        let with_member = workspace.with_member_added(&edited, member_text)?;
+        let with_member = workspace.with_member_added(document, member_text)?;
         let written = write_member().map_err(AddMemberError::Member)?;
-        if let Err(write) = wrapfs::write_atomic(&file, edited) {
+        if let Err(write) = wrapfs::write_atomic(&file, with_member.document().text()) {
             return Err(match remove_member(written) {
                 Ok(()) => AddMemberError::Root(write),
                 Err(removal) => AddMemberError::LeftBehind {
@@ -507,14 +500,13 @@ impl ProjectContext {
         };
         match (backup.0.documents(), current.documents()) {
             (ManifestDocuments::Toml(document), ManifestDocuments::Toml(_)) => {
-                let text = document.text();
-                wrapfs::write_atomic(project.root_path().join(MODEL_TOML_FILE), &text)?;
+                wrapfs::write_atomic(project.root_path().join(MODEL_TOML_FILE), document.text())?;
                 if let (Some(workspace), Some(index), ProjectDefinition::Toml(resolved)) =
                     (self.workspace.as_mut(), index, backup.0.definition())
                 {
                     project.set_member_manifest((**resolved).clone());
                     workspace
-                        .replace_member(index, (**resolved).clone(), text)
+                        .replace_member(index, (**resolved).clone(), document.clone())
                         .map_err(Box::new)?;
                 }
             }

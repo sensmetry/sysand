@@ -15,12 +15,10 @@
 //! markers, and how to follow a marker into a
 //! [`GroupProperties`]. The key list belongs to the `[project]` reader.
 
-use toml::Spanned;
-use toml::de::DeValue;
-
 use crate::manifest::common::{InheritFrom, InheritMarker};
 use crate::manifest::diagnostics::{Diagnostic, Diagnostics, Position};
 use crate::manifest::reader::{TableReader, describe};
+use crate::manifest::view::Node;
 use crate::manifest::workspace_config::{GroupProperties, WorkspaceConfig};
 
 /// A marker that was read: which group it points at, and where it was
@@ -71,7 +69,7 @@ pub fn inheritable<T>(
     read: impl FnOnce(&mut Diagnostics) -> Option<T>,
 ) -> Option<MetaProperty<T>> {
     match reader.marker(key) {
-        Some(marker) => read_marker(reader, key, marker, report).map(MetaProperty::Inherited),
+        Some(marker) => read_marker(reader, key, &marker, report).map(MetaProperty::Inherited),
         // Not a marker (including a `workspace` key among others): `read`
         // reports a table where none can go.
         None => read(report).map(MetaProperty::Provided),
@@ -91,13 +89,14 @@ pub fn inheritable_table<T>(
     report: &mut Diagnostics,
     read: impl FnOnce(&mut Diagnostics) -> Option<T>,
 ) -> Option<MetaProperty<T>> {
-    if let Some(DeValue::Table(table)) = reader.get(key).map(Spanned::get_ref)
+    if let Some(value) = reader.get(key)
+        && let Node::Table(table) = value.get_ref()
         && table.len() > 1
         && table.contains_key("workspace")
     {
         let others = table
             .keys()
-            .map(Spanned::get_ref)
+            .map(|name| name.get_ref())
             .filter(|name| *name != "workspace")
             .map(|name| format!("`{name}`"))
             .collect::<Vec<_>>()
@@ -145,13 +144,13 @@ pub fn own<T>(
 fn read_marker(
     reader: &TableReader<'_>,
     key: &str,
-    marker: &DeValue<'_>,
+    marker: &Node<'_>,
     report: &mut Diagnostics,
 ) -> Option<Inherited> {
     let at = reader.at(key);
     let marker = match marker {
-        DeValue::Boolean(flag) => InheritMarker::Flag(*flag),
-        DeValue::String(group) => InheritMarker::Group(group.clone().into_owned()),
+        Node::Boolean(flag) => InheritMarker::Flag(*flag),
+        Node::String(group) => InheritMarker::Group((*group).to_owned()),
         other => {
             report.push(
                 Diagnostic::error(format!(

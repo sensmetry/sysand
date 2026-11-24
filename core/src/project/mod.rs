@@ -26,8 +26,8 @@ use crate::{
     env::utils::ErrorBound,
     lock::Source,
     manifest::{
-        MODEL_TOML_FILE,
-        edit::{self, DocumentMut},
+        MODEL_TOML_FILE, TomlDocument,
+        edit::DocumentMut,
         kpar_view,
         project::{ResolvedProject, UnlistedFiles},
     },
@@ -134,18 +134,6 @@ impl<E: ErrorBound> CanonicalizationError<E> {
     }
 }
 
-/// Why a project's manifest could not be had.
-#[derive(Debug, Error)]
-pub enum ManifestError<ReadError> {
-    #[error(transparent)]
-    Project(#[from] ReadError),
-    /// The project is not written as a `model.toml`. Converting a json
-    /// project's documents can fail, so it is left to the command that
-    /// reports those failures.
-    #[error("this project has no `model.toml` manifest")]
-    NoTomlManifest,
-}
-
 /// Why a manifest could not be stored.
 #[derive(Error, Debug)]
 pub enum ManifestWriteError<WriteError> {
@@ -168,21 +156,6 @@ impl<E: ErrorBound> ManifestWriteError<E> {
         match self {
             Self::Project(e) => ManifestWriteError::Project(f(e)),
             Self::Unsupported => ManifestWriteError::Unsupported,
-        }
-    }
-}
-
-impl<E: ErrorBound> ManifestError<E> {
-    /// Map the inner read error, leaving the rest alone. Used by the
-    /// `ProjectRead` derive to rewrap a variant's error.
-    pub fn map_project_read<F, E2>(self, f: F) -> ManifestError<E2>
-    where
-        F: FnOnce(E) -> E2,
-        E2: ErrorBound,
-    {
-        match self {
-            Self::Project(e) => ManifestError::Project(f(e)),
-            Self::NoTomlManifest => ManifestError::NoTomlManifest,
         }
     }
 }
@@ -372,36 +345,6 @@ pub struct ManifestSnapshot {
 pub enum ManifestDocuments {
     Toml(TomlDocument),
     Json(JsonMaps),
-}
-
-/// The `model.toml` of a project: the text it was read from until an edit
-/// parses it for changing in place, and the document after.
-#[derive(Clone, Debug)]
-pub enum TomlDocument {
-    Text(String),
-    Parsed(DocumentMut),
-}
-
-impl TomlDocument {
-    /// The document, parsed for editing when it is still text. The text
-    /// was read by the reader of the manifest, so only the editing parser
-    /// has anything to say about it.
-    pub fn into_parsed(self) -> Result<DocumentMut, utils::ProjectDeserializationError> {
-        match self {
-            Self::Parsed(document) => Ok(document),
-            Self::Text(text) => edit::open(MODEL_TOML_FILE, &text).map_err(|problem| {
-                utils::ProjectDeserializationError::invalid(MODEL_TOML_FILE, problem)
-            }),
-        }
-    }
-
-    /// The text of the file.
-    pub fn text(&self) -> String {
-        match self {
-            Self::Text(text) => text.clone(),
-            Self::Parsed(document) => document.to_string(),
-        }
-    }
 }
 
 impl ManifestSnapshot {
@@ -905,23 +848,6 @@ pub trait ProjectRead {
     /// to the project it holds.
     fn format(&self) -> Result<ProjectFormat, Self::Error>;
 
-    /// The project's manifest as a document.
-    ///
-    /// [`ProjectDefinition::Toml`] holds the *values*, with inheritance
-    /// markers followed; this returns what the file says, comments and key
-    /// order included, which is what an editor needs.
-    ///
-    /// **The document is validated before it is handed back.** Parsing
-    /// TOML is not reading a manifest: a file written for a
-    /// `manifest-version` this Sysand does not support parses fine and
-    /// must not be edited. So an implementation runs the same read
-    /// `get_project()` does, keeps its diagnostics, and returns the
-    /// document only when they are empty.
-    ///
-    /// A project that is not a `model.toml` project returns
-    /// [`ManifestError::NoTomlManifest`].
-    fn manifest_document(&self) -> Result<DocumentMut, ManifestError<Self::Error>>;
-
     /// `is_definitely_invalid` will return `true` only if `get_project()` would definitely
     /// produce an error or `Ok(None)`. If it returns `false` nothing definite can be said.
     ///
@@ -997,10 +923,6 @@ impl<T: ProjectRead> ProjectRead for &T {
         (**self).format()
     }
 
-    fn manifest_document(&self) -> Result<DocumentMut, ManifestError<Self::Error>> {
-        (**self).manifest_document()
-    }
-
     fn get_project(&self) -> Result<Option<ProjectDefinition>, Self::Error> {
         (*self).get_project()
     }
@@ -1055,10 +977,6 @@ impl<T: ProjectRead> ProjectRead for &mut T {
 
     fn format(&self) -> Result<ProjectFormat, Self::Error> {
         (**self).format()
-    }
-
-    fn manifest_document(&self) -> Result<DocumentMut, ManifestError<Self::Error>> {
-        (**self).manifest_document()
     }
 
     fn get_project(&self) -> Result<Option<ProjectDefinition>, Self::Error> {
@@ -1214,10 +1132,6 @@ pub trait ProjectReadAsync {
     /// anything.
     fn format(&self) -> Result<ProjectFormat, Self::Error>;
 
-    /// See [`ProjectRead::manifest_document`]. Only a local project has
-    /// one, so this never waits on anything either.
-    fn manifest_document(&self) -> Result<DocumentMut, ManifestError<Self::Error>>;
-
     /// Treat this `ProjectReadAsync` as a `ProjectRead` run on `runtime`,
     /// observing `token` at every bridge.
     fn to_tokio_sync(
@@ -1241,10 +1155,6 @@ impl<T: ProjectReadAsync> ProjectReadAsync for &T {
 
     fn format(&self) -> Result<ProjectFormat, Self::Error> {
         (**self).format()
-    }
-
-    fn manifest_document(&self) -> Result<DocumentMut, ManifestError<Self::Error>> {
-        (**self).manifest_document()
     }
 
     fn get_project_async(
@@ -1314,10 +1224,6 @@ impl<T: ProjectReadAsync> ProjectReadAsync for &mut T {
 
     fn format(&self) -> Result<ProjectFormat, Self::Error> {
         (**self).format()
-    }
-
-    fn manifest_document(&self) -> Result<DocumentMut, ManifestError<Self::Error>> {
-        (**self).manifest_document()
     }
 
     fn get_project_async(
@@ -1391,25 +1297,6 @@ impl<ProjectError> From<FsIoError> for ProjectOrIOError<ProjectError> {
     fn from(v: FsIoError) -> Self {
         Self::Io(Box::new(v))
     }
-}
-
-/// Read the `model.toml` document of `project`, let `edit` change it, and
-/// write it back if its text changed. `edit` also sees the project.
-pub fn edit_manifest_document<P, T, E>(
-    project: &mut P,
-    edit: impl FnOnce(&P, &mut DocumentMut) -> Result<T, E>,
-) -> Result<T, E>
-where
-    P: ProjectMut + ?Sized,
-    E: From<ManifestError<P::Error>> + From<ManifestWriteError<P::Error>>,
-{
-    let mut document = project.manifest_document()?;
-    let before = document.to_string();
-    let value = edit(project, &mut document)?;
-    if document.to_string() != before {
-        project.put_manifest_document(&document, true)?;
-    }
-    Ok(value)
 }
 
 pub trait ProjectMut: ProjectRead {
@@ -1545,10 +1432,6 @@ where
         self.inner.format()
     }
 
-    fn manifest_document(&self) -> Result<DocumentMut, ManifestError<Self::Error>> {
-        self.inner.manifest_document()
-    }
-
     async fn get_project_async(&self) -> Result<Option<ProjectDefinition>, Self::Error> {
         self.inner.get_project()
     }
@@ -1655,12 +1538,6 @@ impl<T: ProjectReadAsync> ProjectRead for AsSyncProjectTokio<T> {
 
     fn format(&self) -> Result<ProjectFormat, Self::Error> {
         self.inner.format().map_err(Cancellable::Inner)
-    }
-
-    fn manifest_document(&self) -> Result<DocumentMut, ManifestError<Self::Error>> {
-        self.inner
-            .manifest_document()
-            .map_err(|e| e.map_project_read(Cancellable::Inner))
     }
 
     fn get_project(&self) -> Result<Option<ProjectDefinition>, Self::Error> {

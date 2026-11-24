@@ -27,7 +27,7 @@ use syn::{Data, DataEnum, DeriveInput, parse_macro_input};
 /// # Method Delegation
 ///
 /// `get_project`, `read_source`, `sources`, `project_root`,
-/// `source_may_offer_multiple_versions`, `format`, `manifest_document`,
+/// `source_may_offer_multiple_versions`, `format`,
 /// `version_and_usage`,
 /// `checksum_canonical_hex` and `checksum_canonical_variant` are delegated to
 /// the active variant by a `match` on `self`, wrapping errors and readers in
@@ -50,7 +50,6 @@ pub fn project_read_derive(input: TokenStream) -> TokenStream {
         project_root_match_part: TokenStream2,
         source_may_offer_multiple_versions_match_part: TokenStream2,
         format_match_part: TokenStream2,
-        manifest_document_match_part: TokenStream2,
         version_and_usage_match_part: TokenStream2,
         checksum_canonical_hex_match_part: TokenStream2,
         checksum_canonical_variant_match_part: TokenStream2,
@@ -145,11 +144,6 @@ pub fn project_read_derive(input: TokenStream) -> TokenStream {
                         .format()
                         .map_err(#error_ident::#variant_ident)
                 },
-                manifest_document_match_part: quote! {
-                    #enum_ident::#variant_ident(project) => project
-                        .manifest_document()
-                        .map_err(|e| e.map_project_read(#error_ident::#variant_ident))
-                },
                 version_and_usage_match_part: quote! {
                     #enum_ident::#variant_ident(project) => project
                         .version_and_usage()
@@ -190,7 +184,6 @@ pub fn project_read_derive(input: TokenStream) -> TokenStream {
     let mut read_source_match = vec![];
     let mut sources_match = vec![];
     let mut format_match = vec![];
-    let mut manifest_document_match = vec![];
     let mut version_and_usage_match = vec![];
     let mut checksum_canonical_hex_match = vec![];
     let mut checksum_canonical_variant_match = vec![];
@@ -209,7 +202,6 @@ pub fn project_read_derive(input: TokenStream) -> TokenStream {
         project_root_match_part,
         source_may_offer_multiple_versions_match_part,
         format_match_part,
-        manifest_document_match_part,
         version_and_usage_match_part,
         checksum_canonical_hex_match_part,
         checksum_canonical_variant_match_part,
@@ -229,7 +221,6 @@ pub fn project_read_derive(input: TokenStream) -> TokenStream {
         read_source_match.push(read_source_match_part);
         sources_match.push(sources_match_part);
         format_match.push(format_match_part);
-        manifest_document_match.push(manifest_document_match_part);
         version_and_usage_match.push(version_and_usage_match_part);
         checksum_canonical_hex_match.push(checksum_canonical_hex_match_part);
         checksum_canonical_variant_match.push(checksum_canonical_variant_match_part);
@@ -320,16 +311,6 @@ pub fn project_read_derive(input: TokenStream) -> TokenStream {
                 }
             }
 
-            fn manifest_document(
-                &self,
-            ) -> ::std::result::Result<
-                ::sysand_core::manifest::edit::DocumentMut,
-                ::sysand_core::project::ManifestError<Self::Error>,
-            > {
-                match self {
-                    #( #manifest_document_match ),*
-                }
-            }
 
             fn version_and_usage(
                 &self,

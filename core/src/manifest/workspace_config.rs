@@ -244,6 +244,22 @@ impl WorkspaceConfig {
         self.resolve_member_parsed(index, file, ModelToml::parse(file, text))
     }
 
+    /// [`Self::resolve_member_text`] for a document that is already in
+    /// memory, such as one that was edited. Its diagnostics carry no
+    /// position.
+    ///
+    /// # Panics
+    ///
+    /// If `index` is not an index of `members`.
+    pub fn resolve_member_document(
+        &self,
+        index: usize,
+        file: &str,
+        root: &toml_edit::Table,
+    ) -> Result<ResolvedProject, ProjectDeserializationError> {
+        self.resolve_member_parsed(index, file, ModelToml::parse_document(file, root))
+    }
+
     /// [`Self::resolve_member`] for a member's `model.toml` that is already
     /// parsed.
     ///

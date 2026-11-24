@@ -38,10 +38,7 @@ use crate::{
     context::ProjectContext,
     env::index::{AdvertisedVersion, HttpFetchError, MissingPolicy, fetch_json},
     lock::Source,
-    manifest::{
-        diagnostics::{Report, take_logged},
-        edit::DocumentMut,
-    },
+    manifest::diagnostics::{Report, take_logged},
     model::{
         InterchangeProjectInfoPartial, InterchangeProjectInfoRaw,
         InterchangeProjectMetadataPartial, InterchangeProjectMetadataRaw, PartialManifest,
@@ -163,10 +160,6 @@ impl<Policy: HTTPAuthentication> ProjectReadAsync for IndexEntryProject<Policy> 
 
     fn format(&self) -> Result<crate::project::ProjectFormat, Self::Error> {
         Ok(crate::project::ProjectFormat::Json)
-    }
-
-    fn manifest_document(&self) -> Result<DocumentMut, crate::project::ManifestError<Self::Error>> {
-        Err(crate::project::ManifestError::NoTomlManifest)
     }
 
     async fn get_project_async(&self) -> Result<Option<ProjectDefinition>, Self::Error> {

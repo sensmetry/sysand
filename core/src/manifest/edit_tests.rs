@@ -16,8 +16,8 @@ use crate::manifest::common::{
 use crate::manifest::diagnostics::Position;
 use crate::manifest::edit::{
     EditError, ListKey, ProjectKey, clear_project_key, clear_url_key, exclude_source,
-    include_source, open, push_list_entry, push_member, push_usage, remove_list_entry,
-    remove_usage, render_new, replace_usage, set_project_key, set_url_key, set_usage_version,
+    include_source, push_list_entry, push_member, push_usage, remove_list_entry, remove_usage,
+    render_new, replace_usage, set_project_key, set_url_key, set_usage_version,
 };
 use crate::manifest::inherit::{Inherited, MetaProperty};
 use crate::manifest::project::{PROJECT_KEYS, ProjectManifest, ProjectTable, Urls};
@@ -655,28 +655,11 @@ version = "^1"
 "#;
 
 fn open_commented() -> DocumentMut {
-    open("model.toml", COMMENTED).expect("the fixture is valid TOML")
+    COMMENTED.parse().expect("the fixture is valid TOML")
 }
 
 fn opened(text: &str) -> DocumentMut {
-    open("model.toml", text).expect("the fixture is valid TOML")
-}
-
-#[test]
-fn a_file_that_is_not_toml_is_refused_the_way_reading_refuses_it() {
-    let broken = "manifest-version = \"1.0\"\n[project\n";
-
-    let editing = open("model.toml", broken).expect_err("not valid TOML");
-    let reading = ModelToml::parse("model.toml", broken).expect_err("not valid TOML");
-
-    assert_eq!(editing.message, reading.diagnostics()[0].message);
-    assert_eq!(
-        editing.position.map(|at| (at.line, at.column)),
-        reading.diagnostics()[0]
-            .position
-            .as_ref()
-            .map(|at| (at.line, at.column))
-    );
+    text.parse().expect("the fixture is valid TOML")
 }
 
 #[test]

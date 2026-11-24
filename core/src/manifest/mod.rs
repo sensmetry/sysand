@@ -21,20 +21,47 @@ pub mod project;
 pub mod reader;
 pub mod spans;
 pub mod usage;
+pub mod view;
 pub mod workspace_config;
-
-use toml::Spanned;
-use toml::de::DeValue;
 
 use crate::manifest::diagnostics::{Diagnostic, Diagnostics, KeyLocation, Validated};
 use crate::manifest::inherit::own;
 use crate::manifest::project::ProjectManifest;
 use crate::manifest::reader::TableReader;
 use crate::manifest::spans::Source;
+use crate::manifest::view::{Node, TableView};
 use crate::manifest::workspace_config::WorkspaceConfig;
+use toml_edit::{Document, DocumentMut};
 
 /// The name of the manifest this module reads.
 pub const MODEL_TOML_FILE: &str = "model.toml";
+
+/// The `model.toml` of a project as it was read, until an edit turns it
+/// into the document that is changed in place.
+#[derive(Clone, Debug)]
+pub enum TomlDocument {
+    Parsed(Document<String>),
+    Editable(DocumentMut),
+}
+
+impl TomlDocument {
+    /// The document an editor changes in place. This walks the document
+    /// once to drop its spans; nothing is parsed again.
+    pub fn into_editable(self) -> DocumentMut {
+        match self {
+            Self::Parsed(document) => document.into_mut(),
+            Self::Editable(document) => document,
+        }
+    }
+
+    /// The text of the file.
+    pub fn text(&self) -> String {
+        match self {
+            Self::Parsed(document) => document.raw().to_owned(),
+            Self::Editable(document) => document.to_string(),
+        }
+    }
+}
 
 /// A `manifest-version`: `<major>.<minor>`, ordered by major, then minor.
 ///
@@ -104,8 +131,8 @@ pub struct ParsedModelToml {
     pub kind: ModelTomlKind,
     /// The result of [`ModelToml::parse`].
     pub manifest: Result<Validated<ModelToml>, Diagnostics>,
-    /// The text that was read.
-    pub text: String,
+    /// The document that was read, `None` when the file is not TOML.
+    pub document: Option<Document<String>>,
 }
 
 /// A whole `model.toml`, whichever of the two tables it defines.
@@ -154,21 +181,25 @@ impl ModelToml {
                 return ParsedModelToml {
                     kind: ModelTomlKind::NotToml,
                     manifest: Err(Diagnostics::from(diagnostic)),
-                    text: text.to_owned(),
+                    document: None,
                 };
             }
         };
-        let top = TableReader::new(document.get_ref(), None, KeyLocation::TopLevel, &source);
-        let kind = match (top.has("project"), top.has("workspace")) {
-            (_, true) => ModelTomlKind::Workspace,
-            (true, false) => ModelTomlKind::Project,
-            (false, false) => ModelTomlKind::Neither,
-        };
+        let (kind, manifest) = read_root(&source, TableView::root(&document));
         ParsedModelToml {
             kind,
-            manifest: read_manifest(&source, &top),
-            text: text.to_owned(),
+            manifest,
+            document: Some(document),
         }
+    }
+
+    /// [`ModelToml::parse`] for a document that is already in memory, such
+    /// as one that was edited. Its diagnostics carry no position.
+    pub fn parse_document(
+        file: &str,
+        root: &toml_edit::Table,
+    ) -> Result<Validated<Self>, Diagnostics> {
+        read_root(&Source::of_document(file), TableView::of_table(root)).1
     }
 
     /// The project this file defines, or the error that it defines the
@@ -197,6 +228,21 @@ impl ModelToml {
 enum Stop {
     Yes,
     No,
+}
+
+/// The read of a document already known to be TOML, and which table it
+/// names.
+fn read_root(
+    source: &Source<'_>,
+    root: TableView<'_>,
+) -> (ModelTomlKind, Result<Validated<ModelToml>, Diagnostics>) {
+    let top = TableReader::new(root, None, KeyLocation::TopLevel, source);
+    let kind = match (top.has("project"), top.has("workspace")) {
+        (_, true) => ModelTomlKind::Workspace,
+        (true, false) => ModelTomlKind::Project,
+        (false, false) => ModelTomlKind::Neither,
+    };
+    (kind, read_manifest(source, &top))
 }
 
 /// The read of a document already known to be TOML.
@@ -307,15 +353,16 @@ fn read_version(
     report: &mut Diagnostics,
 ) -> Option<ManifestVersion> {
     let found = top.get(key);
-    if let Some(DeValue::String(written)) = found.map(Spanned::get_ref)
+    if let Some(value) = &found
+        && let Node::String(written) = value.get_ref()
         && let Some(version) = ManifestVersion::parse(written)
     {
         return Some(version);
     }
-    let spelled = match found {
-        Some(value) => format!(" (`{}`)", source.spelled(value.span())),
-        None => String::new(),
-    };
+    let spelled = found
+        .as_ref()
+        .and_then(|value| source.spelled(value.span()))
+        .map_or_default(|written| format!(" (`{written}`)"));
     let file = source.file();
     let message = format!(
         "`{file}` has no usable `{key}`{spelled}; every `model.toml` starts with \
@@ -323,7 +370,7 @@ fn read_version(
     );
     // A written key has a place to point at; an absent one is a problem
     // with the file as a whole, and points at its start.
-    report.push(match found {
+    report.push(match &found {
         Some(_) => Diagnostic::error(message).at_opt(top.at(key)),
         None => at_file(source, message),
     });
@@ -351,7 +398,7 @@ fn workspace(top: &TableReader<'_>, report: &mut Diagnostics) -> Option<Workspac
 /// The file as a whole has no span to point at. Such a diagnostic is
 /// positioned at [`Source::start`], which sorts first.
 fn at_file(source: &Source<'_>, message: impl Into<String>) -> Diagnostic {
-    Diagnostic::error(message).at(source.start())
+    Diagnostic::error(message).at_opt(source.start())
 }
 
 #[cfg(test)]

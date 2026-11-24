@@ -20,7 +20,7 @@ use zip::{ZipArchive, read::ZipFile, result::ZipError};
 use crate::{
     context::ProjectContext,
     lock::Source,
-    manifest::{MODEL_TOML_FILE, edit::DocumentMut},
+    manifest::MODEL_TOML_FILE,
     model::{InterchangeProjectInfoPartial, InterchangeProjectMetadataPartial, PartialManifest},
     project::{
         self, KparMeta, ProjectChecksum, ProjectDefinition, ProjectRead, hash_reader,
@@ -209,10 +209,6 @@ impl ProjectRead for LocalKParProject {
 
     fn format(&self) -> Result<project::ProjectFormat, Self::Error> {
         Ok(project::ProjectFormat::Json)
-    }
-
-    fn manifest_document(&self) -> Result<DocumentMut, project::ManifestError<Self::Error>> {
-        Err(project::ManifestError::NoTomlManifest)
     }
 
     fn get_project(&self) -> Result<Option<ProjectDefinition>, Self::Error> {
@@ -470,10 +466,6 @@ impl ProjectRead for LocalKParProjectRaw {
 
     fn format(&self) -> Result<project::ProjectFormat, Self::Error> {
         Ok(project::ProjectFormat::Json)
-    }
-
-    fn manifest_document(&self) -> Result<DocumentMut, project::ManifestError<Self::Error>> {
-        Err(project::ManifestError::NoTomlManifest)
     }
 
     fn version_and_usage(&self) -> Result<Option<VersionAndUsage>, Self::Error> {

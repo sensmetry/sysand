@@ -102,13 +102,10 @@ fn member_context(dir: &camino_tempfile::Utf8TempDir, member: &str) -> ProjectCo
     let workspace = Workspace::load(dir.path()).unwrap();
     let dir = workspace.root().join(member);
     let member = workspace.member_at(&dir).unwrap().unwrap();
-    let (manifest, text) = (member.project.clone(), member.text.clone());
+    let (manifest, document) = (member.project.clone(), member.document.clone());
     let project = LocalSrcProject::new_member(dir, None, manifest.clone());
     ProjectContext {
-        current: Some(crate::project::ManifestSnapshot::toml(
-            manifest,
-            crate::project::TomlDocument::Text(text),
-        )),
+        current: Some(crate::project::ManifestSnapshot::toml(manifest, document)),
         current_project: Some(project),
         workspace: Some(workspace),
         ..Default::default()
@@ -172,6 +169,27 @@ name = "lib"
         std::fs::read_to_string(dir.path().join("lib/model.toml")).unwrap(),
         before,
         "nothing was written"
+    );
+}
+
+/// An edit that leaves the manifest unreadable is refused from the edited
+/// document itself, and nothing is written.
+#[cfg(feature = "filesystem")]
+#[test]
+fn edit_manifest_refuses_an_unreadable_manifest_without_writing() {
+    use crate::context::{EditError, ManifestStep};
+    let dir = two_members("");
+    let mut ctx = member_context(&dir, "app");
+    let before = std::fs::read_to_string(dir.path().join("app/model.toml")).unwrap();
+
+    let result = ctx.edit_manifest(|document| {
+        edit::set_project_key(document, edit::ProjectKey::Version, "not a version".into())
+    });
+
+    assert_matches!(result, Err(EditError::Edit(ManifestStep::Invalid(_))));
+    assert_eq!(
+        std::fs::read_to_string(dir.path().join("app/model.toml")).unwrap(),
+        before
     );
 }
 

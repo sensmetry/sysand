@@ -7,6 +7,7 @@ use fluent_uri::Iri;
 use typed_path::Utf8UnixPathBuf;
 
 use super::*;
+use crate::manifest::view::TableView;
 
 use crate::manifest::MODEL_TOML_FILE;
 use crate::manifest::workspace_config::{GroupProperties, MemberPath, WorkspaceConfig};
@@ -202,7 +203,7 @@ fn resolved(body: &str) -> ResolvedProject {
     let source = Source::new("model.toml", text.as_str());
     let table = source.read().expect("the test document parses");
     ProjectManifest::validate(&TableReader::new(
-        table.get_ref(),
+        TableView::root(&table),
         None,
         KeyLocation::TopLevel,
         &source,
@@ -538,7 +539,7 @@ fn an_unrecognized_metamodel_never_reaches_the_view() {
     let source = Source::new("model.toml", text.as_str());
     let table = source.read().expect("the document parses");
     ProjectManifest::validate(&TableReader::new(
-        table.get_ref(),
+        TableView::root(&table),
         None,
         KeyLocation::TopLevel,
         &source,

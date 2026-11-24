@@ -12,7 +12,6 @@ use crate::{
     auth::HTTPAuthentication,
     context::ProjectContext,
     lock::Source,
-    manifest::edit::DocumentMut,
     project::{
         AsAsyncReader, KparMeta, ProjectDefinition, ProjectRead, ProjectReadAsync, VersionAndUsage,
         local_kpar::{LocalKParError, LocalKParProject, LocalKParProjectRaw},
@@ -171,10 +170,6 @@ impl<Policy: HTTPAuthentication> ProjectReadAsync for ReqwestRemoteKparDownloade
         Ok(crate::project::ProjectFormat::Json)
     }
 
-    fn manifest_document(&self) -> Result<DocumentMut, crate::project::ManifestError<Self::Error>> {
-        Err(crate::project::ManifestError::NoTomlManifest)
-    }
-
     async fn version_and_usage_async(&self) -> Result<Option<VersionAndUsage>, Self::Error> {
         version_and_usage_by_definition_async(self).await
     }
@@ -313,10 +308,6 @@ impl<Policy: HTTPAuthentication> ProjectReadAsync for ReqwestIndexKparDownloaded
 
     fn format(&self) -> Result<crate::project::ProjectFormat, Self::Error> {
         Ok(crate::project::ProjectFormat::Json)
-    }
-
-    fn manifest_document(&self) -> Result<DocumentMut, crate::project::ManifestError<Self::Error>> {
-        Err(crate::project::ManifestError::NoTomlManifest)
     }
 
     async fn version_and_usage_async(&self) -> Result<Option<VersionAndUsage>, Self::Error> {

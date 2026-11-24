@@ -43,16 +43,13 @@ use crate::manifest::common::{
     InheritFrom, NormalizedIdentity, OMG_PUBLISHER, PathProblem, Sources, SourcesError, URL_KEYS,
     UrlsG, normalized_identity, path_problem,
 };
-use crate::manifest::diagnostics::Diagnostic;
 use crate::manifest::inherit::{Inherited, MetaProperty};
 use crate::manifest::layout::{self, Shape};
 use crate::manifest::project::{PROJECT_KEYS, ProjectTable, Urls};
-use crate::manifest::spans::Source;
 use crate::manifest::usage::{MemberUsage, UsageRaw};
 use crate::manifest::workspace_config::{GROUP_KEYS, GroupProperties, WorkspaceConfig};
 use crate::manifest::{ModelToml, SUPPORTED_MANIFEST_VERSION};
 use crate::model::{IndexName, IndexPublisher, is_omg_stdlib_iri};
-use crate::project::utils::ProjectDeserializationError;
 
 /// Render a manifest as a freshly generated file.
 ///
@@ -379,41 +376,6 @@ pub enum EditError {
     NotAList(String),
     #[error(transparent)]
     MemberPath(#[from] crate::paths::NormalizeError),
-}
-
-/// Parse a `model.toml` for editing, after checking that it is one this
-/// Sysand can read.
-///
-/// [`open`] is a bare parse. Here the full read runs first, for its
-/// diagnostics alone, and the document is handed back only when there are
-/// none.
-pub fn validated(file: &str, text: &str) -> Result<DocumentMut, ProjectDeserializationError> {
-    check(file, text)?;
-    open(file, text).map_err(|problem| ProjectDeserializationError::invalid(file, problem))
-}
-
-/// The text of `document`, a `model.toml` to be written, after checking
-/// that it is one this Sysand can read. `file` names it in messages.
-pub fn checked_text(
-    file: &str,
-    document: &DocumentMut,
-) -> Result<String, ProjectDeserializationError> {
-    let text = document.to_string();
-    check(file, &text)?;
-    Ok(text)
-}
-
-/// Check that `text` is a `model.toml` this Sysand can read.
-fn check(file: &str, text: &str) -> Result<(), ProjectDeserializationError> {
-    match ModelToml::parse(file, text) {
-        Ok(_) => Ok(()),
-        Err(report) => Err(ProjectDeserializationError::invalid(file, report)),
-    }
-}
-
-/// Parse a `model.toml` for editing. The failure is the reader's.
-pub fn open(file: &str, text: &str) -> Result<DocumentMut, Diagnostic> {
-    Source::new(file, text).parse_mut()
 }
 
 fn project_mut(doc: &mut DocumentMut) -> Result<&mut Table, EditError> {

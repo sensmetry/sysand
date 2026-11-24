@@ -228,12 +228,6 @@ impl ProjectRead for FixedDigestProject {
         Ok(sysand_core::project::ProjectFormat::Json)
     }
 
-    fn manifest_document(
-        &self,
-    ) -> Result<DocumentMut, sysand_core::project::ManifestError<Self::Error>> {
-        Err(sysand_core::project::ManifestError::NoTomlManifest)
-    }
-
     fn get_project(&self) -> Result<Option<ProjectDefinition>, Self::Error> {
         // No manifest: the derived enum must return the *prefetched* digest
         // directly rather than fall through to the trait default.
@@ -332,27 +326,4 @@ sources = []
         project.format().expect("a format"),
         sysand_core::project::ProjectFormat::Toml
     );
-}
-
-#[test]
-fn a_derived_project_forwards_the_manifest_document() {
-    let mut inner = InMemoryProject::new();
-    let document: DocumentMut = r#"manifest-version = "1.0"
-
-[project]
-publisher = "acme"
-name = "widgets"
-version = "1.0.0"
-sources = []
-"#
-    .parse()
-    .expect("a valid manifest document");
-    inner
-        .put_manifest_document(&document, false)
-        .expect("stores a manifest");
-
-    let project = OneVariantProjectMut::Variant(inner);
-    project
-        .manifest_document()
-        .expect("the variant hands back its manifest");
 }

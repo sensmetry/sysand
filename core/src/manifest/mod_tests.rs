@@ -796,3 +796,31 @@ urls.website = "https://example.com" # invalid
         "unexpected report: {report:?}"
     );
 }
+
+/// A document in memory reads as its text does; without text, its
+/// diagnostics carry no position.
+#[test]
+fn a_document_in_memory_reads_as_its_text_does() {
+    let document: toml_edit::DocumentMut = PROJECT.parse().expect("valid TOML");
+    ModelToml::parse_document(FILE, document.as_table()).expect("the document reads");
+
+    let broken = PROJECT.replace("name = \"widgets\"", "name = 3");
+    let from_text = rejected(&broken);
+    let document: toml_edit::DocumentMut = broken.parse().expect("valid TOML");
+    let from_document =
+        ModelToml::parse_document(FILE, document.as_table()).expect_err("the document is rejected");
+
+    assert_eq!(texts(&from_document), texts(&from_text));
+    assert!(
+        from_text
+            .diagnostics()
+            .iter()
+            .all(|diagnostic| diagnostic.position.is_some())
+    );
+    assert!(
+        from_document
+            .diagnostics()
+            .iter()
+            .all(|diagnostic| diagnostic.position.is_none())
+    );
+}

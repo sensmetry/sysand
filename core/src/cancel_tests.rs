@@ -8,8 +8,7 @@ use crate::project::VersionAndUsage;
 use super::*;
 use crate::{
     env::{ReadEnvironment as _, ReadEnvironmentAsync, SyncStreamIter},
-    manifest::edit::DocumentMut,
-    project::{ManifestError, ProjectRead as _, ProjectReadAsync, cached, memory},
+    project::{ProjectRead as _, ProjectReadAsync, cached, memory},
 };
 use std::assert_matches;
 #[cfg(not(feature = "networking"))]
@@ -64,10 +63,6 @@ impl ProjectReadAsync for Stalled {
 
     fn format(&self) -> Result<crate::project::ProjectFormat, Self::Error> {
         Ok(crate::project::ProjectFormat::Json)
-    }
-
-    fn manifest_document(&self) -> Result<DocumentMut, ManifestError<Self::Error>> {
-        Err(ManifestError::NoTomlManifest)
     }
 
     async fn get_project_async(

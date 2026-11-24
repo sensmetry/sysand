@@ -340,6 +340,15 @@ pub fn resolved_of_text(
     resolved_of_parsed(file, ModelToml::parse(file, text))
 }
 
+/// [`resolved_of_text`] for a document that is already in memory, such as
+/// one that was edited. Its diagnostics carry no position.
+pub fn resolved_of_document(
+    file: &str,
+    root: &toml_edit::Table,
+) -> Result<ResolvedProject, ProjectDeserializationError> {
+    resolved_of_parsed(file, ModelToml::parse_document(file, root))
+}
+
 /// Validate the `model.toml` `text` of a project that is a member of no
 /// workspace, as reading it would.
 ///

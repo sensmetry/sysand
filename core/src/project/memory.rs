@@ -13,18 +13,14 @@ use crate::{
     context::ProjectContext,
     env::utils::{CloneError, clone_project},
     lock::Source,
-    manifest::{
-        MODEL_TOML_FILE,
-        edit::{self, DocumentMut},
-        kpar_view,
-    },
+    manifest::{MODEL_TOML_FILE, edit::DocumentMut, kpar_view},
     model::{
         InterchangeProjectInfoRaw, InterchangeProjectMetadataRaw, META_JSON_FILE, PROJECT_JSON_FILE,
     },
     project::{
-        CanonicalizationError, FormatError, ManifestError, ManifestWriteError, ProjectDefinition,
-        ProjectFormat, ProjectMut, ProjectRead, VersionAndUsage,
-        utils::ProjectDeserializationError, version_and_usage_by_definition,
+        CanonicalizationError, FormatError, ManifestWriteError, ProjectDefinition, ProjectFormat,
+        ProjectMut, ProjectRead, VersionAndUsage, utils::ProjectDeserializationError,
+        version_and_usage_by_definition,
     },
 };
 
@@ -135,8 +131,7 @@ impl ProjectMut for InMemoryProject {
             ))
             .into());
         }
-        self.model_toml =
-            Some(edit::checked_text(MODEL_TOML_FILE, document).map_err(InMemoryError::from)?);
+        self.model_toml = Some(document.to_string());
         Ok(())
     }
 
@@ -225,17 +220,6 @@ impl ProjectRead for InMemoryProject {
             self.model_toml.is_some(),
             json,
         ))
-    }
-
-    fn manifest_document(&self) -> Result<DocumentMut, ManifestError<InMemoryError>> {
-        if self.format()? != ProjectFormat::Toml {
-            return Err(ManifestError::NoTomlManifest);
-        }
-        let text = self
-            .model_toml
-            .as_ref()
-            .ok_or(InMemoryError::MissingInfoMeta)?;
-        Ok(edit::validated(MODEL_TOML_FILE, text).map_err(InMemoryError::from)?)
     }
 
     type SourceReader<'a> = &'a [u8];

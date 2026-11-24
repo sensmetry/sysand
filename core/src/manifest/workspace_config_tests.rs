@@ -3,13 +3,12 @@
 
 use std::assert_matches;
 
-use toml::de::DeTable;
-
 use crate::manifest::common::InheritFrom;
 use crate::manifest::diagnostics::{Diagnostic, Diagnostics, KeyLocation, Validated};
 use crate::manifest::reader::TableReader;
 use crate::manifest::spans::Source;
 use crate::manifest::usage::Usage;
+use crate::manifest::view::TableView;
 use crate::manifest::workspace_config::WorkspaceConfig;
 use crate::model::KnownMetamodel;
 
@@ -18,13 +17,18 @@ use crate::model::KnownMetamodel;
 fn read(text: &str) -> Result<Validated<WorkspaceConfig>, Diagnostics> {
     let source = Source::new("model.toml", text);
     let table = source.read().expect("the test document parses");
-    let top = TableReader::new(table.get_ref(), None, KeyLocation::TopLevel, &source);
-    let empty = DeTable::new();
+    let top = TableReader::new(
+        TableView::root(&table),
+        None,
+        KeyLocation::TopLevel,
+        &source,
+    );
+    let empty = toml_edit::Table::new();
     let workspace = top
         .table("workspace", &mut Diagnostics::new())
         .unwrap_or_else(|| {
             TableReader::new(
-                &empty,
+                TableView::of_table(&empty),
                 None,
                 KeyLocation::Table("workspace".to_owned()),
                 &source,

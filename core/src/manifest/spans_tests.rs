@@ -1,12 +1,12 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 // SPDX-FileCopyrightText: © 2026 Sysand contributors <opensource@sensmetry.com>
 
-use toml::Spanned;
-use toml::de::DeTable;
+use toml_edit::Document;
 
 use crate::manifest::diagnostics::{Diagnostics, KeyLocation, Position};
 use crate::manifest::reader::TableReader;
 use crate::manifest::spans::Source;
+use crate::manifest::view::TableView;
 
 /// Line 1 `manifest-version`, 3 `[project]`, 4 `name`, 5 `urls`,
 /// 7 and 11 `[[inline-usages]]`, 8 and 12 `publisher`, 9 `name`.
@@ -24,14 +24,14 @@ name = "lib"
 publisher = "acme"
 "#;
 
-fn parse(text: &str) -> (Spanned<DeTable<'_>>, Source<'_>) {
+fn parse(text: &str) -> (Document<String>, Source<'_>) {
     let source = Source::new("model.toml", text);
     let table = source.read().expect("the test document parses");
     (table, source)
 }
 
-fn top<'a>(table: &'a Spanned<DeTable<'a>>, source: &'a Source<'a>) -> TableReader<'a> {
-    TableReader::new(table.get_ref(), None, KeyLocation::TopLevel, source)
+fn top<'a>(table: &'a Document<String>, source: &'a Source<'a>) -> TableReader<'a> {
+    TableReader::new(TableView::root(table), None, KeyLocation::TopLevel, source)
 }
 
 fn table<'a>(reader: &TableReader<'a>, key: &str) -> TableReader<'a> {
@@ -153,8 +153,6 @@ fn a_number_toml_cannot_represent_is_invalid_toml() {
             "unexpected message: {}",
             diagnostic.message
         );
-        let editing = source.parse_mut().expect_err("not representable");
-        assert_eq!(diagnostic, editing, "{text}");
         let position = diagnostic.position.expect("positioned");
         assert_eq!((position.line, position.column), place, "{text}");
     }
@@ -170,8 +168,8 @@ fn a_number_toml_cannot_represent_is_invalid_toml() {
 fn a_span_is_spelled_as_written() {
     let text = "a = [ 1,2 ]\n";
     let (document, source) = parse(text);
-    let value = document.get_ref().get("a").expect("written");
-    assert_eq!(source.spelled(value.span()), "[ 1,2 ]");
+    let value = TableView::root(&document).get("a").expect("written");
+    assert_eq!(source.spelled(value.span()), Some("[ 1,2 ]"));
 }
 
 #[test]
@@ -188,22 +186,39 @@ version = 1
         start..start + needle.len()
     };
 
-    let start = source.position(span("manifest-version"));
+    let start = source
+        .position(span("manifest-version"))
+        .expect("the source has text");
     assert_eq!((start.line, start.column), (1, 1));
 
-    let project = source.position(span("[project]"));
+    let project = source
+        .position(span("[project]"))
+        .expect("the source has text");
     assert_eq!((project.line, project.column), (3, 1));
 
     let version_line = span("\nversion = 1");
-    let version = source.position(version_line.start + 1..version_line.end);
+    let version = source
+        .position(version_line.start + 1..version_line.end)
+        .expect("the source has text");
     assert_eq!((version.line, version.column), (5, 1));
 
     // The column counts characters, not bytes: `ä` is two bytes, so the
     // `-` that follows it is the tenth character of its line.
-    let inside = source.position(span("-project"));
+    let inside = source
+        .position(span("-project"))
+        .expect("the source has text");
     assert_eq!((inside.line, inside.column), (4, 10));
     assert_eq!(inside.span, Some(span("-project")));
 
-    let file = source.start();
+    let file = source.start().expect("the source has text");
     assert_eq!((file.line, file.column, file.span), (1, 1, Some(0..0)));
+}
+
+/// A document that is edited in memory has no text its spans refer to.
+#[test]
+fn a_document_without_text_has_no_positions() {
+    let source = Source::of_document("model.toml");
+    assert_eq!(source.position(0..4), None);
+    assert_eq!(source.start(), None);
+    assert_eq!(source.spelled(0..4), None);
 }

@@ -16,7 +16,6 @@ use crate::{
     context::ProjectContext,
     info::{InfoError, do_info},
     lock::Source,
-    manifest::edit::DocumentMut,
     model::{InterchangeProjectInfoRaw, InterchangeProjectMetadataRaw},
     project::{ProjectChecksum, ProjectRead, memory::InMemoryProject, utils::Identifier},
     resolve::{
@@ -421,10 +420,6 @@ impl ProjectRead for CountingProject {
 
     fn format(&self) -> Result<crate::project::ProjectFormat, Self::Error> {
         self.inner.format()
-    }
-
-    fn manifest_document(&self) -> Result<DocumentMut, crate::project::ManifestError<Self::Error>> {
-        self.inner.manifest_document()
     }
 
     fn get_project(&self) -> Result<Option<crate::project::ProjectDefinition>, Self::Error> {

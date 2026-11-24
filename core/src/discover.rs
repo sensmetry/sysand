@@ -15,6 +15,10 @@ use crate::{
 
 /// A directory's own manifest.
 #[derive(Clone, Debug)]
+#[expect(
+    clippy::large_enum_variant,
+    reason = "one value per directory read; the document it carries is what an edit starts from"
+)]
 pub enum DirManifest {
     /// `model.toml`, read and parsed under its full path, which names it
     /// in messages.

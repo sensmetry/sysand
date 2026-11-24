@@ -2029,7 +2029,7 @@ fn do_discover_py(path: String) -> PyResult<(Option<String>, Option<String>)> {
         .map_err(|e| ProjectError::new_err(format_err(e)))?;
     let workspace_root = model_toml::table_of(ancestry)
         .map_err(|e| ProjectError::new_err(format_err(e)))?
-        .map(|(root, _)| root);
+        .map(|found| found.dir);
     Ok((
         project_root.map(Utf8PathBuf::into_string),
         workspace_root.map(Utf8PathBuf::into_string),

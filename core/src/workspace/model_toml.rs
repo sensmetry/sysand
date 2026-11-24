@@ -9,9 +9,11 @@
 //! ([`crate::manifest::kpar_view::resolved_of_text`]) refuses a member
 //! carrying `version.workspace = true`.
 
+use crate::manifest::TomlDocument;
 use crate::paths::{RelativizePathError, is_above_root, join_lexical, relativize_path};
 use std::collections::{HashMap, hash_map::Entry};
 use std::sync::Arc;
+use toml_edit::{Document, DocumentMut};
 
 use camino::{Utf8Path, Utf8PathBuf};
 use thiserror::Error;
@@ -96,14 +98,16 @@ pub struct Member {
     pub dir: Utf8PathBuf,
     /// Its manifest, resolved against the workspace table.
     pub project: ResolvedProject,
-    /// The text of its `model.toml`.
-    pub text: String,
+    /// Its `model.toml`.
+    pub document: TomlDocument,
 }
 
 #[derive(Clone, Debug)]
 pub struct Workspace {
     root: Utf8PathBuf,
     config: Arc<WorkspaceConfig>,
+    /// The root `model.toml`.
+    document: TomlDocument,
     members: Vec<Member>,
 }
 
@@ -117,17 +121,27 @@ impl Workspace {
     pub fn load(root: impl AsRef<Utf8Path>) -> Result<Self, LoadError> {
         let root = wrapfs::canonicalize(root.as_ref())?;
         let text = wrapfs::read_to_string(root.join(MODEL_TOML_FILE))?;
-        let manifest = ModelToml::parse(MODEL_TOML_FILE, &text);
-        let table = match validate_manifest(MODEL_TOML_FILE, manifest).map_err(LoadError::Root)? {
-            ModelToml::Workspace(table) => *table,
-            ModelToml::Project(_) => return Err(LoadError::NotAWorkspace(root)),
+        let parsed = ModelToml::parse_with_kind(MODEL_TOML_FILE, &text);
+        let document = parsed.document;
+        let table =
+            match validate_manifest(MODEL_TOML_FILE, parsed.manifest).map_err(LoadError::Root)? {
+                ModelToml::Workspace(table) => *table,
+                ModelToml::Project(_) => return Err(LoadError::NotAWorkspace(root)),
+            };
+        let document = match document {
+            Some(document) => TomlDocument::Parsed(document),
+            None => unreachable!("a manifest that read is TOML"),
         };
-        Self::with_table(root, Arc::new(table))
+        Self::with_table(root, Arc::new(table), document)
     }
 
     /// [`Workspace::load`] for a root whose `[workspace]` table was
-    /// already read. `root` must be canonical.
-    pub fn with_table(root: Utf8PathBuf, table: Arc<WorkspaceConfig>) -> Result<Self, LoadError> {
+    /// already read, from `document`. `root` must be canonical.
+    pub fn with_table(
+        root: Utf8PathBuf,
+        table: Arc<WorkspaceConfig>,
+        document: TomlDocument,
+    ) -> Result<Self, LoadError> {
         let mut report = Diagnostics::new();
         let mut broken = Vec::new();
         let mut members = Vec::with_capacity(table.members.len());
@@ -146,6 +160,7 @@ impl Workspace {
             return Ok(Self {
                 root,
                 config: table,
+                document,
                 members,
             });
         }
@@ -157,7 +172,7 @@ impl Workspace {
         })))
     }
 
-    /// The workspace as it would be with one more member: `workspace_text` is
+    /// The workspace as it would be with one more member: `workspace` is
     /// the root `model.toml` with the member appended to `members`, and
     /// `member_text` is the member's `model.toml`.
     ///
@@ -167,7 +182,7 @@ impl Workspace {
     /// members and the new one.
     pub fn with_member_added(
         &self,
-        workspace_text: &str,
+        workspace: DocumentMut,
         member_text: &str,
     ) -> Result<Self, LoadError> {
         let root_failure = |message: String| {
@@ -179,7 +194,7 @@ impl Workspace {
                 members: Vec::new(),
             }))
         };
-        let manifest = ModelToml::parse(MODEL_TOML_FILE, workspace_text);
+        let manifest = ModelToml::parse(MODEL_TOML_FILE, &workspace.to_string());
         let config = match validate_manifest(MODEL_TOML_FILE, manifest).map_err(LoadError::Root)? {
             ModelToml::Workspace(table) => Arc::new(*table),
             ModelToml::Project(_) => return Err(LoadError::NotAWorkspace(self.root.clone())),
@@ -197,8 +212,10 @@ impl Workspace {
         let dir = join_lexical(&self.root, Utf8Path::new(path.path.as_str()))
             .expect("BUG: a member path holds no `..` component");
         let file = format!("{}/{MODEL_TOML_FILE}", path.path);
+        let parsed = ModelToml::parse_with_kind(&file, member_text);
+        let document = parsed.document;
         let project = config
-            .resolve_member_text(index, &file, member_text)
+            .resolve_member_parsed(index, &file, parsed.manifest)
             .map_err(|error| {
                 LoadError::Invalid(Box::new(LoadFailure {
                     root: None,
@@ -210,7 +227,10 @@ impl Workspace {
             path: path.clone(),
             dir,
             project,
-            text: member_text.to_owned(),
+            document: TomlDocument::Parsed(match document {
+                Some(document) => document,
+                None => unreachable!("a manifest that resolved is TOML"),
+            }),
         });
         let mut report = Diagnostics::new();
         let added = &members[index];
@@ -229,8 +249,14 @@ impl Workspace {
         Ok(Self {
             root: self.root.clone(),
             config,
+            document: TomlDocument::Editable(workspace),
             members,
         })
+    }
+
+    /// The root `model.toml`.
+    pub fn document(&self) -> &TomlDocument {
+        &self.document
     }
 
     /// The workspace as it would be with the manifest of the member at
@@ -244,10 +270,10 @@ impl Workspace {
         &self,
         index: usize,
         project: ResolvedProject,
-        text: String,
+        document: TomlDocument,
     ) -> Result<Self, LoadError> {
         let mut candidate = self.clone();
-        candidate.replace_member(index, project, text)?;
+        candidate.replace_member(index, project, document)?;
         Ok(candidate)
     }
 
@@ -261,10 +287,10 @@ impl Workspace {
         &mut self,
         index: usize,
         project: ResolvedProject,
-        text: String,
+        document: TomlDocument,
     ) -> Result<(), LoadError> {
         self.members[index].project = project;
-        self.members[index].text = text;
+        self.members[index].document = document;
         let mut report = Diagnostics::new();
         report.extend(cross_member_checks(&self.members));
         if report.is_empty() {
@@ -293,6 +319,21 @@ impl Workspace {
     ) -> Result<ResolvedProject, ProjectDeserializationError> {
         self.config
             .resolve_member_text(index, MODEL_TOML_FILE, text)
+    }
+
+    /// [`Self::resolve_member`] for a member's document that is already in
+    /// memory, such as one that was edited.
+    ///
+    /// # Panics
+    ///
+    /// If `index` is not the index of a member.
+    pub fn resolve_member_document(
+        &self,
+        index: usize,
+        root: &toml_edit::Table,
+    ) -> Result<ResolvedProject, ProjectDeserializationError> {
+        self.config
+            .resolve_member_document(index, MODEL_TOML_FILE, root)
     }
 
     /// The member whose directory is `dir`, if there is one.
@@ -565,7 +606,10 @@ pub fn discover_table_cached(
     from: impl AsRef<Utf8Path>,
     cache: &mut ManifestCache,
 ) -> Result<Option<(Utf8PathBuf, WorkspaceConfig)>, DiscoverError> {
-    table_of(Ancestry::walk_cached(from, Seek::Workspace, cache)?)
+    Ok(
+        table_of(Ancestry::walk_cached(from, Seek::Workspace, cache)?)?
+            .map(|root| (root.dir, root.table)),
+    )
 }
 
 /// [`discover_table`] over a walk already made.
@@ -574,16 +618,22 @@ pub fn discover_table_cached(
 /// table, and [`confirm_root`], in that order. A file carrying both tables
 /// counts as a workspace on the walk, so a candidate that is one fails as
 /// that ([`DiscoverError::Manifest`]), not as nested workspaces.
-pub fn table_of(
-    ancestry: Ancestry,
-) -> Result<Option<(Utf8PathBuf, WorkspaceConfig)>, DiscoverError> {
+pub fn table_of(ancestry: Ancestry) -> Result<Option<WorkspaceRoot>, DiscoverError> {
     let Some(candidate) = Candidate::find(ancestry)? else {
         return Ok(None);
     };
     let root = candidate.root;
     let table = workspace_config(&root.file, root.manifest)?;
     confirm_root(&root.dir, candidate.above)?;
-    Ok(Some((root.dir, table)))
+    let document = match root.document {
+        Some(document) => TomlDocument::Parsed(document),
+        None => unreachable!("a manifest that read is TOML"),
+    };
+    Ok(Some(WorkspaceRoot {
+        dir: root.dir,
+        table,
+        document,
+    }))
 }
 
 /// The nearest `[workspace]` a walk found: the candidate workspace root.
@@ -601,6 +651,16 @@ struct WorkspaceFile {
     dir: Utf8PathBuf,
     file: Utf8PathBuf,
     manifest: Result<Validated<ModelToml>, Diagnostics>,
+    document: Option<Document<String>>,
+}
+
+/// A workspace root a walk found: where it is, its `[workspace]` table and
+/// the `model.toml` it was read from.
+#[derive(Debug)]
+pub struct WorkspaceRoot {
+    pub dir: Utf8PathBuf,
+    pub table: WorkspaceConfig,
+    pub document: TomlDocument,
 }
 
 /// What a walk found above a directory, and the read that ended it early.
@@ -639,6 +699,7 @@ impl Above {
                         dir,
                         file,
                         manifest: parsed.manifest,
+                        document: parsed.document,
                     }));
                 }
                 ModelTomlKind::NotToml => {
@@ -780,7 +841,9 @@ fn load_member(
         (true, None) => {
             let file = format!("{}/{MODEL_TOML_FILE}", path.path);
             let text = wrapfs::read_to_string(dir.join(MODEL_TOML_FILE))?;
-            let manifest = match validate_manifest(&file, ModelToml::parse(&file, &text)) {
+            let parsed = ModelToml::parse_with_kind(&file, &text);
+            let document = parsed.document;
+            let manifest = match validate_manifest(&file, parsed.manifest) {
                 Ok(manifest) => manifest,
                 Err(error) => {
                     broken.push(error);
@@ -805,7 +868,10 @@ fn load_member(
                     path: path.clone(),
                     dir,
                     project,
-                    text,
+                    document: TomlDocument::Parsed(match document {
+                        Some(document) => document,
+                        None => unreachable!("a manifest that read is TOML"),
+                    }),
                 })),
                 Err(error) => {
                     broken.push(error);

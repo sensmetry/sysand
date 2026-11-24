@@ -10,6 +10,7 @@ use crate::manifest::project::{ProjectFiles, ProjectManifest, ProjectTable, Reso
 use crate::manifest::reader::TableReader;
 use crate::manifest::spans::Source;
 use crate::manifest::usage::{MemberUsage, Usage};
+use crate::manifest::view::TableView;
 use crate::manifest::workspace_config::{ResolveAsMember as _, WorkspaceConfig};
 use crate::model::{IndexName, IndexPublisher, KnownMetamodel, MetamodelFamily, SpecKind};
 use fluent_uri::Iri;
@@ -21,7 +22,7 @@ fn read(text: &str) -> Result<Validated<ProjectManifest>, Diagnostics> {
     let source = Source::new("model.toml", text);
     let table = source.read().expect("the test document parses");
     ProjectManifest::validate(&TableReader::new(
-        table.get_ref(),
+        TableView::root(&table),
         None,
         KeyLocation::TopLevel,
         &source,
@@ -1024,7 +1025,12 @@ dir = "legacy/dep"
 fn workspace(text: &str) -> WorkspaceConfig {
     let source = Source::new("model.toml", text);
     let table = source.read().expect("the workspace parses");
-    let top = TableReader::new(table.get_ref(), None, KeyLocation::TopLevel, &source);
+    let top = TableReader::new(
+        TableView::root(&table),
+        None,
+        KeyLocation::TopLevel,
+        &source,
+    );
     let workspace = top
         .table("workspace", &mut Diagnostics::new())
         .expect("the document has a workspace");

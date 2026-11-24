@@ -4,18 +4,15 @@
 //! A `model.toml` read as TOML, and the positions its diagnostics point
 //! at.
 //!
-//! [`Source::read`] parses the text into a [`DeTable`]: every key and
-//! every value carries its own byte span, and strings borrow from the
-//! text, so a reader holds the span of whatever it is looking at and
-//! nothing is copied or indexed up front. A span becomes a [`Position`]
+//! [`Source::read`] parses the text into a [`Document`]: every key and
+//! every value carries its own byte span, so a reader holds the span of
+//! whatever it is looking at and nothing is indexed up front. A span becomes a [`Position`]
 //! (a file, a line and a column) only when a diagnostic needs one, through
 //! [`Source::position`].
 
 use std::ops::Range;
 
-use toml::Spanned;
-use toml::de::{DeTable, DeValue};
-use toml_edit::DocumentMut;
+use toml_edit::Document;
 
 use crate::manifest::diagnostics::{Diagnostic, Position};
 
@@ -24,15 +21,26 @@ use crate::manifest::diagnostics::{Diagnostic, Position};
 /// The only thing that turns a byte span into a [`Position`]: every span
 /// it turns is one that parsing its own text produced, so a span always
 /// falls on a character of the text it is measured against.
+///
+/// A document that is edited in memory has no text its spans refer to; its
+/// source has none either, and its diagnostics carry no position.
 #[derive(Clone, Debug)]
 pub struct Source<'a> {
     file: &'a str,
-    text: &'a str,
+    text: Option<&'a str>,
 }
 
 impl<'a> Source<'a> {
     pub fn new(file: &'a str, text: &'a str) -> Self {
-        Self { file, text }
+        Self {
+            file,
+            text: Some(text),
+        }
+    }
+
+    /// The source of a document that is not read from a file.
+    pub fn of_document(file: &'a str) -> Self {
+        Self { file, text: None }
     }
 
     pub fn file(&self) -> &'a str {
@@ -43,29 +51,14 @@ impl<'a> Source<'a> {
     ///
     /// The `Err` is the one failure that stops a read before any rule of
     /// the manifest runs: the file is not TOML at all.
-    pub fn read(&self) -> Result<Spanned<DeTable<'a>>, Diagnostic> {
-        let document =
-            DeTable::parse(self.text).map_err(|error| self.syntax_error(&error, error.span()))?;
-        match unrepresentable(document.get_ref()) {
-            None => Ok(document),
-            // The editing parser's refusal of such a number is preferred.
-            Some(span) => Err(self
-                .parse_mut()
-                .err()
-                .unwrap_or_else(|| self.syntax_error(&"the number is out of range", Some(span)))),
-        }
-    }
-
-    /// The document an editor changes in place.
-    pub fn parse_mut(&self) -> Result<DocumentMut, Diagnostic> {
-        self.text
-            .parse()
-            .map_err(|error: toml_edit::TomlError| self.syntax_error(&error, error.span()))
+    pub fn read(&self) -> Result<Document<String>, Diagnostic> {
+        Document::parse(self.text.unwrap_or_default().to_owned())
+            .map_err(|error| self.syntax_error(&error, error.span()))
     }
 
     /// The text of a span, exactly as the file writes it.
-    pub fn spelled(&self, span: Range<usize>) -> &'a str {
-        &self.text[span]
+    pub fn spelled(&self, span: Range<usize>) -> Option<&'a str> {
+        self.text.map(|text| &text[span])
     }
 
     /// The start of the file: the empty span at byte 0, line 1, column 1.
@@ -74,19 +67,20 @@ impl<'a> Source<'a> {
     /// span makes such a diagnostic sort first, as
     /// [`crate::manifest::diagnostics::Diagnostics::sort_by_position`]
     /// orders by span start.
-    pub fn start(&self) -> Position {
+    pub fn start(&self) -> Option<Position> {
         self.position(0..0)
     }
 
     /// The position of `span.start`: its 1-based line and character
-    /// column.
-    pub fn position(&self, span: Range<usize>) -> Position {
+    /// column. `None` when there is no text the span refers to.
+    pub fn position(&self, span: Range<usize>) -> Option<Position> {
+        let text = self.text?;
         assert!(
-            self.text.is_char_boundary(span.start),
+            text.is_char_boundary(span.start),
             "offset {} is not a character boundary of the text it was parsed from",
             span.start
         );
-        let before = &self.text[..span.start];
+        let before = &text[..span.start];
         let line = before.bytes().filter(|byte| *byte == b'\n').count() + 1;
         let column = before
             .rsplit_once('\n')
@@ -94,11 +88,11 @@ impl<'a> Source<'a> {
             .chars()
             .count()
             + 1;
-        Position {
+        Some(Position {
             line,
             column,
             span: Some(span),
-        }
+        })
     }
 
     /// A file that is not TOML at all, said the same way wherever it is
@@ -109,30 +103,7 @@ impl<'a> Source<'a> {
         span: Option<Range<usize>>,
     ) -> Diagnostic {
         Diagnostic::error(format!("`{}` is not valid TOML: {error}", self.file))
-            .at_opt(span.map(|span| self.position(span)))
-    }
-}
-
-/// The first number that TOML cannot represent, if there is one.
-///
-/// The parser keeps a number as the text that spells it, and a number
-/// that does not fit (an integer outside 64 bits, a float that overflows
-/// to infinity) makes the file invalid, wherever it is.
-fn unrepresentable(table: &DeTable<'_>) -> Option<Range<usize>> {
-    table.values().find_map(unrepresentable_value)
-}
-
-fn unrepresentable_value(value: &Spanned<DeValue<'_>>) -> Option<Range<usize>> {
-    match value.get_ref() {
-        DeValue::Integer(integer) => i64::from_str_radix(integer.as_str(), integer.radix())
-            .is_err()
-            .then(|| value.span()),
-        DeValue::Float(float) => (float.as_str().parse::<f64>().is_ok_and(f64::is_infinite)
-            && !float.as_str().contains("inf"))
-        .then(|| value.span()),
-        DeValue::Table(table) => unrepresentable(table),
-        DeValue::Array(elements) => elements.iter().find_map(unrepresentable_value),
-        DeValue::String(_) | DeValue::Boolean(_) | DeValue::Datetime(_) => None,
+            .at_opt(span.and_then(|span| self.position(span)))
     }
 }
 

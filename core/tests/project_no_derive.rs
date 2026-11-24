@@ -86,22 +86,6 @@ where
         }
     }
 
-    fn manifest_document(
-        &self,
-    ) -> Result<DocumentMut, sysand_core::project::ManifestError<Self::Error>> {
-        match self {
-            Self::Variant1(project) => project
-                .manifest_document()
-                .map_err(|e| e.map_project_read(GenericProjectError::Variant1)),
-            Self::Variant2(project) => project
-                .manifest_document()
-                .map_err(|e| e.map_project_read(GenericProjectError::Variant2)),
-            Self::Variant3(project) => project
-                .manifest_document()
-                .map_err(|e| e.map_project_read(GenericProjectError::Variant3)),
-        }
-    }
-
     fn get_project(&self) -> Result<Option<ProjectDefinition>, Self::Error> {
         match self {
             Self::Variant1(project) => project.get_project().map_err(GenericProjectError::Variant1),

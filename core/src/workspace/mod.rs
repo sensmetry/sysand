@@ -57,7 +57,12 @@ pub fn project_at_path_cached(
     let ancestry = Ancestry::walk_cached(&path, Seek::Workspace, cache)?;
     let canonical = ancestry.start().to_owned();
     let own = ancestry.start_manifest().cloned();
-    let Some((root, config)) = model_toml::table_of(ancestry)? else {
+    let Some(model_toml::WorkspaceRoot {
+        dir: root,
+        table: config,
+        document: _,
+    }) = model_toml::table_of(ancestry)?
+    else {
         return Ok(LocalSrcProject::new_access(path, nominal_path));
     };
     let json = json_manifest(&canonical)?;

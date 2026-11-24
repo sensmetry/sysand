@@ -73,9 +73,6 @@ pub fn command_edit(ctx: &mut ProjectContext, edits: EditArgs) -> Result<()> {
 /// always were.
 fn edit_error(error: EditError<ManifestStep<EditFailed>>) -> anyhow::Error {
     match error {
-        EditError::Edit(ManifestStep::Read(error)) => {
-            anyhow::anyhow!("failed to read the manifest: {}", format_err(error))
-        }
         EditError::Edit(ManifestStep::Write(error)) => {
             anyhow::anyhow!("failed to write the manifest: {}", format_err(error))
         }

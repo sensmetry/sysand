@@ -19,10 +19,7 @@
 
 use fluent_uri::Iri;
 use semver::Version;
-use serde::Deserialize as _;
 use spdx::Expression;
-use toml::Spanned;
-use toml::de::{DeTable, DeValue, ValueDeserializer};
 
 use thiserror::Error;
 use typed_path::{Utf8UnixPath, Utf8UnixPathBuf};
@@ -40,6 +37,7 @@ use crate::manifest::inherit::{
 };
 use crate::manifest::reader::{self, TableReader, describe, parsed};
 use crate::manifest::usage::{MemberUsage, Usage, UsageRaw, read_usages};
+use crate::manifest::view::{Node, Spanned, TableView};
 use crate::manifest::workspace_config::{GroupProperties, WorkspaceConfig};
 use crate::model::{IndexName, IndexPublisher, KnownMetamodel, MetamodelFamily};
 
@@ -351,9 +349,30 @@ impl ProjectTable {
 
 /// A value kept exactly as written, owned, to be judged and written back
 /// later.
-fn written(value: &Spanned<DeValue<'_>>) -> toml::Value {
-    toml::Value::deserialize(ValueDeserializer::from(value.clone()))
-        .expect("every value of a document that was read is a TOML value")
+fn written(value: Spanned<'_>) -> toml::Value {
+    node_value(value.get_ref())
+}
+
+fn node_value(node: &Node<'_>) -> toml::Value {
+    match node {
+        Node::String(text) => toml::Value::String((*text).to_owned()),
+        Node::Integer(integer) => toml::Value::Integer(*integer),
+        Node::Float(float) => toml::Value::Float(*float),
+        Node::Boolean(flag) => toml::Value::Boolean(*flag),
+        Node::Datetime(datetime) => toml::Value::Datetime(*datetime),
+        Node::Array(elements) => toml::Value::Array(
+            elements
+                .iter()
+                .map(|element| node_value(element.get_ref()))
+                .collect(),
+        ),
+        Node::Table(table) => toml::Value::Table(
+            table
+                .iter()
+                .map(|(key, value)| (key.get_ref().to_owned(), node_value(value.get_ref())))
+                .collect(),
+        ),
+    }
 }
 
 /// The rules are [`Sources::new`]'s; what is added here is where each
@@ -398,7 +417,7 @@ impl ProjectManifest {
         // A `project` that is written but is not a table has already been
         // reported; reading an empty table on top would add three
         // missing-key errors.
-        let empty = DeTable::new();
+        let empty = toml_edit::Table::new();
         let table = top.table(TABLE, &mut report);
         let malformed = table.is_none() && top.has(TABLE);
         let project = if malformed {
@@ -406,7 +425,7 @@ impl ProjectManifest {
         } else {
             let table = table.unwrap_or_else(|| {
                 TableReader::new(
-                    &empty,
+                    TableView::of_table(&empty),
                     None,
                     KeyLocation::Table(TABLE.to_owned()),
                     top.source(),

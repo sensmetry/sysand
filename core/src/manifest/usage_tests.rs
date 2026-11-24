@@ -3,14 +3,14 @@
 
 use std::assert_matches;
 
-use toml::Spanned;
-use toml::de::DeTable;
+use toml_edit::Document;
 
 use crate::manifest::common::{InheritFrom, InheritMarker};
 use crate::manifest::diagnostics::{Diagnostic, Diagnostics, KeyLocation, Severity};
 use crate::manifest::reader::TableReader;
 use crate::manifest::spans::Source;
 use crate::manifest::usage::{MemberUsage, Usage, UsageRaw, UsageSite, check_duplicates};
+use crate::manifest::view::TableView;
 use crate::model::{IndexName, IndexPublisher};
 
 /// The reading flow of a `model.toml`, minus the `[project]` and
@@ -24,8 +24,8 @@ fn read(text: &str) -> Vec<UsageRaw> {
         .collect()
 }
 
-fn top<'a>(table: &'a Spanned<DeTable<'a>>, source: &'a Source<'a>) -> TableReader<'a> {
-    TableReader::new(table.get_ref(), None, KeyLocation::TopLevel, source)
+fn top<'a>(table: &'a Document<String>, source: &'a Source<'a>) -> TableReader<'a> {
+    TableReader::new(TableView::root(table), None, KeyLocation::TopLevel, source)
 }
 
 /// The `[[inline-usages]]` of a parsed table, wherever it sits.

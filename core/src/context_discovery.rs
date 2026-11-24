@@ -17,9 +17,9 @@ use crate::{
     env::local_directory::{
         ForeignLockError, LocalDirectoryEnvironment, metadata::EnvMetadataError,
     },
-    manifest::{ParsedModelToml, workspace_config::WorkspaceConfig},
+    manifest::{ParsedModelToml, TomlDocument, workspace_config::WorkspaceConfig},
     project::{
-        ManifestSnapshot, TomlDocument,
+        ManifestSnapshot,
         local_src::{LocalSrcError, LocalSrcProject},
         utils::FsIoError,
     },
@@ -154,9 +154,9 @@ fn discover_files(
         workspace: discovered,
         starts_at_workspace_root,
     } = Walk::of(&cwd, consults_workspace)?;
-    let workspace_root = discovered.as_ref().map(|(root, _)| root.clone());
+    let workspace_root = discovered.as_ref().map(|(root, _, _)| root.clone());
     let scope = match &discovered {
-        Some((root, table)) if consults_workspace => {
+        Some((root, table, _)) if consults_workspace => {
             Some((root.clone(), start_region(root, table, &cwd)?))
         }
         _ => None,
@@ -172,9 +172,11 @@ fn discover_files(
     // Every command validates all members and `.sysand/env.toml`, also
     // commands that use neither, so an invalid file fails every command.
     let workspace = match &discovered {
-        Some((root, table)) if in_workspace => {
-            Some(Workspace::with_table(root.clone(), table.clone())?)
-        }
+        Some((root, table, document)) if in_workspace => Some(Workspace::with_table(
+            root.clone(),
+            table.clone(),
+            document.clone(),
+        )?),
         _ => None,
     };
 
@@ -220,7 +222,7 @@ fn discover_files(
     let member = match (&acting_root, &workspace) {
         (Some(root), Some(workspace)) => workspace
             .member_at(root)?
-            .map(|member| (member.project.clone(), member.text.clone())),
+            .map(|member| (member.project.clone(), member.document.clone())),
         _ => None,
     };
     let current_project = acting_root.map(|root| match &member {
@@ -236,9 +238,7 @@ fn discover_files(
     // A member's manifest was parsed with the workspace; any other
     // project's is the walk's parse, or the json pair.
     let current = match (&current_project, member) {
-        (Some(_), Some((project, text))) => {
-            Some(ManifestSnapshot::toml(project, TomlDocument::Text(text)))
-        }
+        (Some(_), Some((project, document))) => Some(ManifestSnapshot::toml(project, document)),
         (Some(project), None) => project.get_project_for_edit(project_parse)?,
         (None, _) => None,
     };
@@ -281,7 +281,7 @@ pub fn config_root_of(cwd: &Utf8Path) -> Result<Utf8PathBuf, ContextError> {
     let walk = Walk::of(cwd, false)?;
     Ok(walk
         .workspace
-        .map(|(root, _)| root)
+        .map(|(root, _, _)| root)
         .or(walk.project_root)
         .unwrap_or_else(|| cwd.to_owned()))
 }
@@ -297,7 +297,7 @@ struct Walk {
     project_parse: Option<ParsedModelToml>,
     /// The workspace root and its table, kept because a member's manifest
     /// cannot be read without it.
-    workspace: Option<(Utf8PathBuf, Arc<WorkspaceConfig>)>,
+    workspace: Option<(Utf8PathBuf, Arc<WorkspaceConfig>, TomlDocument)>,
     /// Whether the starting directory holds a workspace `model.toml`.
     starts_at_workspace_root: bool,
 }
@@ -314,7 +314,7 @@ impl Walk {
         let project_parse = ancestry.project_model_toml().cloned();
         let starts_at_workspace_root = ancestry.starts_at_workspace_root();
         let workspace = match table_of(ancestry) {
-            Ok(found) => found.map(|(root, table)| (root, Arc::new(table))),
+            Ok(found) => found.map(|root| (root.dir, Arc::new(root.table), root.document)),
             Err(error) if consults_workspace => return Err(error.into()),
             Err(error) => {
                 log::debug!("not reading configuration from a workspace root: {error}");
