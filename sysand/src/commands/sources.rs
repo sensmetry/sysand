@@ -4,7 +4,7 @@
 use crate::cli::{DependenciesCli, EnvProjectLocatorArgs};
 
 use anstream::println;
-use anyhow::{Context as _, Result, bail};
+use anyhow::{Result, bail};
 use semver::VersionReq;
 use sysand_core::{
     context::ProjectContext,
@@ -59,13 +59,7 @@ pub fn command_sources_project(
     let Some(definition) = ctx.current_definition() else {
         bail!("project is missing project information")
     };
-    let usages = definition.validated_usages().with_context(|| {
-        format!(
-            "project `{}` {} has invalid metadata",
-            definition.name(),
-            definition.version()
-        )
-    })?;
+    let usages = definition.validated_usages();
 
     if !no_own {
         for src_path in do_sources_local_src_definition(current_project, definition, true)? {
@@ -137,7 +131,7 @@ pub fn command_sources_workspace(
 
         if dependencies != DependenciesCli::None {
             usages.extend(
-                ProjectDefinition::Toml(Box::new(member.project.clone())).validated_usages()?,
+                ProjectDefinition::Toml(Box::new(member.project.clone())).validated_usages(),
             );
         }
     }

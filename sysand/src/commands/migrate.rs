@@ -81,9 +81,10 @@ pub fn command_migrate<Policy: HTTPAuthentication>(
             bail!("`{dir}` does not contain a project to migrate");
         }
     };
-    let ProjectDefinition::Json { info, meta } = definition else {
+    let ProjectDefinition::Json(json) = definition else {
         bail!("`{dir}` is already a `model.toml` project");
     };
+    let (info, meta) = (json.info(), json.meta());
 
     // Before anything is written: the json manifests are deleted, so the
     // user needs a way back.

@@ -195,7 +195,7 @@ pub fn compare_to_published(
     let mut differences = Vec::new();
 
     let (info, meta) = match built.get_project() {
-        Ok(Some(ProjectDefinition::Json { info, meta })) => (info, meta),
+        Ok(Some(ProjectDefinition::Json(json))) => json.into_documents(),
         Ok(_) => {
             differences.push(Difference::Unreadable(
                 "the archive has no `.project.json`/`.meta.json` pair".to_owned(),

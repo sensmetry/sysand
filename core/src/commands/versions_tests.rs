@@ -60,13 +60,8 @@ fn v(s: &str) -> Version {
 }
 
 #[test]
-fn lists_distinct_semver_versions_highest_first_and_keeps_the_rest() {
-    let resolver = resolver(vec![
-        project("0.10.3"),
-        project("nightly"),
-        project("1.2.3"),
-        project("0.10.3"),
-    ]);
+fn lists_distinct_semver_versions_highest_first() {
+    let resolver = resolver(vec![project("0.10.3"), project("1.2.3"), project("0.10.3")]);
 
     let listing = do_versions(&iri(), &resolver).unwrap();
 
@@ -75,19 +70,18 @@ fn lists_distinct_semver_versions_highest_first_and_keeps_the_rest() {
         VersionListing {
             iri: IRI.to_owned(),
             versions: vec![v("1.2.3"), v("0.10.3")],
-            ignored: vec!["nightly".to_owned()],
+            ignored: vec![],
         }
     );
 }
 
 #[test]
-fn only_non_semver_versions_is_not_an_error() {
+fn only_non_semver_versions_is_unreadable() {
     let resolver = resolver(vec![project("nightly"), project("latest")]);
 
-    let listing = do_versions(&iri(), &resolver).unwrap();
+    let error = do_versions(&iri(), &resolver).unwrap_err();
 
-    assert_eq!(listing.versions, Vec::new());
-    assert_eq!(listing.ignored, vec!["nightly", "latest"]);
+    assert_matches!(error, InfoError::NoReadableProject { usage: _, reasons } if reasons.len() == 2);
 }
 
 #[test]

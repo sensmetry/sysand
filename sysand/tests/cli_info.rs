@@ -172,7 +172,7 @@ fn info_prints_every_meta_json_field() -> Result<(), Box<dyn Error>> {
   "metamodel": "https://www.omg.org/spec/SysML/20250201",
   "includesDerived": false,
   "includesImplied": true,
-  "checksum": {"A.sysml": {"value": "00", "algorithm": "SHA256"}}
+  "checksum": {"A.sysml": {"value": "0000000000000000000000000000000000000000000000000000000000000000", "algorithm": "SHA256"}}
 }"#,
             ),
             ("root/A.sysml", b"package A; package B;"),
@@ -451,7 +451,7 @@ fn info_basic_http_url_noauth() -> Result<(), Box<dyn Error>> {
         .mock("HEAD", "/.meta.json")
         .with_status(200)
         .with_header("content-type", "application/json")
-        .with_body(r#"{"index":{},"created":"0000-00-00T00:00:00.123456789Z"}"#)
+        .with_body(r#"{"index":{},"created":"2000-01-01T00:00:00.123456789Z"}"#)
         .expect(1)
         .create();
 
@@ -459,7 +459,7 @@ fn info_basic_http_url_noauth() -> Result<(), Box<dyn Error>> {
         .mock("GET", "/.meta.json")
         .with_status(200)
         .with_header("content-type", "application/json")
-        .with_body(r#"{"index":{},"created":"0000-00-00T00:00:00.123456789Z"}"#)
+        .with_body(r#"{"index":{},"created":"2000-01-01T00:00:00.123456789Z"}"#)
         .expect(2) // TODO: Reduce this to 1
         .create();
 
@@ -523,7 +523,7 @@ fn info_basic_http_url_irrelevant_auth() -> Result<(), Box<dyn Error>> {
         .mock("HEAD", "/.meta.json")
         .with_status(200)
         .with_header("content-type", "application/json")
-        .with_body(r#"{"index":{},"created":"0000-00-00T00:00:00.123456789Z"}"#)
+        .with_body(r#"{"index":{},"created":"2000-01-01T00:00:00.123456789Z"}"#)
         .expect(1)
         .create();
 
@@ -531,7 +531,7 @@ fn info_basic_http_url_irrelevant_auth() -> Result<(), Box<dyn Error>> {
         .mock("GET", "/.meta.json")
         .with_status(200)
         .with_header("content-type", "application/json")
-        .with_body(r#"{"index":{},"created":"0000-00-00T00:00:00.123456789Z"}"#)
+        .with_body(r#"{"index":{},"created":"2000-01-01T00:00:00.123456789Z"}"#)
         .expect(2) // TODO: Reduce this to 1
         .create();
 
@@ -640,7 +640,7 @@ fn info_basic_http_url_auth() -> Result<(), Box<dyn Error>> {
         .match_header("authorization", Matcher::Missing)
         .with_status(404)
         .with_header("content-type", "application/json")
-        .with_body(r#"{"index":{},"created":"0000-00-00T00:00:00.123456789Z"}"#)
+        .with_body(r#"{"index":{},"created":"2000-01-01T00:00:00.123456789Z"}"#)
         .expect(1)
         .create();
 
@@ -652,7 +652,7 @@ fn info_basic_http_url_auth() -> Result<(), Box<dyn Error>> {
         )
         .with_status(200)
         .with_header("content-type", "application/json")
-        .with_body(r#"{"index":{},"created":"0000-00-00T00:00:00.123456789Z"}"#)
+        .with_body(r#"{"index":{},"created":"2000-01-01T00:00:00.123456789Z"}"#)
         .expect(1)
         .create();
 
@@ -661,7 +661,7 @@ fn info_basic_http_url_auth() -> Result<(), Box<dyn Error>> {
         .with_status(404)
         .match_header("authorization", Matcher::Missing)
         .with_header("content-type", "application/json")
-        .with_body(r#"{"index":{},"created":"0000-00-00T00:00:00.123456789Z"}"#)
+        .with_body(r#"{"index":{},"created":"2000-01-01T00:00:00.123456789Z"}"#)
         .expect(2) // TODO: Reduce this to 1
         .create();
 
@@ -673,7 +673,7 @@ fn info_basic_http_url_auth() -> Result<(), Box<dyn Error>> {
             Matcher::Exact("Basic dXNlcl8xMjM0OnBhc3NfNDMyMQ==".to_owned()),
         )
         .with_header("content-type", "application/json")
-        .with_body(r#"{"index":{},"created":"0000-00-00T00:00:00.123456789Z"}"#)
+        .with_body(r#"{"index":{},"created":"2000-01-01T00:00:00.123456789Z"}"#)
         .expect(2) // TODO: Reduce this to 1
         .create();
 
@@ -787,7 +787,7 @@ fn info_bearer_http_url_auth() -> Result<(), Box<dyn Error>> {
         .match_header("authorization", Matcher::Missing)
         .with_status(404)
         .with_header("content-type", "application/json")
-        .with_body(r#"{"index":{},"created":"0000-00-00T00:00:00.123456789Z"}"#)
+        .with_body(r#"{"index":{},"created":"2000-01-01T00:00:00.123456789Z"}"#)
         .expect(1)
         .create();
 
@@ -799,7 +799,7 @@ fn info_bearer_http_url_auth() -> Result<(), Box<dyn Error>> {
         )
         .with_status(200)
         .with_header("content-type", "application/json")
-        .with_body(r#"{"index":{},"created":"0000-00-00T00:00:00.123456789Z"}"#)
+        .with_body(r#"{"index":{},"created":"2000-01-01T00:00:00.123456789Z"}"#)
         .expect(1)
         .create();
 
@@ -808,7 +808,7 @@ fn info_bearer_http_url_auth() -> Result<(), Box<dyn Error>> {
         .with_status(404)
         .match_header("authorization", Matcher::Missing)
         .with_header("content-type", "application/json")
-        .with_body(r#"{"index":{},"created":"0000-00-00T00:00:00.123456789Z"}"#)
+        .with_body(r#"{"index":{},"created":"2000-01-01T00:00:00.123456789Z"}"#)
         .expect(2) // TODO: Reduce this to 1
         .create();
 
@@ -820,7 +820,7 @@ fn info_bearer_http_url_auth() -> Result<(), Box<dyn Error>> {
             Matcher::Exact("Bearer this_is_a_token".to_owned()),
         )
         .with_header("content-type", "application/json")
-        .with_body(r#"{"index":{},"created":"0000-00-00T00:00:00.123456789Z"}"#)
+        .with_body(r#"{"index":{},"created":"2000-01-01T00:00:00.123456789Z"}"#)
         .expect(2) // TODO: Reduce this to 1
         .create();
 
@@ -871,7 +871,7 @@ fn info_basic_local_kpar() -> Result<(), Box<dyn Error>> {
             ),
             (
                 "some_root_dir/.meta.json",
-                br#"{"index":{},"created":"0000-00-00T00:00:00.123456789Z"}"#,
+                br#"{"index":{},"created":"2000-01-01T00:00:00.123456789Z"}"#,
             ),
         ]),
     )?;
@@ -897,7 +897,10 @@ fn info_basic_file_git() -> Result<(), Box<dyn Error>> {
                 ".project.json",
                 r#"{"name":"info_basic_file_git","version":"1.2.3"}"#,
             ),
-            (".meta.json", r#"{"index":{},"created":"123"}"#),
+            (
+                ".meta.json",
+                r#"{"index":{},"created":"2000-01-01T00:00:00Z"}"#,
+            ),
         ],
     )?;
 
@@ -2087,7 +2090,11 @@ fn edit_metamodel_on_a_json_project() -> Result<(), Box<dyn Error>> {
         )?;
     }
     // Custom metamodel
-    try_set(&["--custom-metamodel", "mm1"], Ok("mm1"))?;
+    try_set(
+        &["--custom-metamodel", "https://example.com/mm1"],
+        Ok("https://example.com/mm1"),
+    )?;
+    try_set(&["--custom-metamodel", "mm1"], Err("`mm1` is not a URL"))?;
     // Release without a metamodel
     try_set(
         &["--metamodel-release", "20250201"],

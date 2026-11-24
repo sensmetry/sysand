@@ -1246,7 +1246,7 @@ def test_http_info(caplog: pytest.LogCaptureFixture, httpserver: HTTPServer) -> 
         {"name": "test_http_info", "publisher": "acme", "version": "1.2.3"}
     )
     httpserver.expect_request("/.meta.json").respond_with_json(
-        {"index": {}, "created": "0000-00-00T00:00:00.123456789Z"}
+        {"index": {}, "created": "2000-01-01T00:00:00.123456789Z"}
     )
 
     info, meta = sysand.info(iri=httpserver.url_for(""), resolution=NO_INDEX)

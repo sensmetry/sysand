@@ -20,7 +20,7 @@ use thiserror::Error;
 
 use crate::{
     cancel::CancellationToken,
-    model::{InterchangeProjectUsage, InterchangeProjectValidationError},
+    model::InterchangeProjectUsage,
     project::{ProjectRead, VersionAndUsage, utils::Identifier},
     resolve::{CoalescingUsage, ResolutionInfo, ResolutionOutcome, ResolveRead},
     utils::format_err,
@@ -284,18 +284,15 @@ pub struct ProjectSolver<R: ResolveRead> {
 /// What resolving a usage does with a candidate that is not a valid project
 /// (e.g. its version or usages cannot be read, or fail validation).
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
-enum OnBrokenCandidate<'a> {
+enum OnBrokenCandidate {
     /// Fail the solve
     Fail,
-    /// Fail the solve, unless the candidate's version is one the constraint
-    /// rules out, and so would not be picked anyway
-    FailIfSelectable(&'a VersionReq),
     /// Leave the candidate out and carry on with the rest
     Skip,
 }
 
-impl<'a> OnBrokenCandidate<'a> {
-    fn of(info: &'a ResolutionInfo) -> Self {
+impl OnBrokenCandidate {
+    fn of(info: &ResolutionInfo) -> Self {
         // Candidates from env don't change the logic here
         match info.usage() {
             // Resource usages may produce invalid candidates that should not fail
@@ -324,20 +321,16 @@ impl<'a> OnBrokenCandidate<'a> {
             // A version an index offers is one its publisher published, so a
             // broken one is a fault of the index to report
             InterchangeProjectUsage::Index {
-                version_constraint,
+                version_constraint: _,
                 publisher: _,
                 name: _,
-            } => Self::FailIfSelectable(version_constraint),
+            } => Self::Fail,
         }
     }
 
-    fn may_skip<R: ResolveRead>(self, fault: &CandidateError<R>) -> bool {
+    fn may_skip(self) -> bool {
         match self {
             Self::Fail => false,
-            // A candidate whose version is not known cannot be ruled out
-            Self::FailIfSelectable(constraint) => fault
-                .version()
-                .is_some_and(|version| !constraint.matches(version)),
             Self::Skip => true,
         }
     }
@@ -352,73 +345,22 @@ impl<'a> OnBrokenCandidate<'a> {
 pub enum CandidateError<R: ResolveRead> {
     #[error("it cannot be read")]
     Resolved(#[source] R::Error),
-    #[error("its version `{version}` is not a valid Semantic Version")]
-    InvalidVersion {
-        version: String,
-        source: semver::Error,
-    },
     #[error("it has no manifest")]
     MissingManifest,
     #[error("its version and usages cannot be read")]
     VersionAndUsageObtain(#[source] StorageError<R>),
-    #[error("one of its usages is invalid")]
-    InvalidProject {
-        version: Version,
-        source: InterchangeProjectValidationError,
-    },
 }
 
 impl<R: ResolveRead> CandidateError<R> {
-    /// The version of the candidate, when it is known
-    fn version(&self) -> Option<&Version> {
-        match self {
-            Self::InvalidProject { version, source: _ } => Some(version),
-            Self::Resolved(_)
-            | Self::InvalidVersion {
-                version: _,
-                source: _,
-            }
-            | Self::MissingManifest
-            | Self::VersionAndUsageObtain(_) => None,
-        }
-    }
-
     /// The error for `resolve`, which may not skip this candidate
     fn into_error(self, resolve: &CoalescingUsage) -> InternalSolverError<R> {
         let usage = resolve.to_usage();
-        // A candidate that could not be read at all is not known to be
-        // broken: that is reported as the read error below
-        if let InterchangeProjectUsage::Index {
-            publisher: _,
-            name: _,
-            version_constraint: _,
-        } = resolve.usage().usage()
-            && !matches!(self, Self::Resolved(_))
-        {
-            return InternalSolverError::BrokenIndexVersion {
-                usage,
-                version: self.version().map(Version::to_string),
-                source: self,
-            };
-        }
         match self {
             Self::Resolved(source) => InternalSolverError::ResolvedError { usage, source },
-            Self::InvalidVersion { source, version } => {
-                InternalSolverError::InvalidResolvedVersion {
-                    usage,
-                    version,
-                    source,
-                }
-            }
             Self::MissingManifest => InternalSolverError::MissingManifest { usage },
             Self::VersionAndUsageObtain(source) => {
                 InternalSolverError::VersionAndUsageObtain { usage, source }
             }
-            Self::InvalidProject { version, source } => InternalSolverError::InvalidProject {
-                usage,
-                version,
-                source,
-            },
         }
     }
 }
@@ -437,16 +379,6 @@ fn read_candidate<R: ResolveRead>(
         .version_and_usage()
         .map_err(CandidateError::VersionAndUsageObtain)?
         .ok_or(CandidateError::MissingManifest)?;
-    let version = Version::parse(&version)
-        .map_err(|source| CandidateError::InvalidVersion { version, source })?;
-    let usage = usage
-        .into_iter()
-        .map(|usage| usage.validate())
-        .collect::<Result<Vec<InterchangeProjectUsage>, _>>()
-        .map_err(|source| CandidateError::InvalidProject {
-            version: version.clone(),
-            source,
-        })?;
     let relative_root = project.project_root().map(Utf8Path::to_path_buf);
     let usage = usage
         .into_iter()
@@ -500,8 +432,8 @@ fn resolve_candidates<R: ResolveRead + fmt::Debug>(
             }
             // The strictest usage decides, whichever came first
             let skipped = &mut occupied_entry.get_mut().skipped;
-            if let Some(position) = skipped.iter().position(|fault| !on_broken.may_skip(fault)) {
-                return Err(skipped.swap_remove(position).into_error(resolve));
+            if !on_broken.may_skip() && !skipped.is_empty() {
+                return Err(skipped.swap_remove(0).into_error(resolve));
             }
             Ok(occupied_entry
                 .get()
@@ -534,7 +466,7 @@ fn resolve_candidates<R: ResolveRead + fmt::Debug>(
                     for alternative in alternatives {
                         match read_candidate::<R>(alternative) {
                             Ok(candidate) => found.push(candidate),
-                            Err(fault) if on_broken.may_skip(&fault) => {
+                            Err(fault) if on_broken.may_skip() => {
                                 log::debug!(
                                     "skipping candidate project for {resolve}: {}",
                                     format_err(&fault)
@@ -902,18 +834,7 @@ impl<R: ResolveRead + fmt::Debug + 'static> SolverError<R> {
                 | InternalSolverError::NoValidCandidates(usage)
                 | InternalSolverError::UnsupportedUsageType { usage, reason: _ }
                 | InternalSolverError::Unresolvable { usage, reason: _ }
-                | InternalSolverError::InvalidProject {
-                    usage,
-                    version: _,
-                    source: _,
-                }
-                | InternalSolverError::BrokenIndexVersion {
-                    usage,
-                    version: _,
-                    source: _,
-                }
                 | InternalSolverError::MissingManifest { usage }
-                | InternalSolverError::InvalidResolvedVersion { usage, version: _, source: _ }
                 | InternalSolverError::VersionAndUsageObtain { usage, source: _ }
                 // Two local sources for one identity: the usage is
                 // what the reader has to look at, and the message
@@ -1262,61 +1183,9 @@ impl<R: ResolveRead + fmt::Debug + 'static> Display for SolverError<R> {
             }
             pubgrub::PubGrubError::ErrorRetrievingDependencies {
                 package,
-                version: dependent_index,
-                source,
+                version: _,
+                source: _,
             } => match package {
-                // A dependency's usage, which the user cannot edit: name the
-                // dependency, in the version whose usages were being read.
-                // `Requested` holds the usages of the projects being locked,
-                // so a `Remote` package is never one of those projects
-                DependencyIdentifier::Remote(dependent)
-                    if let InternalSolverError::BrokenIndexVersion {
-                        usage,
-                        version,
-                        source: _,
-                    } = source =>
-                {
-                    let dependent_id = dependent.to_id();
-                    // Reading `Remote(X)`'s dependencies first looks X's own
-                    // candidates up again, which already passed when X's usage
-                    // was first resolved, so the broken usage is one X declares
-                    assert_ne!(
-                        usage.id(),
-                        dependent_id,
-                        "BUG: a broken version of a dependency's own usage"
-                    );
-                    let dependent_version = &self
-                        .candidates
-                        .get(&dependent_id)
-                        .and_then(|candidates| {
-                            candidates.iter().find(|c| c.index == *dependent_index)
-                        })
-                        .expect("BUG: the dependent's candidate is not recorded")
-                        .version;
-                    write!(
-                        f,
-                        "{} offered for index usage {usage},\n\
-                         which dependency `{dependent_id}` {dependent_version} declares, \
-                         is not a valid project;\n\
-                         the usage is not yours to edit: it has to be fixed by that \
-                         dependency's publisher, or the version where it comes from:\n\
-                         {FIXED_WHERE_IT_COMES_FROM}",
-                        broken_version_label(version.as_deref())
-                    )
-                }
-                // Says all there is to say about which usage failed, and why
-                DependencyIdentifier::Requested(_)
-                    if matches!(
-                        source,
-                        InternalSolverError::BrokenIndexVersion {
-                            usage: _,
-                            version: _,
-                            source: _
-                        }
-                    ) =>
-                {
-                    write!(f, "{source}")
-                }
                 DependencyIdentifier::Requested(_) => write!(f, "failed to retrieve project(s)"),
                 // No backticks around `{iri}`: its `Display` already
                 // brackets whatever it names, so a pair here nests them.
@@ -1346,18 +1215,6 @@ impl<R: ResolveRead + fmt::Debug + 'static> std::error::Error for SolverError<R>
     /// says nothing `Display` does not
     fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
         match self.inner.as_ref() {
-            // `Display` already says what this error does, so skip to what
-            // caused it
-            pubgrub::PubGrubError::ErrorRetrievingDependencies {
-                source:
-                    source @ InternalSolverError::BrokenIndexVersion {
-                        usage: _,
-                        version: _,
-                        source: _,
-                    },
-                package: _,
-                version: _,
-            } => std::error::Error::source(source),
             pubgrub::PubGrubError::ErrorRetrievingDependencies {
                 source,
                 package: _,
@@ -1367,20 +1224,6 @@ impl<R: ResolveRead + fmt::Debug + 'static> std::error::Error for SolverError<R>
             pubgrub::PubGrubError::NoSolution(_)
             | pubgrub::PubGrubError::ErrorInShouldCancel(_) => None,
         }
-    }
-}
-
-/// Where a broken version of an index usage can be fixed, for messages. The
-/// solver cannot tell whether an index offered it, or the local environment
-/// holds a broken copy of it
-const FIXED_WHERE_IT_COMES_FROM: &str = "its publisher can fix or yank it in an index, \
-     and a broken copy can be removed from the local environment";
-
-/// The broken version of an index usage, for messages
-fn broken_version_label(version: Option<&str>) -> String {
-    match version {
-        Some(version) => format!("version {version}"),
-        None => "a version".to_owned(),
     }
 }
 
@@ -1434,44 +1277,13 @@ pub enum InternalSolverError<R: ResolveRead> {
         usage: ResolutionInfo,
         reason: String,
     },
-    /// A version offered for an index usage is not a valid project. It is
-    /// not skipped for another version, which would make the choice of
-    /// projects depend on which versions happen to be broken.
-    ///
-    /// Displayed for a usage the user declares; [`SolverError`] says who
-    /// declares a dependency's usage instead.
-    #[error(
-        "{} offered for index usage {usage} is not a valid project;\n\
-         exclude it with a version constraint, or have the version fixed where it comes from:\n\
-         {FIXED_WHERE_IT_COMES_FROM}",
-        broken_version_label(version.as_deref())
-    )]
-    BrokenIndexVersion {
-        usage: ResolutionInfo,
-        version: Option<String>,
-        source: CandidateError<R>,
-    },
     #[error("usage {usage} resolved to a project that could not be read")]
     ResolvedError {
         usage: ResolutionInfo,
         source: R::Error,
     },
-    #[error("usage {usage} resolved to version {version}, which has an invalid usage")]
-    InvalidProject {
-        usage: ResolutionInfo,
-        version: Version,
-        source: InterchangeProjectValidationError,
-    },
     #[error("usage {usage} resolved to a project that has no manifest")]
     MissingManifest { usage: ResolutionInfo },
-    /// `version` is the string as the project declared it
-    /// (`semver::Error` does not echo its input).
-    #[error("usage {usage} declares version `{version}`, which is not semver")]
-    InvalidResolvedVersion {
-        usage: ResolutionInfo,
-        version: String,
-        source: semver::Error,
-    },
     #[error("failed to obtain the version and usages of resolved usage {usage}")]
     VersionAndUsageObtain {
         usage: ResolutionInfo,

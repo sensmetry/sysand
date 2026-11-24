@@ -1289,10 +1289,13 @@ mod prepare_publish {
         let err = prepare_publish_payload(&path).expect_err("expected Err");
         assert_matches!(
             err,
-            PublishError::InfoMetaValidation {
-                name: "project",
-                source: _
-            }
+            PublishError::KparRead(
+                _,
+                LocalKParError::Format {
+                    path: _,
+                    problem: crate::project::FormatError::Invalid(_)
+                }
+            )
         );
     }
 
@@ -1307,10 +1310,13 @@ mod prepare_publish {
         let err = prepare_publish_payload(&path).expect_err("expected Err");
         assert_matches!(
             err,
-            PublishError::InfoMetaValidation {
-                name: "meta",
-                source: _
-            }
+            PublishError::KparRead(
+                _,
+                LocalKParError::Format {
+                    path: _,
+                    problem: crate::project::FormatError::Invalid(_)
+                }
+            )
         );
     }
 
@@ -1377,7 +1383,16 @@ mod prepare_publish {
             (".meta.json", meta_json_empty().as_slice(), deflate()),
         ]);
         let err = prepare_publish_payload(&path).expect_err("expected Err");
-        assert_matches!(err, PublishError::InfoMetaValidation { name: _, source: _ });
+        assert_matches!(
+            err,
+            PublishError::KparRead(
+                _,
+                LocalKParError::Format {
+                    path: _,
+                    problem: crate::project::FormatError::Invalid(_)
+                }
+            )
+        );
     }
 
     #[test]

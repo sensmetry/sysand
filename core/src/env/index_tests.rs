@@ -1488,7 +1488,7 @@ mod get_project {
         let env = index_env_sync(&server)?;
 
         let usage_json =
-            format!(r#"[{{"resource":"{PKG_SYSAND_PREFIX}x/y","versionConstraint":">=1"}}]"#);
+            format!(r#"[{{"resource":"{PKG_SYSAND_PREFIX}acme/lib","versionConstraint":">=1"}}]"#);
         let info_json = project_json_body(
             "real_name_from_server",
             Some("real_publisher"),
@@ -1530,7 +1530,7 @@ mod get_project {
         assert_eq!(
             info.usage[0],
             InterchangeProjectUsageRaw::Resource {
-                resource: purl("x/y"),
+                resource: purl("acme/lib"),
                 version_constraint: Some(">=1".to_owned())
             }
         );

@@ -62,7 +62,7 @@ fn basic_project_urls_http_src() -> Result<(), Box<dyn std::error::Error>> {
         .mock("GET", "/.meta.json")
         .with_status(200)
         .with_header("content-type", "application/json")
-        .with_body(r#"{"index":{},"created":"0000-00-00T00:00:00.123456789Z"}"#)
+        .with_body(r#"{"index":{},"created":"2000-01-01T00:00:00.123456789Z"}"#)
         .match_request(|r| r.has_header(header::USER_AGENT))
         .expect(1)
         .create();
@@ -104,7 +104,7 @@ fn basic_project_urls_http_src() -> Result<(), Box<dyn std::error::Error>> {
     };
 
     assert_eq!(info.name, "basic_project_urls");
-    assert_eq!(meta.created, "0000-00-00T00:00:00.123456789Z");
+    assert_eq!(meta.created, "2000-01-01T00:00:00.123456789Z");
 
     let mut src_buf = String::new();
     project

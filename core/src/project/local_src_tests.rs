@@ -557,10 +557,56 @@ fn a_json_project_reads_as_its_two_documents() {
     );
     assert_matches!(
         toml_project(dir.path()).get_project(),
-        Ok(Some(crate::project::ProjectDefinition::Json {
-            info: _,
-            meta: _
-        }))
+        Ok(Some(crate::project::ProjectDefinition::Json(_)))
+    );
+}
+
+#[test]
+fn a_json_project_with_an_invalid_usage_is_refused_when_read() {
+    let dir = tempdir().expect("a temporary directory");
+    write_project_json(
+        dir.path(),
+        r#"{"name":"widgets","publisher":"acme","version":"1.2.3","usage":[{"resource":"urn:dep","versionConstraint":"not a version"}]}"#,
+    );
+    write_meta_json(
+        dir.path(),
+        r#"{"index":{},"created":"1970-01-01T00:00:00Z"}"#,
+    );
+    assert_matches!(
+        toml_project(dir.path()).get_project(),
+        Err(LocalSrcError::Format {
+            dir: _,
+            problem: FormatError::Invalid(_)
+        })
+    );
+}
+
+#[test]
+fn version_and_usage_reads_only_the_project_info() {
+    let dir = tempdir().expect("a temporary directory");
+    write_project_json(
+        dir.path(),
+        r#"{"name":"widgets","publisher":"acme","version":"1.2.3"}"#,
+    );
+    // The metadata is never read, so its contents do not matter.
+    write_meta_json(dir.path(), r#"{"created":"not a time"}"#);
+    let read = toml_project(dir.path())
+        .version_and_usage()
+        .expect("the info is valid")
+        .expect("the project has info");
+    assert_eq!(read.version.to_string(), "1.2.3");
+    assert_eq!(read.usage, vec![]);
+
+    write_project_json(
+        dir.path(),
+        r#"{"name":"widgets","publisher":"acme","version":"1.2.3","usage":[{"resource":"urn:dep","versionConstraint":"not a version"}]}"#,
+    );
+    assert_matches!(
+        toml_project(dir.path()).version_and_usage(),
+        Err(LocalSrcError::Format {
+            dir: _,
+            problem: FormatError::Invalid(_)
+        })
     );
 }
 

@@ -476,6 +476,22 @@ impl ProjectRead for LocalKParProjectRaw {
         Err(project::ManifestError::NoTomlManifest)
     }
 
+    fn version_and_usage(&self) -> Result<Option<VersionAndUsage>, Self::Error> {
+        let mut archive = self.open_archive()?;
+        self.ensure_no_model_toml(&mut archive)?;
+        let Some(info) = self.get_parsed::<InterchangeProjectInfoPartial>(&mut archive, None)?
+        else {
+            return Ok(None);
+        };
+        match VersionAndUsage::of_info(&info) {
+            Ok(read) => Ok(Some(read)),
+            Err(problem) => Err(LocalKParError::Format {
+                path: self.archive_path.as_path().into(),
+                problem,
+            }),
+        }
+    }
+
     fn get_project(&self) -> Result<Option<ProjectDefinition>, Self::Error> {
         let mut archive = self.open_archive()?;
         self.ensure_no_model_toml(&mut archive)?;

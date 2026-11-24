@@ -651,29 +651,8 @@ fn an_empty_target_defines_no_project() -> Result<(), Box<dyn std::error::Error>
     Ok(())
 }
 
-/// A target whose version is not semver, refused with a hint. Reachable
-/// only for a json target.
-#[test]
-fn a_non_semver_target_is_refused_with_a_hint() -> Result<(), Box<dyn std::error::Error>> {
-    let dir = toml_project(DIR_USAGE)?;
-    json_target(&dir, "dep", "2025-02-01");
-    let error = built(&dir, false).expect_err("`2025-02-01` is not semver");
-    assert_matches!(
-        error,
-        KParBuildError::TomlTargetVersion {
-            usage: _,
-            path: _,
-            version: _
-        }
-    );
-    let text = error.to_string();
-    assert!(text.contains("2025-02-01"), "{text}");
-    assert!(text.contains("--allow-path-usage"), "{text}");
-    Ok(())
-}
-
-/// A target that is there and does not read is neither
-/// `TomlTargetVersion` nor `TomlTargetMissing`, and cannot travel in
+/// A target that is there and does not read is not `TomlTargetMissing`,
+/// and cannot travel in
 /// `ProjectRead`, which carries the error type of the project being
 /// *built*.
 #[test]

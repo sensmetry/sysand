@@ -275,13 +275,13 @@ fn obtain_project<Policy: HTTPAuthentication>(
             let resolve = ResolutionInfo::iri(iri.to_owned());
             let (_version, storage) =
                 get_project_version(&resolve, version_constraint, &std_resolver)?;
-            let (info, meta) = clone_project(&storage, &mut local_project, true)?;
+            let json = clone_project(&storage, &mut local_project, true)?;
             log::info!(
                 "{header}{cloned:>12}{header:#} `{}` {}",
-                info.name,
-                info.version
+                json.info().name,
+                json.info().version
             );
-            ProjectDefinition::Json { info, meta }
+            ProjectDefinition::Json(json)
         }
         ProjectLocator::Index {
             resolve,
@@ -295,13 +295,13 @@ fn obtain_project<Policy: HTTPAuthentication>(
             );
             let (_version, storage) =
                 get_project_version(resolve, Some(version_constraint.clone()), &std_resolver)?;
-            let (info, meta) = clone_project(&storage, &mut local_project, true)?;
+            let json = clone_project(&storage, &mut local_project, true)?;
             log::info!(
                 "{header}{cloned:>12}{header:#} `{}` {}",
-                info.name,
-                info.version
+                json.info().name,
+                json.info().version
             );
-            ProjectDefinition::Json { info, meta }
+            ProjectDefinition::Json(json)
         }
         ProjectLocator::Dir(path) => {
             if wrapfs::is_file(path)? {
@@ -379,13 +379,13 @@ fn clone_local<P: ProjectRead>(
         ' ',
         local_project.root_path(),
     );
-    let (info, meta) = clone_project(&remote_project, local_project, true)?;
+    let json = clone_project(&remote_project, local_project, true)?;
     log::info!(
         "{header}{cloned:>12}{header:#} `{}` {}",
-        info.name,
-        info.version
+        json.info().name,
+        json.info().version
     );
-    Ok(ProjectDefinition::Json { info, meta })
+    Ok(ProjectDefinition::Json(json))
 }
 
 /// Obtains a project identified by `resolve` via `resolver`. If

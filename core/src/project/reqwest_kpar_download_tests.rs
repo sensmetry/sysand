@@ -38,7 +38,7 @@ fn basic_download_request() -> Result<(), Box<dyn std::error::Error>> {
         zip.start_file("some_root_dir/.project.json", options)?;
         zip.write_all(br#"{"name":"basic_download_request","version":"1.2.3"}"#)?;
         zip.start_file("some_root_dir/.meta.json", options)?;
-        zip.write_all(br#"{"index":{},"created":"123"}"#)?;
+        zip.write_all(br#"{"index":{},"created":"2000-01-01T00:00:00Z"}"#)?;
         zip.start_file("some_root_dir/test.sysml", options)?;
         zip.write_all(b"package Test;")?;
 
@@ -85,7 +85,7 @@ fn basic_download_request() -> Result<(), Box<dyn std::error::Error>> {
     };
 
     assert_eq!(info.name, "basic_download_request");
-    assert_eq!(meta.created, "123");
+    assert_eq!(meta.created, "2000-01-01T00:00:00Z");
 
     let mut src = String::new();
     project
@@ -116,7 +116,7 @@ fn concurrent_downloads_fan_in_to_single_fetch() -> Result<(), Box<dyn std::erro
         zip.start_file(".project.json", options)?;
         zip.write_all(br#"{"name":"concurrent","version":"1.0.0"}"#)?;
         zip.start_file(".meta.json", options)?;
-        zip.write_all(br#"{"index":{},"created":"x"}"#)?;
+        zip.write_all(br#"{"index":{},"created":"2000-01-01T00:00:00Z"}"#)?;
         zip.finish().unwrap();
         cursor.flush()?;
         cursor.into_inner()
@@ -183,7 +183,7 @@ fn expected_size_mismatch_rejects_download() -> Result<(), Box<dyn std::error::E
         zip.start_file(".project.json", options)?;
         zip.write_all(br#"{"name":"size-mismatch","version":"1.0.0"}"#)?;
         zip.start_file(".meta.json", options)?;
-        zip.write_all(br#"{"index":{},"created":"x"}"#)?;
+        zip.write_all(br#"{"index":{},"created":"2000-01-01T00:00:00Z"}"#)?;
         zip.finish().unwrap();
         cursor.flush()?;
         cursor.into_inner()

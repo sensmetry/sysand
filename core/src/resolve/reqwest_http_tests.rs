@@ -47,7 +47,7 @@ fn basic_http_src_url_non_lax() -> Result<(), Box<dyn std::error::Error>> {
         .mock("GET", "/foo/.meta.json")
         .with_status(200)
         .with_header("content-type", "application/json")
-        .with_body(r#"{"index":{},"created":"0000-00-00T00:00:00.123456789Z"}"#)
+        .with_body(r#"{"index":{},"created":"2000-01-01T00:00:00.123456789Z"}"#)
         .expect(1)
         .create();
 
@@ -85,7 +85,7 @@ fn basic_http_src_url_non_lax() -> Result<(), Box<dyn std::error::Error>> {
         };
 
         assert_eq!(info.name, "basic_http_src_url");
-        assert_eq!(meta.created, "0000-00-00T00:00:00.123456789Z");
+        assert_eq!(meta.created, "2000-01-01T00:00:00.123456789Z");
     }
 
     info_mock.assert();

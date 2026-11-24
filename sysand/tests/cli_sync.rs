@@ -286,7 +286,7 @@ fn sync_to_remote() -> Result<(), Box<dyn std::error::Error>> {
         .mock("GET", "/.meta.json")
         .with_status(200)
         .with_header("content-type", "application/json")
-        .with_body(r#"{"index":{},"created":"0000-00-00T00:00:00.123456789Z"}"#)
+        .with_body(r#"{"index":{},"created":"2000-01-01T00:00:00.123456789Z"}"#)
         .expect(2) // TODO: Reduce this to 1 after caching
         .match_request(|r| r.has_header(header::USER_AGENT))
         .create();
@@ -301,7 +301,7 @@ name = "sync_to_remote"
 version = "1.2.3"
 identifiers = ["urn:kpar:sync_to_remote"]
 sources = [
-    {{ remote_src = "{}", checksum = "3bd4c3c6b54690d38eeb035e136b667b4307063451b140feb2f49d266f653a26" }},
+    {{ remote_src = "{}", checksum = "94dd1f64dd871ba1216ceab5d60f7bb0ba232727f73aef3569c5074093131b16" }},
 ]
 "#,
             server.url()
@@ -334,7 +334,7 @@ path = "lib/kpar.sync_to_remote_1.2.3"
 identifiers = [
     "urn:kpar:sync_to_remote",
 ]
-src_cksum = "3bd4c3c6b54690d38eeb035e136b667b4307063451b140feb2f49d266f653a26"
+src_cksum = "94dd1f64dd871ba1216ceab5d60f7bb0ba232727f73aef3569c5074093131b16"
 "#.to_owned()
     );
 
@@ -388,7 +388,7 @@ fn sync_to_remote_auth() -> Result<(), Box<dyn std::error::Error>> {
         .match_header("authorization", Matcher::Missing)
         .with_status(404)
         .with_header("content-type", "application/json")
-        .with_body(r#"{"index":{},"created":"0000-00-00T00:00:00.123456789Z"}"#)
+        .with_body(r#"{"index":{},"created":"2000-01-01T00:00:00.123456789Z"}"#)
         .expect(2) // TODO: Reduce this to 1
         .create();
 
@@ -400,7 +400,7 @@ fn sync_to_remote_auth() -> Result<(), Box<dyn std::error::Error>> {
         )
         .with_status(200)
         .with_header("content-type", "application/json")
-        .with_body(r#"{"index":{},"created":"0000-00-00T00:00:00.123456789Z"}"#)
+        .with_body(r#"{"index":{},"created":"2000-01-01T00:00:00.123456789Z"}"#)
         .expect(2) // TODO: Reduce this to 1
         .create();
 
@@ -414,7 +414,7 @@ name = "sync_to_remote"
 version = "1.2.3"
 identifiers = ["urn:kpar:sync_to_remote"]
 sources = [
-    {{ remote_src = "{}", checksum = "3bd4c3c6b54690d38eeb035e136b667b4307063451b140feb2f49d266f653a26" }},
+    {{ remote_src = "{}", checksum = "94dd1f64dd871ba1216ceab5d60f7bb0ba232727f73aef3569c5074093131b16" }},
 ]
 "#,
             server.url()
@@ -506,7 +506,7 @@ fn sync_to_remote_incorrect_auth() -> Result<(), Box<dyn std::error::Error>> {
         )
         .with_status(200)
         .with_header("content-type", "application/json")
-        .with_body(r#"{"index":{},"created":"0000-00-00T00:00:00.123456789Z"}"#)
+        .with_body(r#"{"index":{},"created":"2000-01-01T00:00:00.123456789Z"}"#)
         .expect(0)
         .create();
 
@@ -520,7 +520,7 @@ name = "sync_to_remote"
 version = "1.2.3"
 identifiers = ["urn:kpar:sync_to_remote"]
 sources = [
-    {{ remote_src = "{}", checksum = "3bd4c3c6b54690d38eeb035e136b667b4307063451b140feb2f49d266f653a26" }},
+    {{ remote_src = "{}", checksum = "94dd1f64dd871ba1216ceab5d60f7bb0ba232727f73aef3569c5074093131b16" }},
 ]
 "#,
             server.url()
@@ -1180,11 +1180,9 @@ identifiers = ["pkg:sysand/acme/lib"]
 #[test]
 fn sync_refuses_a_non_semver_version_in_the_lock() -> Result<(), Box<dyn std::error::Error>> {
     let (_temp_dir, cwd) = new_temp_cwd()?;
-    // A `.project.json` can carry a version that is not semver, which a
-    // `model.toml` refuses.
     fs::write(
         cwd.join(".project.json"),
-        r#"{"publisher":"acme","name":"app","version":"2023-11"}"#,
+        r#"{"publisher":"acme","name":"app","version":"1.0.0"}"#,
     )?;
     fs::write(
         cwd.join(".meta.json"),

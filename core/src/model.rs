@@ -1112,6 +1112,23 @@ pub struct InterchangeProjectInfoPartial {
     pub unknown: UnknownKeys,
 }
 
+impl From<&InterchangeProjectInfoRaw> for InterchangeProjectInfoPartial {
+    fn from(info: &InterchangeProjectInfoRaw) -> Self {
+        Self {
+            name: Some(info.name.clone()),
+            publisher: info.publisher.clone(),
+            description: info.description.clone(),
+            version: Some(info.version.clone()),
+            license: info.license.clone(),
+            maintainer: Some(info.maintainer.clone()),
+            website: info.website.clone(),
+            topic: Some(info.topic.clone()),
+            usage: Some(info.usage.clone()),
+            unknown: UnknownKeys::default(),
+        }
+    }
+}
+
 impl InterchangeProjectInfoPartial {
     /// The document as a `.project.json`, or every reason it is not one.
     ///
@@ -1656,6 +1673,22 @@ pub struct InterchangeProjectMetadataPartial {
     pub checksum: Option<IndexMap<String, InterchangeProjectChecksumRaw>>,
     #[serde(flatten)]
     pub unknown: UnknownKeys,
+}
+
+impl From<&InterchangeProjectMetadataRaw> for InterchangeProjectMetadataPartial {
+    fn from(meta: &InterchangeProjectMetadataRaw) -> Self {
+        Self {
+            index: meta.index.clone(),
+            root: meta.root.clone(),
+            exports: meta.exports.clone(),
+            created: Some(meta.created.clone()),
+            metamodel: meta.metamodel.clone(),
+            includes_derived: meta.includes_derived,
+            includes_implied: meta.includes_implied,
+            checksum: meta.checksum.clone(),
+            unknown: UnknownKeys::default(),
+        }
+    }
 }
 
 impl InterchangeProjectMetadataPartial {

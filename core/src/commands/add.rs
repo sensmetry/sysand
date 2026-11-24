@@ -93,13 +93,6 @@ pub enum IndexSpellingError<EnvError, ProjectError> {
          information"
     )]
     MissingInfo { usage: String, version: String },
-    #[error("version {version} of `{usage}` installed in the local environment is invalid")]
-    InvalidProject {
-        usage: String,
-        version: String,
-        #[source]
-        source: Box<InterchangeProjectValidationError>,
-    },
     #[error(
         "index usage `{usage}` cannot be used: version {version} installed in the local \
          environment declares no publisher"
@@ -185,13 +178,7 @@ pub fn spell_index_usage<Env: ReadEnvironment>(
         publisher: found_publisher,
         usages: _,
         metamodel: _,
-    } = definition.validated_dependencies().map_err(|source| {
-        IndexSpellingError::InvalidProject {
-            usage: usage.clone(),
-            version: version.clone(),
-            source: Box::new(source),
-        }
-    })?;
+    } = definition.validated_dependencies();
     let Some(found_publisher) = found_publisher else {
         return Err(IndexSpellingError::NoPublisher { usage, version });
     };

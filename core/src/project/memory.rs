@@ -23,7 +23,8 @@ use crate::{
     },
     project::{
         CanonicalizationError, FormatError, ManifestError, ManifestWriteError, ProjectDefinition,
-        ProjectFormat, ProjectMut, ProjectRead, utils::ProjectDeserializationError,
+        ProjectFormat, ProjectMut, ProjectRead, VersionAndUsage,
+        utils::ProjectDeserializationError, version_and_usage_by_definition,
     },
 };
 
@@ -205,6 +206,16 @@ impl ProjectRead for InMemoryProject {
                 self.info.clone(),
                 self.meta.clone(),
             )?),
+        }
+    }
+
+    fn version_and_usage(&self) -> Result<Option<VersionAndUsage>, InMemoryError> {
+        match self.format()? {
+            ProjectFormat::Toml | ProjectFormat::Both => version_and_usage_by_definition(self),
+            ProjectFormat::Json | ProjectFormat::Neither => match &self.info {
+                Some(info) => Ok(Some(VersionAndUsage::of_info(info)?)),
+                None => Ok(None),
+            },
         }
     }
 

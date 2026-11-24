@@ -16,10 +16,7 @@ use crate::{
     context::ProjectContext,
     graph::{MetamodelDirectionError, MetamodelReleaseMismatch, check_metamodel_pair},
     lock::{Lock, Project, Usage, hash_str},
-    model::{
-        InterchangeProjectUsage, InterchangeProjectValidationError, Metamodel, ProjectName,
-        ProjectPublisher,
-    },
+    model::{InterchangeProjectUsage, Metamodel, ProjectName, ProjectPublisher},
     project::{
         ProjectDefinition, ProjectRead, SourceSymbolsError, SymbolIndexError,
         ValidatedDependencies, exported_symbols,
@@ -190,12 +187,6 @@ pub enum LockError<PD: ProjectRead, R: ResolveRead + Debug + 'static> {
     /// The metamodel direction rule, over the graph the solve produced.
     #[error(transparent)]
     MetamodelDirection(Box<MetamodelDirectionError<String>>),
-    #[error("project {identifier} has invalid metadata")]
-    InvalidProject {
-        /// Human-readable label for the project, already quoted
-        identifier: String,
-        source: InterchangeProjectValidationError,
-    },
     #[error(transparent)]
     Solver(SolverError<R>),
     #[error(transparent)]
@@ -317,12 +308,7 @@ fn lock_projects<
             publisher: _,
             usages,
             metamodel,
-        } = definition
-            .validated_dependencies()
-            .map_err(|e| LockError::InvalidProject {
-                identifier: named_project_label.clone(),
-                source: e,
-            })?;
+        } = definition.validated_dependencies();
         let exports = exported_symbols(project, &definition).map_err(|e| match e {
             SymbolIndexError::Project(e) => LockProjectError::InputProjectError(e),
             SymbolIndexError::Source(source) => LockProjectError::LockError(LockError::Symbols {
@@ -487,12 +473,7 @@ fn lock_extend<
             publisher: typed_publisher,
             usages,
             metamodel,
-        } = definition
-            .validated_dependencies()
-            .map_err(|e| LockError::InvalidProject {
-                identifier: format!("`{identifier}` {version}"),
-                source: e,
-            })?;
+        } = definition.validated_dependencies();
         let exports = exported_symbols(&project, &definition).map_err(|e| match e {
             SymbolIndexError::Project(e) => LockError::DependencyProject(e),
             SymbolIndexError::Source(source) => LockError::Symbols {

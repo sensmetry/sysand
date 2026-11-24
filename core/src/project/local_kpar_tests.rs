@@ -27,7 +27,7 @@ fn basic_kpar_archive() -> Result<(), Box<dyn std::error::Error>> {
         zip.start_file(".project.json", options)?;
         zip.write_all(br#"{"name":"basic_kpar_archive","version":"1.2.3"}"#)?;
         zip.start_file(".meta.json", options)?;
-        zip.write_all(br#"{"index":{},"created":"123"}"#)?;
+        zip.write_all(br#"{"index":{},"created":"2000-01-01T00:00:00Z"}"#)?;
         zip.start_file("test.sysml", options)?;
         zip.write_all(b"package Test;")?;
 
@@ -46,7 +46,7 @@ fn basic_kpar_archive() -> Result<(), Box<dyn std::error::Error>> {
 
     assert_eq!(info.name, "basic_kpar_archive");
     assert_eq!(info.version, "1.2.3");
-    assert_eq!(meta.created, "123");
+    assert_eq!(meta.created, "2000-01-01T00:00:00Z");
 
     let mut src = String::new();
     project
@@ -74,7 +74,7 @@ fn nested_kpar_archive() -> Result<(), Box<dyn std::error::Error>> {
         zip.start_file("some_root_dir/.project.json", options)?;
         zip.write_all(br#"{"name":"nested_kpar_archive","version":"1.2.3"}"#)?;
         zip.start_file("some_root_dir/.meta.json", options)?;
-        zip.write_all(br#"{"index":{},"created":"123"}"#)?;
+        zip.write_all(br#"{"index":{},"created":"2000-01-01T00:00:00Z"}"#)?;
         zip.start_file("some_root_dir/test.sysml", options)?;
         zip.write_all(b"package Test;")?;
 
@@ -93,7 +93,7 @@ fn nested_kpar_archive() -> Result<(), Box<dyn std::error::Error>> {
 
     assert_eq!(info.name, "nested_kpar_archive");
     assert_eq!(info.version, "1.2.3");
-    assert_eq!(meta.created, "123");
+    assert_eq!(meta.created, "2000-01-01T00:00:00Z");
 
     let mut src = String::new();
     project

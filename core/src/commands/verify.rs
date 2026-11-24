@@ -18,6 +18,8 @@
 //! Verification changes nothing. Repair is left to the caller: remove what
 //! mismatches, sync, verify again.
 
+use std::collections::{HashMap, hash_map::Entry};
+
 use camino::Utf8PathBuf;
 use semver::{Version, VersionReq};
 use thiserror::Error;
@@ -30,8 +32,8 @@ use crate::{
         ProjectChecksumResult, ReadEnvironment as _, WriteEnvironment as _,
         local_directory::{LocalDirectoryEnvironment, LocalReadError},
     },
-    lock::{Lock, Source},
-    model::{InterchangeProjectValidationError, KerMlChecksumAlg, project_hash_hex},
+    lock::{Lock, Project, Source},
+    model::{KerMlChecksumAlg, project_hash_hex},
     project::{
         ProjectChecksum, ProjectDefinition, ProjectRead as _, hash_reader,
         local_src::{LocalSrcError, LocalSrcProject},
@@ -103,7 +105,7 @@ impl ManifestUsages {
             ProjectDefinition::Toml(_) => {
                 project.root_path().join(crate::manifest::MODEL_TOML_FILE)
             }
-            ProjectDefinition::Json { info: _, meta: _ } => project.info_path(),
+            ProjectDefinition::Json(_) => project.info_path(),
         };
         Self::of_definition(&definition, manifest)
     }
@@ -115,10 +117,6 @@ impl ManifestUsages {
     ) -> Result<Self, VerifyError> {
         let usages = definition
             .validated_usages()
-            .map_err(|source| VerifyError::InvalidUsage {
-                manifest: manifest.clone(),
-                source,
-            })?
             .iter()
             .map(|usage| ManifestUsage {
                 identifier: Identifier::from(usage),
@@ -144,12 +142,6 @@ pub enum VerifyError {
     Workspace(#[from] LoadError),
     #[error("reading a manifest")]
     Manifest(#[source] LocalSrcError),
-    #[error("a usage in `{manifest}` is invalid")]
-    InvalidUsage {
-        manifest: Utf8PathBuf,
-        #[source]
-        source: InterchangeProjectValidationError,
-    },
 }
 
 /// Check `env` against `lock` and `lock` against `manifests`. `env` is
@@ -237,8 +229,11 @@ pub fn do_verify(
         report.unrecorded = env.unrecorded_paths()?;
     }
 
-    for manifest in manifests {
-        verify_manifest(lock, manifest, provided, &mut report.stale);
+    if !manifests.is_empty() {
+        let index = LockIndex::new(lock);
+        for manifest in manifests {
+            verify_manifest(&index, manifest, provided, &mut report.stale);
+        }
     }
 
     Ok(report)
@@ -260,7 +255,7 @@ fn verify_installed(
                 problem: crate::project::FormatError::TomlHasNoChecksum,
             });
         }
-        Some(ProjectDefinition::Json { info, meta }) => (info, meta),
+        Some(ProjectDefinition::Json(json)) => json.into_documents(),
     };
     // Every file the manifest checksums, hashed from disk. Checked first,
     // so that a changed file is named in the report. A project without a
@@ -323,17 +318,45 @@ fn verify_installed(
     Ok(None)
 }
 
+/// The lockfile's projects by `(publisher, name)` and by identifier. The
+/// first project wins on a repeated key.
+struct LockIndex<'a> {
+    by_name: HashMap<(Option<&'a str>, &'a str), &'a Project>,
+    by_identifier: HashMap<&'a str, &'a Project>,
+}
+
+impl<'a> LockIndex<'a> {
+    fn new(lock: &'a Lock) -> Self {
+        let mut by_name = HashMap::new();
+        let mut by_identifier = HashMap::new();
+        for project in &lock.projects {
+            by_name
+                .entry((project.publisher.as_deref(), project.name.as_str()))
+                .or_insert(project);
+            for id in &project.identifiers {
+                if let Entry::Vacant(slot) = by_identifier.entry(id.as_str()) {
+                    slot.insert(project);
+                }
+            }
+        }
+        Self {
+            by_name,
+            by_identifier,
+        }
+    }
+}
+
 /// The lockfile against one manifest.
 fn verify_manifest(
-    lock: &Lock,
+    lock: &LockIndex<'_>,
     manifest: &ManifestUsages,
     provided: &ProvidedProjects,
     stale: &mut Vec<StaleUsage>,
 ) {
     let entry = lock
-        .projects
-        .iter()
-        .find(|p| p.name == manifest.name && p.publisher == manifest.publisher);
+        .by_name
+        .get(&(manifest.publisher.as_deref(), manifest.name.as_str()))
+        .copied();
     let Some(entry) = entry else {
         stale.push(StaleUsage {
             manifest: manifest.manifest.clone(),
@@ -359,10 +382,7 @@ fn verify_manifest(
         // The locked dependency: the project the usage names. A provided
         // project (a standard library) is not in the lockfile and has
         // nothing to compare.
-        let locked = lock
-            .projects
-            .iter()
-            .find(|p| p.identifiers.iter().any(|id| id == identifier));
+        let locked = lock.by_identifier.get(identifier).copied();
         let Some(locked) = locked else {
             if !provided.contains_key(&usage.identifier) {
                 stale.push(stale_usage(identifier, StaleKind::Added));

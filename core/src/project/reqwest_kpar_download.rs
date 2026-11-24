@@ -14,8 +14,9 @@ use crate::{
     lock::Source,
     manifest::edit::DocumentMut,
     project::{
-        AsAsyncReader, KparMeta, ProjectDefinition, ProjectRead, ProjectReadAsync,
+        AsAsyncReader, KparMeta, ProjectDefinition, ProjectRead, ProjectReadAsync, VersionAndUsage,
         local_kpar::{LocalKParError, LocalKParProject, LocalKParProjectRaw},
+        version_and_usage_by_definition_async,
     },
     redact::{HttpFailure, ResponseUrl, redact_userinfo},
     resolve::net_utils::kpar_get_request,
@@ -174,6 +175,10 @@ impl<Policy: HTTPAuthentication> ProjectReadAsync for ReqwestRemoteKparDownloade
         Err(crate::project::ManifestError::NoTomlManifest)
     }
 
+    async fn version_and_usage_async(&self) -> Result<Option<VersionAndUsage>, Self::Error> {
+        version_and_usage_by_definition_async(self).await
+    }
+
     async fn get_project_async(&self) -> Result<Option<ProjectDefinition>, Self::Error> {
         match self.ensure_downloaded_verified().await {
             Ok((inner, _)) => Ok(inner.get_project()?),
@@ -312,6 +317,10 @@ impl<Policy: HTTPAuthentication> ProjectReadAsync for ReqwestIndexKparDownloaded
 
     fn manifest_document(&self) -> Result<DocumentMut, crate::project::ManifestError<Self::Error>> {
         Err(crate::project::ManifestError::NoTomlManifest)
+    }
+
+    async fn version_and_usage_async(&self) -> Result<Option<VersionAndUsage>, Self::Error> {
+        version_and_usage_by_definition_async(self).await
     }
 
     async fn get_project_async(&self) -> Result<Option<ProjectDefinition>, Self::Error> {

@@ -32,8 +32,8 @@ use crate::{
     index_location::{HttpBaseUrlShapeError, IndexLocation, validate_http_base_url_shape},
     model::{
         IndexName, IndexPublisher, InterchangeProjectChecksum, InterchangeProjectUsageRaw,
-        InterchangeProjectValidationError, KERML_SPEC_PREFIX, KerMlChecksumAlg, META_JSON_FILE,
-        Metamodel, MetamodelRelease, PROJECT_JSON_FILE, SYSML_SPEC_PREFIX, SpecKind,
+        KERML_SPEC_PREFIX, KerMlChecksumAlg, META_JSON_FILE, Metamodel, MetamodelRelease,
+        PROJECT_JSON_FILE, SYSML_SPEC_PREFIX, SpecKind,
     },
     project::{
         ProjectDefinition, ProjectRead as _,
@@ -855,11 +855,6 @@ pub enum PublishError {
         uses projects that are not yet in the index, publish them first"
     )]
     PathUsage { path: Box<str> },
-    #[error("KPAR's `.{name}.json` is invalid")]
-    InfoMetaValidation {
-        name: &'static str,
-        source: InterchangeProjectValidationError,
-    },
     #[error(transparent)]
     Io(#[from] Box<FsIoError>),
     #[error("failed to read KPAR `{0}`")]
@@ -1111,27 +1106,17 @@ pub fn prepare_publish_payload(path: &Utf8Path) -> Result<PublishPreparation, Pu
         });
     }
 
-    let (info, meta) = kpar_project
+    let Some(ProjectDefinition::Json(json)) = kpar_project
         .get_project()
         .map_err(|e| PublishError::KparRead(path.as_str().into(), e))?
-        .and_then(ProjectDefinition::into_json)
-        .ok_or(PublishError::MissingInfo)?;
+    else {
+        return Err(PublishError::MissingInfo);
+    };
+    let (info, _meta, validated_info, validated_meta) = json.into_parts();
 
-    let validated_info = info
-        .validate()
-        .map_err(|e| PublishError::InfoMetaValidation {
-            name: "project",
-            source: e,
-        })?;
     let Some(license_expr) = validated_info.license else {
         return Err(PublishError::MissingLicense);
     };
-    let validated_meta = meta
-        .validate()
-        .map_err(|e| PublishError::InfoMetaValidation {
-            name: "meta",
-            source: e,
-        })?;
 
     // Usages are typed index usages, `pkg:sysand/` resources or std libs
     for usage in &info.usage {

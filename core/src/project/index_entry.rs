@@ -31,7 +31,8 @@ use fluent_uri::Iri;
 use thiserror::Error;
 use tokio::sync::OnceCell;
 
-use crate::project::VersionAndUsage;
+use crate::model::{InterchangeProjectUsageRaw, InterchangeProjectValidationError};
+use crate::project::{FormatError, VersionAndUsage};
 use crate::{
     auth::HTTPAuthentication,
     context::ProjectContext,
@@ -78,6 +79,14 @@ pub enum IndexEntryProjectError {
     Downloaded(#[from] ReqwestKparDownloadedError),
     #[error("`{}` is not a valid manifest:\n{report}", .report.file())]
     InvalidManifest { report: Report },
+    #[error("downloaded project {0}")]
+    Format(#[source] FormatError),
+    #[error("version {version} advertises an invalid usage")]
+    AdvertisedUsage {
+        version: String,
+        #[source]
+        source: InterchangeProjectValidationError,
+    },
 }
 
 impl<Policy: HTTPAuthentication> IndexEntryProject<Policy> {
@@ -162,10 +171,10 @@ impl<Policy: HTTPAuthentication> ProjectReadAsync for IndexEntryProject<Policy> 
 
     async fn get_project_async(&self) -> Result<Option<ProjectDefinition>, Self::Error> {
         let (info, meta) = self.ensure_downloaded().await?;
-        Ok(Some(ProjectDefinition::Json {
-            info: info.clone(),
-            meta: meta.clone(),
-        }))
+        match ProjectDefinition::from_documents(info.clone(), meta.clone()) {
+            Ok(definition) => Ok(Some(definition)),
+            Err(problem) => Err(IndexEntryProjectError::Format(problem)),
+        }
     }
 
     type SourceReader<'a>
@@ -199,9 +208,19 @@ impl<Policy: HTTPAuthentication> ProjectReadAsync for IndexEntryProject<Policy> 
     }
 
     async fn version_and_usage_async(&self) -> Result<Option<VersionAndUsage>, Self::Error> {
+        let usage = self
+            .advertised
+            .usage
+            .iter()
+            .map(InterchangeProjectUsageRaw::validate)
+            .collect::<Result<Vec<_>, _>>()
+            .map_err(|source| IndexEntryProjectError::AdvertisedUsage {
+                version: self.advertised.version.to_string(),
+                source,
+            })?;
         Ok(Some(VersionAndUsage {
-            version: self.advertised.version.to_string(),
-            usage: self.advertised.usage.clone(),
+            version: self.advertised.version.clone(),
+            usage,
         }))
     }
 

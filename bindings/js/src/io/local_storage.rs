@@ -5,7 +5,10 @@ use std::io::{Cursor, Read};
 use sysand_core::context::ProjectContext;
 
 use sysand_core::lock::Source;
-use sysand_core::project::{CanonicalizationError, FormatError, ProjectChecksum};
+use sysand_core::project::{
+    CanonicalizationError, FormatError, ProjectChecksum, VersionAndUsage,
+    version_and_usage_by_definition,
+};
 use sysand_core::{
     manifest::{
         MODEL_TOML_FILE,
@@ -187,6 +190,21 @@ impl ProjectRead for ProjectLocalBrowserStorage {
         let json = self.vfs.exists(self.root_path.join(PROJECT_JSON_FILE))?
             || self.vfs.exists(self.root_path.join(META_JSON_FILE))?;
         Ok(ProjectFormat::from_presence(toml, json))
+    }
+
+    fn version_and_usage(&self) -> Result<Option<VersionAndUsage>, Self::Error> {
+        match self.format()? {
+            ProjectFormat::Toml | ProjectFormat::Both => version_and_usage_by_definition(self),
+            ProjectFormat::Json | ProjectFormat::Neither => {
+                let Some(info) = self.read_json::<InterchangeProjectInfoPartial>(None)? else {
+                    return Ok(None);
+                };
+                match VersionAndUsage::of_info(&info) {
+                    Ok(read) => Ok(Some(read)),
+                    Err(problem) => Err(self.format_error(problem)),
+                }
+            }
+        }
     }
 
     fn get_project(&self) -> Result<Option<ProjectDefinition>, Self::Error> {

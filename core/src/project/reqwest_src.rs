@@ -10,7 +10,7 @@ use futures::{TryStreamExt as _, join};
 use thiserror::Error;
 use typed_path::Utf8UnixPath;
 
-use crate::project::VersionAndUsage;
+use crate::project::{FormatError, VersionAndUsage};
 use crate::{
     auth::HTTPAuthentication,
     context::ProjectContext,
@@ -77,6 +77,9 @@ pub enum ReqwestSrcError {
         .report.file()
     )]
     InvalidManifest { report: Report },
+    /// The documents are well formed but break the rules of the format.
+    #[error("project at `{0}` {1}")]
+    Format(RedactedUrl, #[source] FormatError),
     #[error("project is missing `.project.json` and/or `.meta.json` files")]
     MissingInfoMeta,
     /// One of a json project's two documents is not there.
@@ -172,7 +175,10 @@ impl<Policy: HTTPAuthentication> ProjectReadAsync for ReqwestSrcProjectAsync<Pol
             .transpose()?;
 
         match (info, meta) {
-            (Some(info), Some(meta)) => Ok(Some(ProjectDefinition::Json { info, meta })),
+            (Some(info), Some(meta)) => match ProjectDefinition::from_documents(info, meta) {
+                Ok(definition) => Ok(Some(definition)),
+                Err(problem) => Err(ReqwestSrcError::Format((&info_url).into(), problem)),
+            },
             (None, None) => Ok(None),
             (Some(_), None) => Err(ReqwestSrcError::MissingDocument((&meta_url).into())),
             (None, Some(_)) => Err(ReqwestSrcError::MissingDocument((&info_url).into())),
@@ -180,10 +186,19 @@ impl<Policy: HTTPAuthentication> ProjectReadAsync for ReqwestSrcProjectAsync<Pol
     }
 
     async fn version_and_usage_async(&self) -> Result<Option<VersionAndUsage>, Self::Error> {
-        Ok(self.fetch_info().await?.map(|info| VersionAndUsage {
-            version: info.version,
-            usage: info.usage,
-        }))
+        let Some(info) = self.fetch_info().await? else {
+            return Ok(None);
+        };
+        match info.validate() {
+            Ok(info) => Ok(Some(VersionAndUsage {
+                version: info.version,
+                usage: info.usage,
+            })),
+            Err(error) => Err(ReqwestSrcError::Format(
+                (&self.info_url()).into(),
+                FormatError::Invalid(Box::new(error)),
+            )),
+        }
     }
 
     type SourceReader<'a>

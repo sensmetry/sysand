@@ -1637,7 +1637,7 @@ fn write_dep_kpar(
     write_kpar(
         kpar_path,
         &format!(r#"{{"name":"{name}","publisher":"{publisher}","version":"{version}"}}"#),
-        r#"{"index":{},"created":"0000-00-00T00:00:00.123456789Z"}"#,
+        r#"{"index":{},"created":"2000-01-01T00:00:00.123456789Z"}"#,
     )
 }
 

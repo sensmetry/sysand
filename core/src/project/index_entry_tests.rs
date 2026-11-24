@@ -76,13 +76,15 @@ fn version_and_usage_async_returns_advertised_without_fetch() {
     let read = block_on(project.version_and_usage_async())
         .unwrap()
         .expect("the advertised version and usages");
-    assert_eq!(read.version, "1.2.3");
+    assert_eq!(read.version.to_string(), "1.2.3");
     assert_eq!(
         read.usage,
         [InterchangeProjectUsageRaw::Resource {
             resource: format!("{PKG_SYSAND_PREFIX}acme/widget"),
             version_constraint: Some("^1.0".to_owned())
-        }]
+        }
+        .validate()
+        .unwrap()]
     );
     assert!(
         !project.archive.is_downloaded_and_verified(),

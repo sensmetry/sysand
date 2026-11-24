@@ -15,9 +15,10 @@ use crate::{
     lock::Source,
     manifest::edit::DocumentMut,
     project::{
-        ProjectDefinition, ProjectRead,
+        ProjectDefinition, ProjectRead, VersionAndUsage,
         local_src::{LocalSrcError, LocalSrcProject, PathError},
         utils::{FileWithLifetime, ToPathBuf as _},
+        version_and_usage_by_definition,
     },
     resolve::net_utils,
 };
@@ -171,6 +172,10 @@ impl ProjectRead for GixDownloadedProject {
             return Err(GixDownloadedError::TomlProject(self.url.to_string()).into());
         }
         Err(super::ManifestError::NoTomlManifest)
+    }
+
+    fn version_and_usage(&self) -> Result<Option<VersionAndUsage>, Self::Error> {
+        version_and_usage_by_definition(self)
     }
 
     fn get_project(&self) -> Result<Option<ProjectDefinition>, Self::Error> {

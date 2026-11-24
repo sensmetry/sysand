@@ -80,7 +80,10 @@ pub fn basic_gix_access() -> Result<(), Box<dyn std::error::Error>> {
                 ".project.json",
                 r#"{"name":"basic_gix_access","version":"1.2.3"}"#,
             ),
-            (".meta.json", r#"{"index":{},"created":"123"}"#),
+            (
+                ".meta.json",
+                r#"{"index":{},"created":"2000-01-01T00:00:00Z"}"#,
+            ),
             ("test.sysml", "package Test;"),
         ],
     )?;
@@ -97,7 +100,7 @@ pub fn basic_gix_access() -> Result<(), Box<dyn std::error::Error>> {
     };
 
     assert_eq!(info.name, "basic_gix_access");
-    assert_eq!(meta.created, "123");
+    assert_eq!(meta.created, "2000-01-01T00:00:00Z");
 
     let mut buf = String::new();
     project

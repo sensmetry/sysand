@@ -31,10 +31,10 @@ use crate::{
         project::{ResolvedProject, UnlistedFiles},
     },
     model::{
-        InterchangeProjectChecksumRaw, InterchangeProjectInfoRaw, InterchangeProjectMetadataRaw,
-        InterchangeProjectUsage, InterchangeProjectUsageRaw, InterchangeProjectValidationError,
-        KerMlChecksumAlg, META_JSON_FILE, Metamodel, PROJECT_JSON_FILE, ProjectHash,
-        project_hash_hex,
+        InterchangeProjectChecksumRaw, InterchangeProjectInfo, InterchangeProjectInfoRaw,
+        InterchangeProjectMetadata, InterchangeProjectMetadataRaw, InterchangeProjectUsage,
+        InterchangeProjectUsageRaw, InterchangeProjectValidationError, KerMlChecksumAlg,
+        META_JSON_FILE, Metamodel, PROJECT_JSON_FILE, ProjectHash, project_hash_hex,
     },
     utils::{SP, lowercase_hex},
 };
@@ -198,17 +198,48 @@ pub enum ProjectChecksum {
 /// A project's version and usages: what the solver reads of a candidate.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct VersionAndUsage {
-    pub version: String,
-    pub usage: Vec<InterchangeProjectUsageRaw>,
+    pub version: semver::Version,
+    pub usage: Vec<InterchangeProjectUsage>,
 }
 
 impl VersionAndUsage {
-    pub fn of(definition: &ProjectDefinition) -> Self {
-        Self {
-            version: definition.version(),
-            usage: definition.usages(),
+    /// The version and usages of `info`, validating it and nothing else.
+    pub fn of_info(info: &InterchangeProjectInfoRaw) -> Result<Self, FormatError> {
+        match info.validate() {
+            Ok(info) => Ok(Self {
+                version: info.version,
+                usage: info.usage,
+            }),
+            Err(error) => Err(FormatError::Invalid(Box::new(error))),
         }
     }
+
+    pub fn of(definition: &ProjectDefinition) -> Self {
+        Self {
+            version: definition.semantic_version(),
+            usage: definition.validated_usages(),
+        }
+    }
+}
+
+/// [`ProjectRead::version_and_usage`] for a source that reads the whole
+/// project to answer it.
+pub fn version_and_usage_by_definition<P: ProjectRead>(
+    project: &P,
+) -> Result<Option<VersionAndUsage>, P::Error> {
+    Ok(project.get_project()?.as_ref().map(VersionAndUsage::of))
+}
+
+/// [`ProjectReadAsync::version_and_usage_async`] for a source that reads the
+/// whole project to answer it.
+pub async fn version_and_usage_by_definition_async<P: ProjectReadAsync>(
+    project: &P,
+) -> Result<Option<VersionAndUsage>, P::Error> {
+    Ok(project
+        .get_project_async()
+        .await?
+        .as_ref()
+        .map(VersionAndUsage::of))
 }
 
 impl Display for ProjectChecksum {
@@ -273,7 +304,7 @@ impl ProjectFormat {
 ///
 /// The message is a predicate: the error carrying this one names the
 /// project before it.
-#[derive(Debug, Error, Clone, Copy)]
+#[derive(Debug, Error)]
 pub enum FormatError {
     /// The project holds a `model.toml` and the json manifest `json`.
     #[error(
@@ -300,6 +331,9 @@ pub enum FormatError {
         {SP:>8} it can only be used as an editable project"
     )]
     TomlHasNoChecksum,
+    /// A json project's documents break the rules of the format.
+    #[error("is invalid: {}", crate::utils::format_err(&**.0))]
+    Invalid(Box<InterchangeProjectValidationError>),
 }
 
 /// A project's manifest, as written: a `model.toml`, or the
@@ -317,13 +351,88 @@ pub enum ProjectDefinition {
     /// The `model.toml`, resolved against the workspace the project is a
     /// member of.
     Toml(Box<ResolvedProject>),
-    Json {
+    Json(JsonDefinition),
+}
+
+/// A json project's documents, with what validating them gives.
+///
+/// The documents are validated when this is built, so a project that is
+/// held as one is valid; the raw documents are kept for what writes them
+/// back.
+#[derive(Clone, Debug)]
+pub struct JsonDefinition {
+    info: InterchangeProjectInfoRaw,
+    meta: InterchangeProjectMetadataRaw,
+    validated_info: InterchangeProjectInfo,
+    validated_meta: InterchangeProjectMetadata,
+}
+
+impl JsonDefinition {
+    /// Validate the documents.
+    pub fn new(
         info: InterchangeProjectInfoRaw,
         meta: InterchangeProjectMetadataRaw,
-    },
+    ) -> Result<Self, InterchangeProjectValidationError> {
+        let validated_info = info.validate()?;
+        let validated_meta = meta.validate()?;
+        Ok(Self {
+            info,
+            meta,
+            validated_info,
+            validated_meta,
+        })
+    }
+
+    pub fn info(&self) -> &InterchangeProjectInfoRaw {
+        &self.info
+    }
+
+    pub fn meta(&self) -> &InterchangeProjectMetadataRaw {
+        &self.meta
+    }
+
+    pub fn validated_info(&self) -> &InterchangeProjectInfo {
+        &self.validated_info
+    }
+
+    pub fn validated_meta(&self) -> &InterchangeProjectMetadata {
+        &self.validated_meta
+    }
+
+    pub fn into_documents(self) -> (InterchangeProjectInfoRaw, InterchangeProjectMetadataRaw) {
+        (self.info, self.meta)
+    }
+
+    /// The raw documents followed by their validated forms.
+    pub fn into_parts(
+        self,
+    ) -> (
+        InterchangeProjectInfoRaw,
+        InterchangeProjectMetadataRaw,
+        InterchangeProjectInfo,
+        InterchangeProjectMetadata,
+    ) {
+        (
+            self.info,
+            self.meta,
+            self.validated_info,
+            self.validated_meta,
+        )
+    }
 }
 
 impl ProjectDefinition {
+    /// The json project of two documents, validated.
+    pub fn from_documents(
+        info: InterchangeProjectInfoRaw,
+        meta: InterchangeProjectMetadataRaw,
+    ) -> Result<Self, FormatError> {
+        match JsonDefinition::new(info, meta) {
+            Ok(json) => Ok(Self::Json(json)),
+            Err(error) => Err(FormatError::Invalid(Box::new(error))),
+        }
+    }
+
     /// The json project of the documents a store holds, each `None` when
     /// absent. A store holding neither has no project.
     pub fn from_json(
@@ -331,7 +440,7 @@ impl ProjectDefinition {
         meta: Option<InterchangeProjectMetadataRaw>,
     ) -> Result<Option<Self>, FormatError> {
         match (info, meta) {
-            (Some(info), Some(meta)) => Ok(Some(Self::Json { info, meta })),
+            (Some(info), Some(meta)) => Self::from_documents(info, meta).map(Some),
             (None, None) => Ok(None),
             (Some(_), None) => Err(FormatError::MissingDocument(META_JSON_FILE)),
             (None, Some(_)) => Err(FormatError::MissingDocument(PROJECT_JSON_FILE)),
@@ -341,42 +450,49 @@ impl ProjectDefinition {
     pub fn name(&self) -> &str {
         match self {
             Self::Toml(project) => project.name.as_str(),
-            Self::Json { info, meta: _ } => &info.name,
+            Self::Json(json) => &json.info().name,
         }
     }
 
     pub fn publisher(&self) -> Option<&str> {
         match self {
             Self::Toml(project) => Some(project.publisher.as_str()),
-            Self::Json { info, meta: _ } => info.publisher.as_deref(),
+            Self::Json(json) => json.info().publisher.as_deref(),
+        }
+    }
+
+    pub fn semantic_version(&self) -> semver::Version {
+        match self {
+            Self::Toml(project) => project.version.clone(),
+            Self::Json(json) => json.validated_info().version.clone(),
         }
     }
 
     pub fn version(&self) -> String {
         match self {
             Self::Toml(project) => project.version.to_string(),
-            Self::Json { info, meta: _ } => info.version.clone(),
+            Self::Json(json) => json.info().version.clone(),
         }
     }
 
     pub fn license(&self) -> Option<String> {
         match self {
             Self::Toml(project) => project.license.as_ref().map(ToString::to_string),
-            Self::Json { info, meta: _ } => info.license.clone(),
+            Self::Json(json) => json.info().license.clone(),
         }
     }
 
     pub fn description(&self) -> Option<&str> {
         match self {
             Self::Toml(project) => project.description.as_deref(),
-            Self::Json { info, meta: _ } => info.description.as_deref(),
+            Self::Json(json) => json.info().description.as_deref(),
         }
     }
 
     pub fn website(&self) -> Option<&str> {
         match self {
             Self::Toml(project) => project.urls.website.as_ref().map(fluent_uri::Iri::as_str),
-            Self::Json { info, meta: _ } => info.website.as_deref(),
+            Self::Json(json) => json.info().website.as_deref(),
         }
     }
 
@@ -387,14 +503,14 @@ impl ProjectDefinition {
                 .iter()
                 .map(ToString::to_string)
                 .collect(),
-            Self::Json { info, meta: _ } => info.maintainer.clone(),
+            Self::Json(json) => json.info().maintainer.clone(),
         }
     }
 
     pub fn topics(&self) -> &[String] {
         match self {
             Self::Toml(project) => &project.topics,
-            Self::Json { info, meta: _ } => &info.topic,
+            Self::Json(json) => &json.info().topic,
         }
     }
 
@@ -403,65 +519,51 @@ impl ProjectDefinition {
     pub fn usages(&self) -> Vec<InterchangeProjectUsageRaw> {
         match self {
             Self::Toml(project) => project.usages.iter().map(kpar_view::usage).collect(),
-            Self::Json { info, meta: _ } => info.usage.clone(),
+            Self::Json(json) => json.info().usage.clone(),
         }
     }
 
-    /// The usages and the metamodel, validated. A json project's whole
-    /// `.project.json` is validated; a `model.toml` was when it was read.
-    pub fn validated_dependencies(
-        &self,
-    ) -> Result<ValidatedDependencies, InterchangeProjectValidationError> {
+    /// The usages and the metamodel, validated when the project was read.
+    pub fn validated_dependencies(&self) -> ValidatedDependencies {
         match self {
-            Self::Toml(project) => Ok(ValidatedDependencies {
+            Self::Toml(project) => ValidatedDependencies {
                 name: project.name.clone().into(),
                 publisher: Some(project.publisher.clone().into()),
                 usages: toml_usages(project),
                 metamodel: Some(Metamodel::Known(project.metamodel.clone())),
-            }),
-            Self::Json { info, meta } => {
-                let info = info.validate()?;
-                Ok(ValidatedDependencies {
-                    name: info.name,
-                    publisher: info.publisher,
-                    usages: info.usage,
-                    metamodel: meta
-                        .metamodel
-                        .as_deref()
-                        .map(Metamodel::parse)
-                        .transpose()
-                        .map_err(InterchangeProjectValidationError::InvalidMetamodel)?,
-                })
+            },
+            Self::Json(json) => {
+                let info = json.validated_info();
+                ValidatedDependencies {
+                    name: info.name.clone(),
+                    publisher: info.publisher.clone(),
+                    usages: info.usage.clone(),
+                    metamodel: json.validated_meta().metamodel.clone(),
+                }
             }
         }
     }
 
-    /// The usages, validated. A json project's whole `.project.json` is
-    /// validated; a `model.toml` was when it was read.
-    pub fn validated_usages(
-        &self,
-    ) -> Result<Vec<InterchangeProjectUsage>, InterchangeProjectValidationError> {
+    /// The usages, validated when the project was read.
+    pub fn validated_usages(&self) -> Vec<InterchangeProjectUsage> {
         match self {
-            Self::Toml(project) => Ok(toml_usages(project)),
-            Self::Json { info, meta: _ } => Ok(info.validate()?.usage),
+            Self::Toml(project) => toml_usages(project),
+            Self::Json(json) => json.validated_info().usage.clone(),
         }
     }
 
-    /// The identifiers of the usages, validated.
-    pub fn usage_identifiers(
-        &self,
-    ) -> Result<Vec<utils::Identifier>, InterchangeProjectValidationError> {
-        Ok(self
-            .validated_usages()?
+    /// The identifiers of the usages.
+    pub fn usage_identifiers(&self) -> Vec<utils::Identifier> {
+        self.validated_usages()
             .iter()
             .map(utils::Identifier::from)
-            .collect())
+            .collect()
     }
 
     pub fn format(&self) -> ProjectFormat {
         match self {
             Self::Toml(_) => ProjectFormat::Toml,
-            Self::Json { info: _, meta: _ } => ProjectFormat::Json,
+            Self::Json(_) => ProjectFormat::Json,
         }
     }
 
@@ -469,7 +571,7 @@ impl ProjectDefinition {
     pub fn json(&self) -> Option<(&InterchangeProjectInfoRaw, &InterchangeProjectMetadataRaw)> {
         match self {
             Self::Toml(_) => None,
-            Self::Json { info, meta } => Some((info, meta)),
+            Self::Json(json) => Some((json.info(), json.meta())),
         }
     }
 
@@ -477,7 +579,7 @@ impl ProjectDefinition {
     pub fn into_json(self) -> Option<(InterchangeProjectInfoRaw, InterchangeProjectMetadataRaw)> {
         match self {
             Self::Toml(_) => None,
-            Self::Json { info, meta } => Some((info, meta)),
+            Self::Json(json) => Some(json.into_documents()),
         }
     }
 
@@ -569,7 +671,7 @@ pub fn exported_symbols<P: ProjectRead + ?Sized>(
     definition: &ProjectDefinition,
 ) -> Result<Vec<String>, SymbolIndexError<P::Error>> {
     match definition {
-        ProjectDefinition::Json { info: _, meta } => Ok(meta.exported_symbols().cloned().collect()),
+        ProjectDefinition::Json(json) => Ok(json.meta().exported_symbols().cloned().collect()),
         ProjectDefinition::Toml(manifest) => {
             Ok(symbol_index(project, manifest)?.into_keys().collect())
         }
@@ -595,7 +697,7 @@ fn hashable_json(
     definition: ProjectDefinition,
 ) -> (InterchangeProjectInfoRaw, InterchangeProjectMetadataRaw) {
     match definition {
-        ProjectDefinition::Json { info, meta } => (info, meta),
+        ProjectDefinition::Json(json) => json.into_documents(),
         ProjectDefinition::Toml(project) => panic!(
             "`{}` is a `model.toml` project, which has no project hash",
             project.name.as_str()
@@ -753,15 +855,16 @@ pub trait ProjectRead {
         false
     }
 
-    /// The project's version and usages, as the solver reads them: what
-    /// [`ProjectDefinition`] gives, or what a source knows without reading
-    /// the manifest (an index entry answers from `versions.json`).
+    /// The project's version and usages, as the solver reads them.
     /// `Ok(None)` means the project has no manifest.
     ///
-    /// A wrapper forwards the wrapped project's answer.
-    fn version_and_usage(&self) -> Result<Option<VersionAndUsage>, Self::Error> {
-        Ok(self.get_project()?.as_ref().map(VersionAndUsage::of))
-    }
+    /// An implementation reads and validates only what this needs: a
+    /// source that knows them without reading the manifest (an index entry
+    /// answers from `versions.json`) does not read it, and a json project
+    /// reads `.project.json` alone. [`version_and_usage_by_definition`] is
+    /// for a source that has to read the whole project. A wrapper forwards
+    /// the wrapped project's answer.
+    fn version_and_usage(&self) -> Result<Option<VersionAndUsage>, Self::Error>;
 
     /// Produces a project hash based on project information and the *non-canonicalized* metadata.
     ///
@@ -984,15 +1087,7 @@ pub trait ProjectReadAsync {
     /// See [`ProjectRead::version_and_usage`].
     fn version_and_usage_async(
         &self,
-    ) -> impl Future<Output = Result<Option<VersionAndUsage>, Self::Error>> {
-        async {
-            Ok(self
-                .get_project_async()
-                .await?
-                .as_ref()
-                .map(VersionAndUsage::of))
-        }
-    }
+    ) -> impl Future<Output = Result<Option<VersionAndUsage>, Self::Error>>;
 
     /// See [`ProjectRead::checksum_non_canonical_hex`].
     ///

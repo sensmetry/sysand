@@ -314,7 +314,7 @@ fn mock_project<
     let path = path.as_ref();
     let project_body =
         json!({"name": name.as_ref(), "version": version.as_ref(), "usage": usage}).to_string();
-    let meta_body = json!({"index":{}, "created": "0000-00-00T00:00:00.123456789Z"}).to_string();
+    let meta_body = json!({"index":{}, "created": "2000-01-01T00:00:00.123456789Z"}).to_string();
     let [project_head, project_get, meta_head, meta_get] = expected_counts;
 
     mocks.push(
@@ -994,7 +994,7 @@ fn lock_fail_unsatisfiable() -> Result<(), Box<dyn std::error::Error>> {
 }
 
 /// A version an index offers whose own usages are invalid fails the lock,
-/// even though another version would do
+/// even though another version would do or the constraint rules it out
 #[test]
 fn lock_fails_on_a_broken_index_version() -> Result<(), Box<dyn std::error::Error>> {
     let mut server = Server::new();
@@ -1051,25 +1051,22 @@ fn lock_fails_on_a_broken_index_version() -> Result<(), Box<dyn std::error::Erro
     out.assert()
         .failure()
         .stderr(contains(
-            "error: version 0.2.0 offered for index usage `mock/dep` (*) is not a valid project;\n\
-             exclude it with a version constraint, or have the version fixed where it comes from:\n\
-             its publisher can fix or yank it in an index, and a broken copy can be removed from \
-             the local environment\n",
+            "caused by: version 0.2.0 advertises an invalid usage\n",
         ))
-        .stderr(contains("caused by: one of its usages is invalid\n"))
         .stderr(contains(
             "caused by: malformed `pkg:sysand` IRI `pkg:sysand/Acme/Lib`\n",
         ))
         .stderr(contains("can be normalized to `pkg:sysand/acme/lib`"));
     assert!(!exists(cwd.join(DEFAULT_LOCKFILE_NAME)));
 
+    // A constraint that rules the version out does not skip it
     project["usage"] = json!([{ "publisher": "mock", "name": "dep", "versionConstraint": "<0.2" }]);
     std::fs::write(cwd.join(".project.json"), project.to_string())?;
     let out = run_sysand_in(&cwd, ["lock", "--default-index", &server_url], None)?;
-    out.assert().success();
-    let lock_file = Lockfile::read(&cwd)?.into_lock();
-    let dep = lock_file.projects.iter().find(|p| p.name == "dep").unwrap();
-    assert_eq!(dep.version, "0.1.0");
+    out.assert()
+        .failure()
+        .stderr(contains("version 0.2.0 advertises an invalid usage"));
+    assert!(!exists(cwd.join(DEFAULT_LOCKFILE_NAME)));
 
     Ok(())
 }
@@ -2004,9 +2001,6 @@ dir = "../lib"
 
 /// A dependency's unparsable version is named, through the command.
 ///
-/// The error carries the version string that failed to parse, as
-/// `semver::Error` does not echo its input.
-///
 /// The target is a **json** project: a `model.toml` target with the same
 /// version is rejected by the manifest reader before the solver.
 #[test]
@@ -2038,7 +2032,7 @@ dir = "../lib"
     run_sysand_in(&cwd.join("app"), ["lock", "--no-index"], None)?
         .assert()
         .failure()
-        .stderr(contains("declares version `2023-11`, which is not semver"));
+        .stderr(contains("invalid Semantic Version `2023-11`"));
     Ok(())
 }
 

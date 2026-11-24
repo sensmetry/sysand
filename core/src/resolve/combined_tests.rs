@@ -399,7 +399,13 @@ fn no_semantic_versions_error() {
 
     let info_meta = do_info(&example_uri, &resolver);
 
-    assert_matches!(info_meta, Err(InfoError::NoSemanticVersionsFound(_)));
+    assert_matches!(
+        info_meta,
+        Err(InfoError::NoReadableProject {
+            usage: _,
+            reasons: _
+        })
+    );
 }
 
 /// An in-memory project that counts how often its info/meta are read, so a

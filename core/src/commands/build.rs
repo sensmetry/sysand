@@ -170,20 +170,6 @@ pub enum KParBuildError<ProjectReadError: ErrorBound> {
         path: String,
         declared: String,
     },
-    /// Reachable only for a json target: a `model.toml` constrains its
-    /// own `version` to semver, so a toml target has one by
-    /// construction.
-    #[error(
-        "usage `{usage}` targets `{path}`, whose version `{version}` is not semver,\n\
-        {SP:>8} so no `^{version}` constraint can be written;\n\
-        {SP:>8} pass `--allow-path-usage` to keep the usage as a path usage instead",
-        SP = ' '
-    )]
-    TomlTargetVersion {
-        usage: String,
-        path: String,
-        version: String,
-    },
     /// The target is there and does not read: it holds both manifests,
     /// its `model.toml` does not parse, its `.project.json` has no
     /// `version`, its archive is not a zip.
@@ -380,7 +366,10 @@ fn do_build_kpar_inner<P: AsRef<Utf8Path>, Pr: ProjectRead>(
     let mut viewed: Option<HashMap<String, String>> = None;
     let (mut info, mut meta, manifest) = match definition {
         None => return Err(KParBuildError::MissingInfoMeta),
-        Some(ProjectDefinition::Json { info, meta }) => (info, meta, None),
+        Some(ProjectDefinition::Json(json)) => {
+            let (info, meta) = json.into_documents();
+            (info, meta, None)
+        }
         Some(ProjectDefinition::Toml(manifest)) => {
             let mut contents = HashMap::new();
             let (info, meta) = kpar_view::view(&manifest, &jiff::Timestamp::now(), |path| {
@@ -740,13 +729,6 @@ fn local_target_usage<E: ErrorBound>(
             })
         }
     };
-    let semver_of = |version: &str| {
-        semver::Version::parse(version).map_err(|_parse_error| KParBuildError::TomlTargetVersion {
-            usage: usage.to_string(),
-            path: relative.to_owned(),
-            version: version.to_owned(),
-        })
-    };
     let unreadable = |source: TomlTargetReadError| KParBuildError::TomlTargetRead {
         usage: usage.to_string(),
         path: relative.to_owned(),
@@ -773,7 +755,7 @@ fn local_target_usage<E: ErrorBound>(
         match kpar.get_project() {
             Ok(Some(definition)) => {
                 spelled(definition.publisher(), definition.name())?;
-                semver_of(&definition.version())?
+                definition.semantic_version()
             }
             Ok(None) => return Err(missing()),
             Err(error) => return Err(unreadable(error.into())),
@@ -804,10 +786,10 @@ fn local_target_usage<E: ErrorBound>(
                 }
                 manifest.version.clone()
             }
-            // A json target, the one `TomlTargetVersion` is for.
-            Ok(Some(ProjectDefinition::Json { info, meta: _ })) => {
+            Ok(Some(ProjectDefinition::Json(json))) => {
+                let info = json.info();
                 spelled(info.publisher.as_deref(), &info.name)?;
-                semver_of(&info.version)?
+                json.validated_info().version.clone()
             }
             Ok(None) => return Err(missing()),
             Err(error) => return Err(unreadable(error.into())),

@@ -40,7 +40,9 @@ impl<Project: ProjectRead + Clone> MemoryStorageEnvironment<Project> {
             if let Some(VersionAndUsage { version, usage: _ }) =
                 project.version_and_usage().map_err(TryFromError::Read)?
             {
-                map.entry(iri).or_default().insert(version, project);
+                map.entry(iri)
+                    .or_default()
+                    .insert(version.to_string(), project);
             } else {
                 return Err(TryFromError::MissingVersion(iri));
             }
@@ -159,7 +161,9 @@ impl<Project: ProjectRead + Clone> FromIterator<(String, String, Project)>
     fn from_iter<T: IntoIterator<Item = (String, String, Project)>>(iter: T) -> Self {
         let mut map = HashMap::<String, HashMap<String, Project>>::new();
         for (iri, version, project) in iter {
-            map.entry(iri).or_default().insert(version, project);
+            map.entry(iri)
+                .or_default()
+                .insert(version.to_string(), project);
         }
         Self { projects: map }
     }

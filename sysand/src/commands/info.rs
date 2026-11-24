@@ -71,7 +71,7 @@ fn pprint_project(definition: &ProjectDefinition, excluded_iris: &ProvidedIdenti
     }
     match definition {
         ProjectDefinition::Toml(manifest) => pprint_toml_fields(manifest),
-        ProjectDefinition::Json { info: _, meta } => pprint_meta(meta),
+        ProjectDefinition::Json(json) => pprint_meta(json.meta()),
     }
     let usages = definition.usages();
     if usages.is_empty() {
@@ -351,7 +351,7 @@ fn field_lines<Project: ProjectRead>(
     definition: &ProjectDefinition,
 ) -> Result<Vec<String>> {
     match definition {
-        ProjectDefinition::Json { info, meta } => Ok(json_field_lines(field, info, meta)),
+        ProjectDefinition::Json(json) => Ok(json_field_lines(field, json.info(), json.meta())),
         ProjectDefinition::Toml(manifest) => toml_field_lines(field, project, definition, manifest),
     }
 }

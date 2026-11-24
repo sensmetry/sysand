@@ -4,7 +4,7 @@
 //! `do_verify` against a real `.sysand` in a temp directory.
 
 use std::assert_matches;
-use std::{collections::HashMap, io::Write as _, num::NonZeroU64};
+use std::{io::Write as _, num::NonZeroU64};
 
 use camino::Utf8Path;
 use camino_tempfile::{Utf8TempDir, tempdir};
@@ -12,9 +12,9 @@ use camino_tempfile::{Utf8TempDir, tempdir};
 use super::*;
 use crate::{
     commands::sync::do_sync,
-    lock::{Project, Usage},
+    lock::Usage,
     project::{
-        KparMeta,
+        FormatError, KparMeta,
         local_kpar::{KparInnerPath, LocalKParProject},
         memory::InMemoryProject,
     },
@@ -538,10 +538,10 @@ fn an_unparsable_constraint_is_an_error() {
         read_usages(r#"{"resource":"urn:dep0","versionConstraint":"not a version"}"#).unwrap_err();
     assert_matches!(
         error,
-        VerifyError::InvalidUsage {
-            manifest: _,
-            source: _
-        },
+        VerifyError::Manifest(LocalSrcError::Format {
+            dir: _,
+            problem: FormatError::Invalid(_)
+        }),
         "{error:?}"
     );
 }

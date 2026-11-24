@@ -85,7 +85,7 @@ fn only_non_semver_versions_is_an_error() {
 
     assert_matches!(
         do_info(&iri(IRI), &resolver).unwrap_err(),
-        InfoError::NoSemanticVersionsFound(found) if found == vec!["nightly".to_owned()]
+        InfoError::NoReadableProject { usage: _, reasons } if reasons.len() == 1
     );
 }
 

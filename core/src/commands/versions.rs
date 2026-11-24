@@ -21,7 +21,9 @@ pub struct VersionListing {
     /// Distinct semver-valid versions, highest first. Over an index these
     /// are the available versions: yanked and removed entries are not listed.
     pub versions: Vec<Version>,
-    /// Version strings that are not valid semver, in encounter order.
+    /// Always empty: a project with a version that is not valid semver
+    /// is unreadable. Kept so the Python API keeps returning it as the third
+    /// element of its result.
     pub ignored: Vec<String>,
 }
 
@@ -32,9 +34,7 @@ pub struct VersionListing {
 ///
 /// Candidates that fail to load, or report no version, are skipped. If every
 /// candidate was skipped the result is [`InfoError::NoReadableProject`],
-/// listing why; otherwise the skips are logged. If only non-semver versions
-/// were found the listing is `Ok` with an empty `versions` and a full
-/// `ignored`, so the caller can report them.
+/// listing why; otherwise the skips are logged.
 #[expect(
     clippy::result_large_err,
     reason = "the error type carries the full diagnostic, so it is large by design"
@@ -52,7 +52,6 @@ pub fn do_versions<R: ResolveRead>(
     };
 
     let mut versions: Vec<Version> = Vec::new();
-    let mut ignored: Vec<String> = Vec::new();
     let mut seen_any = false;
     let mut skipped = Skipped::default();
 
@@ -67,15 +66,7 @@ pub fn do_versions<R: ResolveRead>(
         match project.version_and_usage() {
             Ok(Some(VersionAndUsage { version, usage: _ })) => {
                 seen_any = true;
-                match Version::parse(&version) {
-                    Ok(parsed) => versions.push(parsed),
-                    Err(e) => {
-                        log::debug!(
-                            "ignoring candidate for `{iri}` because of invalid semantic version `{version}`: {e}"
-                        );
-                        ignored.push(version)
-                    }
-                }
+                versions.push(version);
             }
             Ok(None) => skipped
                 .unreadable
@@ -96,7 +87,7 @@ pub fn do_versions<R: ResolveRead>(
     Ok(VersionListing {
         iri: iri.to_string(),
         versions,
-        ignored,
+        ignored: Vec::new(),
     })
 }
 

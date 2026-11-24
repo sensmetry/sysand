@@ -949,11 +949,6 @@ pub(crate) fn handle_build_error(env: &mut Env<'_>, error: &KParBuildError<Local
         KParBuildError::Unlisted(_)
         | KParBuildError::KeepIndexOnRoot
         | KParBuildError::TomlTargetMissing { usage: _, path: _ }
-        | KParBuildError::TomlTargetVersion {
-            usage: _,
-            path: _,
-            version: _,
-        }
         | KParBuildError::TomlTargetSpelling {
             usage: _,
             path: _,

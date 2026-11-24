@@ -30,8 +30,9 @@ use crate::{
         PROJECT_JSON_FILE, PartialManifest,
     },
     project::{
-        FormatError, ManifestError, ProjectDefinition, ProjectMut, ProjectRead,
+        FormatError, ManifestError, ProjectDefinition, ProjectMut, ProjectRead, VersionAndUsage,
         utils::{ToPathBuf as _, wrapfs},
+        version_and_usage_by_definition,
     },
 };
 
@@ -217,7 +218,7 @@ impl LocalSrcProject {
             Some(ProjectDefinition::Toml(_)) => {
                 return Err(self.format_error(FormatError::JsonWriteToToml(META_JSON_FILE)));
             }
-            Some(ProjectDefinition::Json { info: _, meta }) => meta,
+            Some(ProjectDefinition::Json(json)) => json.into_documents().1,
         };
         meta.index = Some(new_index);
         self.put_meta(&meta, true)?;
@@ -321,20 +322,19 @@ pub fn validated_json_documents(
 ) -> Result<(InterchangeProjectInfoRaw, InterchangeProjectMetadataRaw), ProjectDeserializationError>
 {
     fn revalidate<T: PartialManifest>(
-        document: &impl serde::Serialize,
+        partial: T,
         metamodel: Option<&str>,
     ) -> Result<T::Validated, ProjectDeserializationError> {
-        let value = serde_json::to_value(document)
-            .map_err(|e| ProjectDeserializationError::new(T::FILE, e))?;
-        let partial: T = serde_json::from_value(value)
-            .map_err(|e| ProjectDeserializationError::new(T::FILE, e))?;
         match partial.validate_manifest(metamodel) {
             Ok(validated) => Ok(validated.value),
             Err(report) => Err(ProjectDeserializationError::invalid(T::FILE, report)),
         }
     }
-    let meta = revalidate::<InterchangeProjectMetadataPartial>(meta, None)?;
-    let info = revalidate::<InterchangeProjectInfoPartial>(info, meta.metamodel.as_deref())?;
+    let meta = revalidate(InterchangeProjectMetadataPartial::from(meta), None)?;
+    let info = revalidate(
+        InterchangeProjectInfoPartial::from(info),
+        meta.metamodel.as_deref(),
+    )?;
     Ok((info, meta))
 }
 
@@ -593,6 +593,22 @@ impl ProjectRead for LocalSrcProject {
 
     fn get_project(&self) -> Result<Option<ProjectDefinition>, LocalSrcError> {
         self.get_project_parsed(None)
+    }
+
+    fn version_and_usage(&self) -> Result<Option<VersionAndUsage>, LocalSrcError> {
+        match detect_format(&self.project_path)? {
+            ProjectFormat::Both => Err(self.ambiguous_error()?),
+            ProjectFormat::Toml => version_and_usage_by_definition(self),
+            ProjectFormat::Json | ProjectFormat::Neither => {
+                let Some(info) = self.read_json::<InterchangeProjectInfoPartial>(None)? else {
+                    return Ok(None);
+                };
+                match VersionAndUsage::of_info(&info) {
+                    Ok(read) => Ok(Some(read)),
+                    Err(problem) => Err(self.format_error(problem)),
+                }
+            }
+        }
     }
 
     type SourceReader<'a> = File;

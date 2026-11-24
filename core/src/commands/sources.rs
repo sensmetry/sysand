@@ -75,11 +75,6 @@ impl TryFrom<String> for Dependencies {
 pub enum SourcesError<ProjectError> {
     #[error(transparent)]
     Project(ProjectError),
-    #[error("project's `.{name}.json` is invalid")]
-    Validation {
-        name: &'static str,
-        source: InterchangeProjectValidationError,
-    },
     #[error(transparent)]
     Unlisted(UnlistedFiles),
 }
@@ -103,7 +98,7 @@ pub fn do_sources_definition<ProjectError>(
     definition: &ProjectDefinition,
     include_index: bool,
 ) -> Result<Vec<Utf8UnixPathBuf>, SourcesError<ProjectError>> {
-    let meta = match definition {
+    let json = match definition {
         ProjectDefinition::Toml(project) => {
             return Ok(project
                 .sources()
@@ -112,15 +107,11 @@ pub fn do_sources_definition<ProjectError>(
                 .cloned()
                 .collect());
         }
-        ProjectDefinition::Json { info: _, meta } => meta,
+        ProjectDefinition::Json(json) => json,
     };
 
-    Ok(meta
-        .validate()
-        .map_err(|e| SourcesError::Validation {
-            name: "meta",
-            source: e,
-        })?
+    Ok(json
+        .validated_meta()
         .source_paths(include_index)
         .into_iter()
         .collect())
@@ -131,11 +122,6 @@ pub fn do_sources_definition<ProjectError>(
 pub enum LocalSourcesError {
     #[error(transparent)]
     Project(LocalSrcError),
-    #[error("project's `.{name}.json` is invalid")]
-    Validation {
-        name: &'static str,
-        source: InterchangeProjectValidationError,
-    },
     #[error(transparent)]
     Path(#[from] PathError),
     #[error(transparent)]
@@ -147,7 +133,6 @@ impl From<SourcesError<LocalSrcError>> for LocalSourcesError {
     fn from(value: SourcesError<LocalSrcError>) -> Self {
         match value {
             SourcesError::Project(error) => Self::Project(error),
-            SourcesError::Validation { name, source } => Self::Validation { name, source },
             SourcesError::Unlisted(error) => Self::Unlisted(error),
         }
     }

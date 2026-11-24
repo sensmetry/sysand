@@ -101,7 +101,7 @@ fn resolution_preference() {
         foos[0]
             .version_and_usage()
             .unwrap()
-            .map(|read| read.version),
+            .map(|read| read.version.to_string()),
         Some("1.2.3".to_owned())
     );
 
@@ -112,14 +112,14 @@ fn resolution_preference() {
         bars[0]
             .version_and_usage()
             .unwrap()
-            .map(|read| read.version),
+            .map(|read| read.version.to_string()),
         Some("1.2.3".to_owned())
     );
     assert_eq!(
         bars[1]
             .version_and_usage()
             .unwrap()
-            .map(|read| read.version),
+            .map(|read| read.version.to_string()),
         Some("3.2.1".to_owned())
     );
 
@@ -130,7 +130,7 @@ fn resolution_preference() {
         bazs[0]
             .version_and_usage()
             .unwrap()
-            .map(|read| read.version),
+            .map(|read| read.version.to_string()),
         Some("3.2.1".to_owned())
     );
 }

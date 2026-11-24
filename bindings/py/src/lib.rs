@@ -307,7 +307,6 @@ fn do_env_py_local_dir(path: String) -> PyResult<()> {
                 | LocalWriteError::Path(_)
                 | LocalWriteError::Serialize(_)
                 | LocalWriteError::ImpossibleRelativePath(_)
-                | LocalWriteError::InvalidProject { path: _, source: _ }
                 | LocalWriteError::ProjectNotFound(_)
                 | LocalWriteError::OverwriteNotInstalled {
                     identifier: _,
@@ -1220,11 +1219,6 @@ fn do_build_py(
                 | KParBuildError::MissingInfo
                 | KParBuildError::MissingInfoMeta
                 | KParBuildError::TomlTargetMissing { usage: _, path: _ }
-                | KParBuildError::TomlTargetVersion {
-                    usage: _,
-                    path: _,
-                    version: _,
-                }
                 | KParBuildError::TomlTargetSpelling {
                     usage: _,
                     path: _,
@@ -1359,14 +1353,7 @@ pub fn do_sources_project_py(
             ));
         };
 
-        let usages = definition.validated_usages().map_err(|e| {
-            PyRuntimeError::new_err(format!(
-                "project `{}` {} has invalid metadata:\n{}",
-                definition.name(),
-                definition.version(),
-                format_err(e)
-            ))
-        })?;
+        let usages = definition.validated_usages();
 
         let env = if let Some(env_path) = env_path {
             Some(LocalDirectoryEnvironment::read(&env_path).map_err(env_read_to_pyerr)?)

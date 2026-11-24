@@ -2,8 +2,7 @@
 // SPDX-FileCopyrightText: © 2025 Sysand contributors <opensource@sensmetry.com>
 
 use crate::{
-    model::{InterchangeProjectInfoRaw, InterchangeProjectMetadataRaw},
-    project::{ProjectDefinition, ProjectMut, ProjectRead, utils::FsIoError},
+    project::{JsonDefinition, ProjectDefinition, ProjectMut, ProjectRead, utils::FsIoError},
     utils::license_file_stems,
 };
 
@@ -44,10 +43,7 @@ pub fn clone_project<P: ProjectRead, Q: ProjectMut>(
     from: &P,
     to: &mut Q,
     overwrite: bool,
-) -> Result<
-    (InterchangeProjectInfoRaw, InterchangeProjectMetadataRaw),
-    CloneError<P::Error, Q::Error>,
-> {
+) -> Result<JsonDefinition, CloneError<P::Error, Q::Error>> {
     match from.get_project().map_err(CloneError::ProjectRead)? {
         None => Err(CloneError::IncompleteSource(
             "missing `.project.json` and `.meta.json`",
@@ -63,16 +59,14 @@ pub fn clone_read_project<P: ProjectRead, Q: ProjectMut>(
     definition: ProjectDefinition,
     to: &mut Q,
     overwrite: bool,
-) -> Result<
-    (InterchangeProjectInfoRaw, InterchangeProjectMetadataRaw),
-    CloneError<P::Error, Q::Error>,
-> {
+) -> Result<JsonDefinition, CloneError<P::Error, Q::Error>> {
     match definition {
         ProjectDefinition::Toml(project) => {
             Err(CloneError::TomlProject(project.name.as_str().to_owned()))
         }
-        ProjectDefinition::Json { info, meta } => {
-            to.put_project(&info, &meta, overwrite)
+        ProjectDefinition::Json(json) => {
+            let (info, meta) = (json.info(), json.meta());
+            to.put_project(info, meta, overwrite)
                 .map_err(CloneError::EnvWrite)?;
 
             for source_path in &meta.source_paths(true) {
@@ -110,7 +104,7 @@ pub fn clone_read_project<P: ProjectRead, Q: ProjectMut>(
                 }
             }
 
-            Ok((info, meta))
+            Ok(json)
         }
     }
 }

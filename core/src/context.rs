@@ -17,18 +17,20 @@ use crate::{
     env::local_directory::LocalDirectoryEnvironment,
     manifest::{
         MODEL_TOML_FILE,
+        diagnostics::Diagnostic,
         edit::{self, DocumentMut},
         kpar_view,
         project::ResolvedProject,
     },
-    model::{InterchangeProjectInfoRaw, InterchangeProjectMetadataRaw},
+    model::{InterchangeProjectInfoRaw, InterchangeProjectMetadataRaw, PROJECT_JSON_FILE},
     paths::{RelativizePathError, relativize_path},
     project::{
-        ManifestError, ManifestWriteError, ProjectDefinition, ProjectFormat, ProjectRead as _,
-        edit_manifest_document,
+        JsonDefinition, ManifestError, ManifestWriteError, ProjectDefinition, ProjectFormat,
+        ProjectRead as _, edit_manifest_document,
         local_src::{LocalSrcError, LocalSrcProject, detect_format, validated_json_documents},
         utils::{FsIoError, ProjectDeserializationError, wrapfs},
     },
+    utils::format_err,
     workspace::model_toml::{DiscoverError, LoadError, ReadMemberError, Workspace},
     workspace_lock::WorkspaceLock,
 };
@@ -91,10 +93,7 @@ pub struct ManifestBackup(BackedUp);
 #[derive(Debug, Clone)]
 enum BackedUp {
     Toml(String),
-    Json {
-        info: Box<InterchangeProjectInfoRaw>,
-        meta: Box<InterchangeProjectMetadataRaw>,
-    },
+    Json(Box<JsonDefinition>),
 }
 
 /// Why the manifest could not be backed up or put back.
@@ -464,7 +463,7 @@ impl ProjectContext {
                 let resolved = (**resolved).clone();
                 self.edit_manifest(|document| edit.toml(document, &resolved))
             }
-            Some(ProjectDefinition::Json { info: _, meta: _ }) => {
+            Some(ProjectDefinition::Json(_)) => {
                 self.edit_json(|project, info, meta| edit.json(project, info, meta))
             }
             None if self.current_project.is_some() => Err(EditError::NoManifest),
@@ -481,26 +480,31 @@ impl ProjectContext {
             &mut InterchangeProjectMetadataRaw,
         ) -> Result<T, E>,
     ) -> Result<T, EditError<ManifestStep<E>>> {
-        let Some(ProjectDefinition::Json {
-            info: before_info,
-            meta: before_meta,
-        }) = &self.current_definition
-        else {
+        let Some(ProjectDefinition::Json(before)) = &self.current_definition else {
             return Err(EditError::NoManifest);
         };
         let Some(project) = &self.current_project else {
             return Err(EditError::NoProject);
         };
-        let mut info = before_info.clone();
-        let mut meta = before_meta.clone();
+        let mut info = before.info().clone();
+        let mut meta = before.meta().clone();
         let value = edit(project, &mut info, &mut meta)
             .map_err(|error| EditError::Edit(ManifestStep::Edit(error)))?;
         let (info, meta) = validated_json_documents(&info, &meta)
             .map_err(|error| EditError::Edit(ManifestStep::Invalid(error)))?;
-        let written = project.write_json_documents((before_info, before_meta), (&info, &meta));
+        let edited = JsonDefinition::new(info, meta).map_err(|error| {
+            EditError::Edit(ManifestStep::Invalid(ProjectDeserializationError::invalid(
+                PROJECT_JSON_FILE,
+                Diagnostic::error(format_err(error)),
+            )))
+        })?;
+        let written = project.write_json_documents(
+            (before.info(), before.meta()),
+            (edited.info(), edited.meta()),
+        );
         match written {
             Ok(()) => {
-                self.current_definition = Some(ProjectDefinition::Json { info, meta });
+                self.current_definition = Some(ProjectDefinition::Json(edited));
                 Ok(value)
             }
             Err(error) => {
@@ -570,10 +574,9 @@ impl ProjectContext {
             Some(ProjectDefinition::Toml(_)) => Ok(ManifestBackup(BackedUp::Toml(
                 wrapfs::read_to_string(project.root_path().join(MODEL_TOML_FILE))?,
             ))),
-            Some(ProjectDefinition::Json { info, meta }) => Ok(ManifestBackup(BackedUp::Json {
-                info: Box::new(info.clone()),
-                meta: Box::new(meta.clone()),
-            })),
+            Some(ProjectDefinition::Json(json)) => {
+                Ok(ManifestBackup(BackedUp::Json(Box::new(json.clone()))))
+            }
             None => Err(BackupError::NoManifest),
         }
     }
@@ -589,18 +592,12 @@ impl ProjectContext {
                 wrapfs::write_atomic(project.root_path().join(MODEL_TOML_FILE), text)?;
                 Ok(self.reload_current(index)?)
             }
-            (
-                BackedUp::Json { info, meta },
-                Some(ProjectDefinition::Json {
-                    info: current_info,
-                    meta: current_meta,
-                }),
-            ) => {
-                project.write_json_documents((current_info, current_meta), (&**info, &**meta))?;
-                self.current_definition = Some(ProjectDefinition::Json {
-                    info: (**info).clone(),
-                    meta: (**meta).clone(),
-                });
+            (BackedUp::Json(backup), Some(ProjectDefinition::Json(current))) => {
+                project.write_json_documents(
+                    (current.info(), current.meta()),
+                    (backup.info(), backup.meta()),
+                )?;
+                self.current_definition = Some(ProjectDefinition::Json((**backup).clone()));
                 Ok(())
             }
             (_, Some(_)) => Err(BackupError::FormatChanged),

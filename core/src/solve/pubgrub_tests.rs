@@ -65,7 +65,7 @@ fn memory_project(
             index: Some(IndexMap::default()),
             root: None,
             exports: None,
-            created: "123".to_owned(),
+            created: "2000-01-01T00:00:00Z".to_owned(),
             metamodel: None,
             includes_derived: None,
             includes_implied: None,
@@ -177,7 +177,9 @@ fn simple_resolver_environment(
                         x.to_string(),
                         projs
                             .iter()
-                            .map(|proj| (proj.info.clone().unwrap().version, proj.clone()))
+                            .map(|proj| {
+                                (proj.info.clone().unwrap().version.to_string(), proj.clone())
+                            })
                             .collect(),
                     )
                 })
@@ -218,7 +220,10 @@ fn version_selection() -> Result<(), Box<dyn std::error::Error>> {
 
     let install = &solution[&Identifier::from_iri_unchecked_str("urn:kpar:version_selection")];
 
-    assert_eq!(install.version_and_usage()?.unwrap().version, "2.0.1");
+    assert_eq!(
+        install.version_and_usage()?.unwrap().version.to_string(),
+        "2.0.1"
+    );
 
     Ok(())
 }
@@ -256,7 +261,10 @@ fn directory_usage_env_single_version() -> Result<(), Box<dyn std::error::Error>
     assert_eq!(solution.len(), 1);
 
     let install = &solution[&Identifier::from_spelling("acme", "widget")];
-    assert_eq!(install.version_and_usage()?.unwrap().version, "1.0.0");
+    assert_eq!(
+        install.version_and_usage()?.unwrap().version.to_string(),
+        "1.0.0"
+    );
 
     Ok(())
 }
@@ -285,7 +293,10 @@ fn directory_usage_env_multiple_versions_selects_highest() -> Result<(), Box<dyn
     assert_eq!(solution.len(), 1);
 
     let install = &solution[&Identifier::from_spelling("acme", "widget")];
-    assert_eq!(install.version_and_usage()?.unwrap().version, "2.0.0");
+    assert_eq!(
+        install.version_and_usage()?.unwrap().version.to_string(),
+        "2.0.0"
+    );
 
     Ok(())
 }
@@ -324,7 +335,10 @@ fn directory_usage_env_transitive() -> Result<(), Box<dyn std::error::Error>> {
     assert_eq!(solution.len(), 2);
 
     let install = &solution[&Identifier::from_spelling("acme", "widget")];
-    assert_eq!(install.version_and_usage()?.unwrap().version, "2.0.0");
+    assert_eq!(
+        install.version_and_usage()?.unwrap().version.to_string(),
+        "2.0.0"
+    );
 
     Ok(())
 }
@@ -369,7 +383,10 @@ fn directory_and_resource_usage_same_project() -> Result<(), Box<dyn std::error:
     assert_eq!(solution.len(), 2);
 
     let install = &solution[&Identifier::from_spelling("acme", "widget")];
-    assert_eq!(install.version_and_usage()?.unwrap().version, "1.0.0");
+    assert_eq!(
+        install.version_and_usage()?.unwrap().version.to_string(),
+        "1.0.0"
+    );
 
     Ok(())
 }
@@ -418,13 +435,22 @@ fn diamond_selection() -> Result<(), Box<dyn std::error::Error>> {
     assert_eq!(solution.len(), 3);
 
     let install_a = &solution[&Identifier::from_iri_unchecked_str("urn:kpar:diamond_selection_a")];
-    assert_eq!(install_a.version_and_usage()?.unwrap().version, "1.0.1");
+    assert_eq!(
+        install_a.version_and_usage()?.unwrap().version.to_string(),
+        "1.0.1"
+    );
 
     let install_b = &solution[&Identifier::from_iri_unchecked_str("urn:kpar:diamond_selection_b")];
-    assert_eq!(install_b.version_and_usage()?.unwrap().version, "1.0.2");
+    assert_eq!(
+        install_b.version_and_usage()?.unwrap().version.to_string(),
+        "1.0.2"
+    );
 
     let install_c = &solution[&Identifier::from_iri_unchecked_str("urn:kpar:diamond_selection_c")];
-    assert_eq!(install_c.version_and_usage()?.unwrap().version, "2.0.3");
+    assert_eq!(
+        install_c.version_and_usage()?.unwrap().version.to_string(),
+        "2.0.3"
+    );
 
     Ok(())
 }
@@ -521,17 +547,6 @@ struct StubError(String);
 #[derive(Clone, Debug)]
 struct StubProject {
     read: Result<Option<VersionAndUsage>, String>,
-}
-
-impl StubProject {
-    fn read(version: &str, usage: Vec<InterchangeProjectUsageRaw>) -> Self {
-        Self {
-            read: Ok(Some(VersionAndUsage {
-                version: version.to_owned(),
-                usage,
-            })),
-        }
-    }
 }
 
 #[expect(
@@ -737,7 +752,7 @@ fn typed_usage_invalid_version_fails_resolution() {
     let resolver = memory_resolver(&[("pkg:sysand/acme/widget", &[widget])]);
 
     let msg = directory_usage_solve_err(resolver);
-    assert!(msg.contains("InvalidResolvedVersion"), "got: {msg}");
+    assert!(msg.contains("InvalidProjectVersion"), "got: {msg}");
 }
 
 /// Solve a single `acme/widget` directory usage and return the *rendered*
@@ -771,7 +786,7 @@ fn invalid_resolved_version_names_the_version() {
 
     let msg = directory_usage_solve_msg(resolver);
     assert!(msg.contains("`2023-11`"), "got: {msg}");
-    assert!(msg.contains("not semver"), "got: {msg}");
+    assert!(msg.contains("invalid Semantic Version"), "got: {msg}");
 }
 
 /// The *immediate* dependent of an invalid version is named. The full
@@ -837,48 +852,7 @@ fn typed_usage_invalid_usages_fail_resolution() {
     let resolver = memory_resolver(&[("pkg:sysand/acme/widget", &[widget])]);
 
     let msg = directory_usage_solve_err(resolver);
-    assert!(msg.contains("InvalidProject"), "got: {msg}");
-}
-
-/// An index version with an invalid usage is skipped when the constraint
-/// rules its (known) version out, and fails the solve otherwise
-#[test]
-fn index_usage_skips_a_broken_version_it_rules_out() {
-    let resolver = || MemoryResolver {
-        iri_predicate: AcceptAll {},
-        projects: [(
-            Identifier::from_spelling("acme", "widget"),
-            vec![
-                StubProject::read("2.0.0", vec![]),
-                StubProject::read(
-                    "0.1.0",
-                    vec![InterchangeProjectUsageRaw::Resource {
-                        resource: "not a valid iri".to_owned(),
-                        version_constraint: None,
-                    }],
-                ),
-            ],
-        )]
-        .into(),
-    };
-    let index_usage = |constraint: &str| InterchangeProjectUsage::Index {
-        publisher: crate::model::IndexPublisher::parse("acme".to_owned()).unwrap(),
-        name: crate::model::IndexName::parse("widget".to_owned()).unwrap(),
-        version_constraint: VersionReq::parse(constraint).unwrap(),
-    };
-
-    let solution = solve(vec![index_usage("^2")], None, resolver()).unwrap();
-    assert_eq!(
-        solution[&Identifier::from_spelling("acme", "widget")]
-            .version_and_usage()
-            .unwrap()
-            .unwrap()
-            .version,
-        "2.0.0"
-    );
-
-    let err = solve(vec![index_usage("*")], None, resolver()).unwrap_err();
-    assert!(err.to_string().contains("version 0.1.0"), "{err}");
+    assert!(msg.contains("InvalidUsageResource"), "got: {msg}");
 }
 
 /// When the project at a directory usage's path is rejected (e.g. its
@@ -929,7 +903,7 @@ fn directory_usage_candidate_rejection_reason_is_reported() -> Result<(), Box<dy
     // visible in debug logs
     let msg = format!("{err:?}");
     assert!(
-        msg.contains("InvalidResolvedVersion"),
+        msg.contains("InvalidProjectVersion"),
         "solver error should carry the candidate's rejection reason, got: {msg}"
     );
 
@@ -1500,7 +1474,10 @@ fn prerelease_is_ignored_by_a_release_constraint() -> Result<(), Box<dyn std::er
     )?;
 
     let install = &solution[&Identifier::from_iri_unchecked_str("urn:kpar:widget")];
-    assert_eq!(install.version_and_usage()?.unwrap().version, "1.0.0");
+    assert_eq!(
+        install.version_and_usage()?.unwrap().version.to_string(),
+        "1.0.0"
+    );
 
     Ok(())
 }
@@ -1519,7 +1496,10 @@ fn star_constraint_ignores_prereleases() -> Result<(), Box<dyn std::error::Error
     )?;
 
     let install = &solution[&Identifier::from_iri_unchecked_str("urn:kpar:widget")];
-    assert_eq!(install.version_and_usage()?.unwrap().version, "1.0.0");
+    assert_eq!(
+        install.version_and_usage()?.unwrap().version.to_string(),
+        "1.0.0"
+    );
 
     Ok(())
 }
@@ -1541,7 +1521,7 @@ fn prerelease_is_selected_when_the_constraint_names_one() -> Result<(), Box<dyn 
 
     let install = &solution[&Identifier::from_iri_unchecked_str("urn:kpar:widget")];
     assert_eq!(
-        install.version_and_usage()?.unwrap().version,
+        install.version_and_usage()?.unwrap().version.to_string(),
         "1.1.0-alpha.1"
     );
 
@@ -1565,7 +1545,7 @@ fn prerelease_constraint_does_not_admit_other_prereleases() -> Result<(), Box<dy
 
     let install = &solution[&Identifier::from_iri_unchecked_str("urn:kpar:widget")];
     assert_eq!(
-        install.version_and_usage()?.unwrap().version,
+        install.version_and_usage()?.unwrap().version.to_string(),
         "1.0.0-alpha.1"
     );
 
@@ -1615,7 +1595,10 @@ fn transitive_constraint_ignores_prereleases() -> Result<(), Box<dyn std::error:
     let solution = solve(vec![root_usage("urn:kpar:app", Some("^1"))], None, resolver)?;
 
     let install = &solution[&Identifier::from_iri_unchecked_str("urn:kpar:widget")];
-    assert_eq!(install.version_and_usage()?.unwrap().version, "1.0.0");
+    assert_eq!(
+        install.version_and_usage()?.unwrap().version.to_string(),
+        "1.0.0"
+    );
 
     Ok(())
 }
@@ -1672,7 +1655,10 @@ fn unconstrained_purl_usage_ignores_prereleases() -> Result<(), Box<dyn std::err
     )?;
 
     let install = &solution[&Identifier::from_iri_unchecked_str("pkg:sysand/acme/widget")];
-    assert_eq!(install.version_and_usage()?.unwrap().version, "2.0.0");
+    assert_eq!(
+        install.version_and_usage()?.unwrap().version.to_string(),
+        "2.0.0"
+    );
 
     Ok(())
 }
@@ -1729,7 +1715,10 @@ fn unconstrained_transitive_purl_usage_ignores_prereleases()
     let solution = solve(vec![root_usage("urn:kpar:app", None)], None, resolver)?;
 
     let install = &solution[&Identifier::from_iri_unchecked_str("pkg:sysand/acme/widget")];
-    assert_eq!(install.version_and_usage()?.unwrap().version, "1.0.0");
+    assert_eq!(
+        install.version_and_usage()?.unwrap().version.to_string(),
+        "1.0.0"
+    );
 
     Ok(())
 }
@@ -1756,7 +1745,7 @@ fn unconstrained_usage_of_a_single_project_source_admits_a_prerelease()
 
         let install = &solution[&Identifier::from_iri_unchecked_str(iri)];
         assert_eq!(
-            install.version_and_usage()?.unwrap().version,
+            install.version_and_usage()?.unwrap().version.to_string(),
             "1.0.0-alpha.1",
             "for `{iri}`"
         );
@@ -1778,7 +1767,10 @@ fn unconstrained_usage_of_a_multi_version_source_ignores_prereleases()
     let solution = solve(vec![root_usage("urn:kpar:widget", None)], None, resolver)?;
 
     let install = &solution[&Identifier::from_iri_unchecked_str("urn:kpar:widget")];
-    assert_eq!(install.version_and_usage()?.unwrap().version, "1.0.0");
+    assert_eq!(
+        install.version_and_usage()?.unwrap().version.to_string(),
+        "1.0.0"
+    );
 
     Ok(())
 }
@@ -1797,7 +1789,7 @@ fn unconstrained_usage_of_a_single_project_source_takes_the_highest_version()
 
     let install = &solution[&Identifier::from_iri_unchecked_str("urn:kpar:widget")];
     assert_eq!(
-        install.version_and_usage()?.unwrap().version,
+        install.version_and_usage()?.unwrap().version.to_string(),
         "2.0.0-beta.1"
     );
 
@@ -1824,7 +1816,7 @@ fn directory_usage_admits_a_prerelease() -> Result<(), Box<dyn std::error::Error
 
     let install = &solution[&Identifier::from_spelling("acme", "widget")];
     assert_eq!(
-        install.version_and_usage()?.unwrap().version,
+        install.version_and_usage()?.unwrap().version.to_string(),
         "1.0.0-alpha.1"
     );
 
@@ -1863,7 +1855,10 @@ fn constrained_usage_picks_by_candidate_order_not_by_version()
         )?;
 
         let install = &solution[&Identifier::from_iri_unchecked_str("urn:kpar:widget")];
-        assert_eq!(install.version_and_usage()?.unwrap().version, expected);
+        assert_eq!(
+            install.version_and_usage()?.unwrap().version.to_string(),
+            expected
+        );
     }
 
     Ok(())
@@ -1891,7 +1886,12 @@ fn constrained_usage_picks_the_highest_matching_version_within_one_source() {
 
     let install = &solution[&Identifier::from_iri_unchecked_str("urn:kpar:widget")];
     assert_eq!(
-        install.version_and_usage().unwrap().unwrap().version,
+        install
+            .version_and_usage()
+            .unwrap()
+            .unwrap()
+            .version
+            .to_string(),
         "1.2.0"
     );
 }
@@ -1938,7 +1938,7 @@ fn index_order_makes_the_lowest_candidate_index_the_highest_version()
 
         let install = &solution[&Identifier::from_iri_unchecked_str("pkg:sysand/acme/widget")];
         assert_eq!(
-            install.version_and_usage()?.unwrap().version,
+            install.version_and_usage()?.unwrap().version.to_string(),
             expected,
             "for `{constraint:?}`"
         );
@@ -1972,9 +1972,15 @@ fn solve_backtracks_past_a_constraint_that_selects_nothing()
     let solution = solve(vec![root_usage("urn:kpar:app", Some("*"))], None, resolver)?;
 
     let app = &solution[&Identifier::from_iri_unchecked_str("urn:kpar:app")];
-    assert_eq!(app.version_and_usage()?.unwrap().version, "1.0.0");
+    assert_eq!(
+        app.version_and_usage()?.unwrap().version.to_string(),
+        "1.0.0"
+    );
     let widget = &solution[&Identifier::from_iri_unchecked_str("urn:kpar:widget")];
-    assert_eq!(widget.version_and_usage()?.unwrap().version, "1.0.0");
+    assert_eq!(
+        widget.version_and_usage()?.unwrap().version.to_string(),
+        "1.0.0"
+    );
 
     Ok(())
 }
@@ -2001,7 +2007,10 @@ fn solve_backtracks_past_a_default_constraint_that_selects_nothing()
     )?;
 
     let app = &solution[&Identifier::from_iri_unchecked_str("pkg:sysand/acme/app")];
-    assert_eq!(app.version_and_usage()?.unwrap().version, "1.0.0");
+    assert_eq!(
+        app.version_and_usage()?.unwrap().version.to_string(),
+        "1.0.0"
+    );
     assert_eq!(solution.len(), 1);
 
     Ok(())
@@ -2009,7 +2018,7 @@ fn solve_backtracks_past_a_default_constraint_that_selects_nothing()
 
 mod index_usages {
     use super::*;
-    use crate::solve::pubgrub::{CandidateError, InternalSolverError, SolverError};
+    use crate::solve::pubgrub::{InternalSolverError, SolverError};
 
     const LIB: &str = "pkg:sysand/acme/lib";
 
@@ -2029,7 +2038,8 @@ mod index_usages {
         }
     }
 
-    /// `lib` 1.0.0, and a 2.0.0 whose own usage fails validation
+    /// `lib` 1.0.0, and a 2.0.0 whose own usage is invalid, so that it
+    /// cannot be read
     fn lib_with_broken_newest() -> MemoryResolver<AcceptAll, InMemoryProject> {
         let good = trivial_memory_project("lib", "1.0.0", vec![]);
         // Not normalized, so not a valid `pkg:sysand` PURL
@@ -2046,6 +2056,7 @@ mod index_usages {
             .unwrap()
             .unwrap()
             .version
+            .to_string()
     }
 
     fn assert_fails_on_broken<R: ResolveRead + Debug + 'static>(
@@ -2057,9 +2068,8 @@ mod index_usages {
         assert_matches!(
             err.inner.as_ref(),
             pubgrub::PubGrubError::ErrorRetrievingDependencies {
-                source: InternalSolverError::InvalidProject {
+                source: InternalSolverError::VersionAndUsageObtain {
                     usage: _,
-                    version: _,
                     source: _
                 },
                 package: _,
@@ -2069,121 +2079,17 @@ mod index_usages {
         );
     }
 
-    /// The error an index usage fails with on `lib_with_broken_newest`
-    fn assert_broken_index_version<R: ResolveRead + Debug + 'static>(
-        result: Result<HashMap<Identifier, R::ProjectStorage>, SolverError<R>>,
-    ) {
-        let Err(err) = result else {
-            panic!("solved");
-        };
-        assert_matches!(err.inner.as_ref(),
-        pubgrub::PubGrubError::ErrorRetrievingDependencies {
-            source: InternalSolverError::BrokenIndexVersion {
-                version: Some(version),
-                source: CandidateError::InvalidProject { version: _, source: _ },
-                usage: _
-            },
-            package: _, version: _
-        } if version == "2.0.0", "{err:?}");
-    }
-
+    /// A candidate that cannot be read fails an index usage, whatever its
+    /// constraint
     #[test]
-    fn broken_version_fails_the_solve() {
-        let err = solve(vec![index_usage("*")], None, lib_with_broken_newest()).unwrap_err();
-        assert_eq!(
-            err.to_string(),
-            "version 2.0.0 offered for index usage `acme/lib` (*) is not a valid project;\n\
-             exclude it with a version constraint, or have the version fixed where it comes from:\n\
-             its publisher can fix or yank it in an index, and a broken copy can be removed from \
-             the local environment"
-        );
-        assert_eq!(
-            std::error::Error::source(&err).map(ToString::to_string),
-            Some("one of its usages is invalid".to_owned())
-        );
-        assert_broken_index_version(Err(err));
-    }
-
-    /// A dependency's index usage of a broken version names the dependency,
-    /// in its version, and that the usage is not the user's to edit
-    #[test]
-    fn broken_version_of_a_dependency_names_the_dependency() {
-        let mid = memory_project(
-            "mid",
-            "1.3.0",
-            vec![InterchangeProjectUsageRaw::Index {
-                publisher: "acme".to_owned(),
-                name: "lib".to_owned(),
-                version_constraint: "*".to_owned(),
-            }],
-        );
-        let mut resolver = lib_with_broken_newest();
-        resolver
-            .projects
-            .insert(Identifier::from_spelling("acme", "mid"), vec![mid]);
-        let root = InterchangeProjectUsage::Index {
-            publisher: crate::model::IndexPublisher::parse("acme".to_owned()).unwrap(),
-            name: crate::model::IndexName::parse("mid".to_owned()).unwrap(),
-            version_constraint: VersionReq::parse("^1").unwrap(),
-        };
-
-        let err = solve(vec![root], None, resolver).unwrap_err();
-
-        assert_eq!(
-            err.to_string(),
-            "version 2.0.0 offered for index usage `acme/lib` (*),\n\
-             which dependency `pkg:sysand/acme/mid` 1.3.0 declares, is not a valid project;\n\
-             the usage is not yours to edit: it has to be fixed by that dependency's \
-             publisher, or the version where it comes from:\n\
-             its publisher can fix or yank it in an index, and a broken copy can be removed from \
-             the local environment"
-        );
-        assert_eq!(
-            std::error::Error::source(&err).map(ToString::to_string),
-            Some("one of its usages is invalid".to_owned())
-        );
-        assert_broken_index_version(Err(err));
-    }
-
-    /// The usages of the projects being locked are read first, so a broken
-    /// version that one of them declares is reported as the user's own, even
-    /// when a dependency declares the same usage (e.g. a workspace member
-    /// that another member uses)
-    #[test]
-    fn broken_version_of_a_requested_usage_is_reported_as_the_users_own() {
-        let mid = memory_project(
-            "mid",
-            "1.3.0",
-            vec![InterchangeProjectUsageRaw::Index {
-                publisher: "acme".to_owned(),
-                name: "lib".to_owned(),
-                version_constraint: "*".to_owned(),
-            }],
-        );
-        let mut resolver = lib_with_broken_newest();
-        resolver
-            .projects
-            .insert(Identifier::from_spelling("acme", "mid"), vec![mid]);
-        let mid_usage = InterchangeProjectUsage::Index {
-            publisher: crate::model::IndexPublisher::parse("acme".to_owned()).unwrap(),
-            name: crate::model::IndexName::parse("mid".to_owned()).unwrap(),
-            version_constraint: VersionReq::parse("^1").unwrap(),
-        };
-
-        let err = solve(vec![mid_usage, index_usage("*")], None, resolver).unwrap_err();
-
-        assert!(
-            err.to_string()
-                .contains("exclude it with a version constraint, or have the version fixed"),
-            "{err}"
-        );
-        assert!(!err.to_string().contains("dependency"), "{err}");
-    }
-
-    #[test]
-    fn broken_version_excluded_by_the_constraint_is_not_looked_at() {
-        let result = solve(vec![index_usage("^1")], None, lib_with_broken_newest());
-        assert_eq!(solved_version(result), "1.0.0");
+    fn unreadable_candidate_fails_an_index_usage() {
+        for constraint in ["*", "^1"] {
+            assert_fails_on_broken(solve(
+                vec![index_usage(constraint)],
+                None,
+                lib_with_broken_newest(),
+            ));
+        }
     }
 
     #[test]
@@ -2205,24 +2111,18 @@ mod index_usages {
         let lenient = root_usage(LIB, None);
         let index = index_usage("*");
         for usages in [vec![lenient.clone(), index.clone()], vec![index, lenient]] {
-            assert_broken_index_version(solve(usages, None, lib_with_broken_newest()));
+            assert_fails_on_broken(solve(usages, None, lib_with_broken_newest()));
         }
     }
 
-    /// A broken version one index usage may skip, since its constraint rules
-    /// it out, still fails another whose constraint does not, in either order
+    /// A usage that may skip an unreadable candidate gets past it, but an
+    /// index usage never does, whichever comes first
     #[test]
-    fn broken_version_skipped_for_one_constraint_fails_another() {
-        let narrow = index_usage("^1");
-        let wide = index_usage("*");
-        for usages in [vec![narrow.clone(), wide.clone()], vec![wide, narrow]] {
-            assert_broken_index_version(solve(usages, None, lib_with_broken_newest()));
-        }
+    fn an_index_usage_fails_on_a_candidate_another_usage_skips() {
         let lenient = root_usage(LIB, None);
         let narrow = index_usage("^1");
         for usages in [vec![lenient.clone(), narrow.clone()], vec![narrow, lenient]] {
-            let result = solve(usages, None, lib_with_broken_newest());
-            assert_eq!(solved_version(result), "1.0.0");
+            assert_fails_on_broken(solve(usages, None, lib_with_broken_newest()));
         }
     }
 

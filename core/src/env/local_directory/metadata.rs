@@ -156,12 +156,6 @@ pub enum AddProjectError {
     ProjectRead(#[from] LocalSrcError),
     #[error("missing project info at `{0}`")]
     MissingInfo(Utf8PathBuf),
-    #[error("invalid project at `{path}`")]
-    InvalidProject {
-        path: Utf8PathBuf,
-        #[source]
-        source: Box<crate::model::InterchangeProjectValidationError>,
-    },
 }
 
 impl EnvMetadata {
@@ -278,13 +272,7 @@ impl EnvMetadata {
         let definition = project
             .get_project()?
             .ok_or_else(|| AddProjectError::MissingInfo(project.root_path().to_owned()))?;
-        let usages =
-            definition
-                .usage_identifiers()
-                .map_err(|source| AddProjectError::InvalidProject {
-                    path: project.root_path().to_owned(),
-                    source: Box::new(source),
-                })?;
+        let usages = definition.usage_identifiers();
         let project = EnvProject {
             publisher: definition.publisher().map(ToOwned::to_owned),
             name: definition.name().to_owned(),
