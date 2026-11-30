@@ -22,8 +22,8 @@ use zip::{self, result::ZipError};
 use crate::{
     manifest::diagnostics::{Diagnostics, Report, Validated, take_logged},
     model::{
-        IndexName, IndexPublisher, InterchangeProjectUsage, InterchangeProjectUsageRaw,
-        PartialManifest, ProjectName, ProjectPublisher,
+        IndexName, IndexPublisher, InterchangeProjectUsage, PartialManifest, ProjectName,
+        ProjectPublisher,
     },
     purl::sysand_purl,
     utils::SP,
@@ -736,46 +736,6 @@ impl Identifier {
         Self(format!("{URN_SYSAND_PREFIX}{enc_pub}/{enc_name}"))
     }
 
-    /// The (possibly not well-formed) identifier of a usage that has *not*
-    /// been validated, e.g. one read straight out of a `.project.json` document.
-    /// Never persist in files! Can only be used for comparison with other
-    /// identifiers.
-    ///
-    /// Returns `None` for a typed usage with an empty `publisher` or `name`,
-    /// which has no well-formed identifier (and which
-    /// [`Self::from_interchange_usage_unchecked`] rejects with a debug
-    /// assertion). Usages of *any* kind can be compared by identity
-    /// without trusting the manifest first.
-    pub fn from_unvalidated_usage(usage: &InterchangeProjectUsageRaw) -> Option<Self> {
-        if usage
-            .typed_publisher_name()
-            .is_some_and(|(publisher, name)| publisher.is_empty() || name.is_empty())
-        {
-            return None;
-        }
-        Some(Self::from_interchange_usage_unchecked(usage))
-    }
-
-    pub fn from_interchange_usage_unchecked(usage: &InterchangeProjectUsageRaw) -> Self {
-        match usage {
-            InterchangeProjectUsageRaw::Resource {
-                resource,
-                version_constraint: _,
-            }
-            | InterchangeProjectUsageRaw::RemoteKpar {
-                kpar_url: resource,
-                publisher: _,
-                name: _,
-            } => Self(resource.clone()),
-            typed => {
-                let (publisher, name) = typed
-                    .typed_publisher_name()
-                    .expect("a non-resource usage is typed");
-                Self::make_identifier_iri(publisher, name)
-            }
-        }
-    }
-
     pub fn from_iri_owned(iri: Iri<String>) -> Self {
         Self(iri.into_string())
     }
@@ -795,30 +755,6 @@ impl Identifier {
     /// Construct `Identifier` from `&str`, assuming it's a valid IRI
     pub fn from_iri_unchecked_str(iri: &str) -> Self {
         Self(iri.to_owned())
-    }
-
-    fn make_identifier_iri(publisher: impl AsRef<str>, name: impl AsRef<str>) -> Self {
-        let publisher = publisher.as_ref();
-        let name = name.as_ref();
-        debug_assert_ne!(publisher, "");
-        debug_assert_ne!(name, "");
-
-        match (
-            ProjectPublisher::parse(publisher.to_owned()),
-            ProjectName::parse(name.to_owned()),
-        ) {
-            (Ok(publisher), Ok(name)) => Self::from_project(&publisher, &name),
-            // Not a valid project spelling (only from an unvalidated usage):
-            // what of it is valid normalized, the rest as it is
-            (publisher, name) => {
-                let publisher = publisher.map_or_else(
-                    |(publisher, _)| publisher,
-                    ProjectPublisher::into_normalized,
-                );
-                let name = name.map_or_else(|(name, _)| name, ProjectName::into_normalized);
-                Self::urn(&publisher, &name)
-            }
-        }
     }
 }
 

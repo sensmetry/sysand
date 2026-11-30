@@ -410,14 +410,6 @@ mod index_usage {
     }
 
     #[test]
-    fn no_identifier_without_publisher() {
-        assert_eq!(
-            Identifier::from_unvalidated_usage(&index("", "My Lib", "^1")),
-            None
-        );
-    }
-
-    #[test]
     fn shares_its_identifier() {
         let usage = index("Acme Labs", "My.Lib", "^1").validate().unwrap();
         let directory = InterchangeProjectUsageRaw::Directory {
@@ -430,13 +422,13 @@ mod index_usage {
         let identifier = Identifier::from(&usage);
         assert_eq!(identifier.as_str(), "pkg:sysand/acme-labs/my.lib");
         assert_eq!(identifier, Identifier::from(&directory));
-        assert_eq!(
-            Some(identifier),
-            Identifier::from_unvalidated_usage(&InterchangeProjectUsageRaw::Resource {
-                resource: "pkg:sysand/acme-labs/my.lib".to_owned(),
-                version_constraint: None,
-            })
-        );
+        let resource = InterchangeProjectUsageRaw::Resource {
+            resource: "pkg:sysand/acme-labs/my.lib".to_owned(),
+            version_constraint: None,
+        }
+        .validate()
+        .unwrap();
+        assert_eq!(identifier, Identifier::from(&resource));
     }
 }
 
