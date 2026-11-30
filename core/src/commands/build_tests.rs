@@ -366,6 +366,25 @@ fn a_json_typed_local_usage_without_a_target_fails() -> Result<(), Box<dyn std::
     Ok(())
 }
 
+/// A `file:` resource names no project, so without the flag it fails the
+/// build, whatever the case of its scheme.
+#[test]
+fn a_file_resource_usage_fails_without_the_flag() -> Result<(), Box<dyn std::error::Error>> {
+    let dir = tempdir()?;
+    std::fs::write(
+        dir.path().join(".project.json"),
+        br#"{"name": "widgets", "publisher": "acme", "version": "1.0.0",
+             "usage": [{"resource": "FILE:///somewhere/dep"}]}"#,
+    )?;
+    std::fs::write(
+        dir.path().join(".meta.json"),
+        br#"{"created": "2001-02-03T04:05:06Z", "index": {}, "checksum": {}}"#,
+    )?;
+    assert_matches!(built(&dir, false), Err(KParBuildError::PathUsage(_)));
+    built(&dir, true)?;
+    Ok(())
+}
+
 /// A json project with a typed local usage builds under
 /// `--allow-path-usage` without reading the target.
 #[test]

@@ -31,7 +31,7 @@ use crate::{
         utils::{FsIoError, ZipArchiveError, pair, wrapfs},
     },
     symbols::{SymbolsError, top_level_symbols},
-    utils::{license_file_stems, sha256_lowercase_hex, to_pretty_json_string},
+    utils::{license_file_stems, scheme::SCHEME_FILE, sha256_lowercase_hex, to_pretty_json_string},
     workspace::model_toml,
 };
 
@@ -395,9 +395,17 @@ fn do_build_kpar_inner<P: AsRef<Utf8Path>, Pr: ProjectRead>(
         source: e,
     })?;
 
-    // A typed path usage names its project, so it is written into the
-    // archive as the target's portable usage.
-    if !allow_path_usage {
+    if allow_path_usage {
+        if let Some(path_usage) = info_valid.usage.iter().find_map(local_path) {
+            log::warn!(
+                "project includes a path usage of `{path_usage}`,\n\
+                which is unlikely to be available on other computers at the same path"
+            );
+        }
+    } else {
+        // A typed path usage names its project, so it is written into the
+        // archive as the target's portable usage. A `file:` resource names
+        // no project, so it has no portable form.
         let root = project.project_root();
         for (validated, raw) in info_valid.usage.iter().zip(info.usage.iter_mut()) {
             match validated {
@@ -424,6 +432,12 @@ fn do_build_kpar_inner<P: AsRef<Utf8Path>, Pr: ProjectRead>(
                     )?;
                 }
                 InterchangeProjectUsage::Resource {
+                    resource,
+                    version_constraint: _,
+                } if resource.scheme() == SCHEME_FILE => {
+                    return Err(KParBuildError::PathUsage(resource.to_string()));
+                }
+                InterchangeProjectUsage::Resource {
                     resource: _,
                     version_constraint: _,
                 }
@@ -445,46 +459,6 @@ fn do_build_kpar_inner<P: AsRef<Utf8Path>, Pr: ProjectRead>(
     // standard-library KPAR matches the published one.
     if manifest.is_some_and(|manifest| manifest.stdlib.is_some()) {
         info.publisher = None;
-    }
-
-    if let Some(path_usage) = info.usage.iter().find_map(|x| {
-        match x {
-            InterchangeProjectUsageRaw::Resource {
-                resource,
-                version_constraint: _,
-            } => is_file_url(resource).then_some(resource),
-            InterchangeProjectUsageRaw::Directory {
-                dir,
-                publisher: _,
-                name: _,
-            } => Some(dir),
-            InterchangeProjectUsageRaw::KparPath {
-                kpar_path,
-                publisher: _,
-                name: _,
-            } => Some(kpar_path),
-            // Portable: resolved by identity or an `http(s)` URL wherever the
-            // KPAR is used
-            InterchangeProjectUsageRaw::RemoteKpar {
-                kpar_url: _,
-                publisher: _,
-                name: _,
-            }
-            | InterchangeProjectUsageRaw::Index {
-                publisher: _,
-                name: _,
-                version_constraint: _,
-            } => None,
-        }
-    }) {
-        if allow_path_usage {
-            log::warn!(
-                "project includes a path usage of `{path_usage}`,\n\
-                which is unlikely to be available on other computers at the same path"
-            );
-        } else {
-            return Err(KParBuildError::PathUsage(path_usage.clone()));
-        }
     }
 
     let archive_file = wrapfs::File::create(&path)?;
@@ -991,10 +965,37 @@ fn canonical_or(path: Utf8PathBuf) -> Utf8PathBuf {
     wrapfs::canonicalize(&path).unwrap_or(path)
 }
 
-/// Whether `url` has the `file:` scheme, matched case-insensitively.
-fn is_file_url(url: &str) -> bool {
-    url.get(..5)
-        .is_some_and(|scheme| scheme.eq_ignore_ascii_case("file:"))
+/// The local path a usage names: a `file:` resource, a `dir` or a
+/// `kpar-path`.
+fn local_path(usage: &InterchangeProjectUsage) -> Option<&str> {
+    match usage {
+        InterchangeProjectUsage::Resource {
+            resource,
+            version_constraint: _,
+        } => (resource.scheme() == SCHEME_FILE).then_some(resource.as_str()),
+        InterchangeProjectUsage::Directory {
+            dir,
+            publisher: _,
+            name: _,
+        } => Some(dir.as_str()),
+        InterchangeProjectUsage::KparPath {
+            kpar_path,
+            publisher: _,
+            name: _,
+        } => Some(kpar_path.as_str()),
+        // Portable: resolved by identity or an `http(s)` URL wherever the
+        // KPAR is used
+        InterchangeProjectUsage::RemoteKpar {
+            kpar_url: _,
+            publisher: _,
+            name: _,
+        }
+        | InterchangeProjectUsage::Index {
+            publisher: _,
+            name: _,
+            version_constraint: _,
+        } => None,
+    }
 }
 
 /// A member directory as the workspace names it.
