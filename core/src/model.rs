@@ -1342,21 +1342,6 @@ impl<
             usage: vec![],
         }
     }
-
-    /// Remove and return all usages matching `usage`.
-    pub fn pop_usage(
-        &mut self,
-        usage: &UsageRef<'_>,
-    ) -> Vec<InterchangeProjectUsageG<Iri, VersionReq, Path, Publisher, Name, IdxPublisher, IdxName>>
-    where
-        Iri: AsRef<str>,
-        Publisher: AsRef<str>,
-        Name: AsRef<str>,
-        IdxPublisher: AsRef<str>,
-        IdxName: AsRef<str>,
-    {
-        self.usage.extract_if(.., |u| usage.matches(u)).collect()
-    }
 }
 
 impl InterchangeProjectInfoRaw {

@@ -67,23 +67,6 @@ where
     }
 }
 
-pub trait ToUnixPathBuf {
-    fn to_unix_path_buf(&self) -> Utf8UnixPathBuf;
-}
-
-impl<P> ToUnixPathBuf for P
-where
-    P: AsRef<Utf8Path>,
-{
-    fn to_unix_path_buf(&self) -> Utf8UnixPathBuf {
-        let mut unix_path = Utf8UnixPathBuf::new();
-        for component in self.as_ref().components() {
-            unix_path.push(component.as_str());
-        }
-        unix_path
-    }
-}
-
 pub fn serialize_unix_path<S>(path: &Utf8UnixPathBuf, s: S) -> Result<S::Ok, S::Error>
 where
     S: serde::Serializer,

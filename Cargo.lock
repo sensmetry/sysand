@@ -3981,7 +3981,6 @@ dependencies = [
  "log",
  "regex",
  "semver",
- "serde",
  "serde_json",
  "sysand-core",
  "thiserror",

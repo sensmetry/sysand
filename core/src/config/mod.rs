@@ -222,12 +222,6 @@ impl Index {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Copy)]
-pub enum AuthSource {
-    EnvVar,
-    Keyring,
-}
-
 #[cfg(test)]
 #[path = "./mod_tests.rs"]
 mod tests;

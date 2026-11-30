@@ -259,22 +259,6 @@ impl LocalSrcProject {
 }
 
 impl LocalSrcProject {
-    /// The json documents as the files hold them.
-    pub fn read_json_documents(&self) -> Result<JsonMaps, LocalSrcError> {
-        let read = |file: &'static str| -> Result<_, LocalSrcError> {
-            let path = self.project_path.join(file);
-            let text = wrapfs::read_to_string(&path)?;
-            Ok(serde_json::from_str(&text)
-                .map_err(|e| ProjectDeserializationError::new(&path, e))?)
-        };
-        Ok(JsonMaps::new(
-            read(PROJECT_JSON_FILE)?,
-            read(META_JSON_FILE)?,
-        ))
-    }
-}
-
-impl LocalSrcProject {
     /// Read `model.toml`: the member's manifest as its workspace resolved
     /// it, or the file resolved standalone.
     fn read_model_toml(&self) -> Result<ResolvedProject, LocalSrcError> {

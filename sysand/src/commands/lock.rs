@@ -15,12 +15,10 @@ use sysand_core::{
     context::ProjectContext,
     env::local_directory::LocalDirectoryEnvironment,
     lock::{Lock, Lockfile, LockfileError},
-    project::{
-        any::AnyProject, memory::InMemoryProject, reference::ProjectReference, utils::Identifier,
-    },
+    project::{any::OverrideResolver, memory::InMemoryProject, utils::Identifier},
     resolve::{
         ResolveRead,
-        memory::{AcceptAll, AcceptResource, MemoryResolver},
+        memory::{AcceptAll, MemoryResolver},
         priority::PriorityResolver,
         standard::{StandardResolver, standard_resolver},
     },
@@ -31,10 +29,7 @@ use sysand_core::{
 /// projects, then the standard file/env/index stack. Named so the language
 /// bindings can match its errors.
 pub type CliResolver<Policy> = PriorityResolver<
-    PriorityResolver<
-        MemoryResolver<AcceptResource, ProjectReference<AnyProject<Policy>>>,
-        MemoryResolver<AcceptAll, InMemoryProject>,
-    >,
+    PriorityResolver<OverrideResolver<Policy>, MemoryResolver<AcceptAll, InMemoryProject>>,
     StandardResolver<Policy>,
 >;
 

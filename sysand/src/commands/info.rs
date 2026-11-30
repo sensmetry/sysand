@@ -18,13 +18,17 @@ use sysand_core::{
         InterchangeProjectUsageRaw,
     },
     project::{
-        ProjectDefinition, ProjectRead, any::OverrideProject, local_kpar::KparInnerPath,
-        local_src::LocalSrcProject, symbol_index, utils::Identifier,
+        ProjectDefinition, ProjectRead,
+        any::{OverrideProject, OverrideResolver},
+        local_kpar::KparInnerPath,
+        local_src::LocalSrcProject,
+        symbol_index,
+        utils::Identifier,
     },
     resolve::{
         ResolutionInfo,
         file::FileResolverProject,
-        memory::{AcceptResource, MemoryResolver},
+        memory::MemoryResolver,
         priority::PriorityResolver,
         standard::{StandardResolver, standard_resolver},
     },
@@ -285,10 +289,7 @@ pub fn usage_resolver<Policy: HTTPAuthentication>(
     runtime: Arc<tokio::runtime::Runtime>,
     auth_policy: Arc<Policy>,
     cancellation: CancellationToken,
-) -> PriorityResolver<
-    MemoryResolver<AcceptResource, OverrideProject<Policy>>,
-    StandardResolver<Policy>,
-> {
+) -> PriorityResolver<OverrideResolver<Policy>, StandardResolver<Policy>> {
     PriorityResolver::new(
         MemoryResolver::resources_only(overrides),
         standard_resolver(

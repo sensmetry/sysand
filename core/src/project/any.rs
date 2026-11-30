@@ -11,7 +11,6 @@ use crate::{
     auth::HTTPAuthentication,
     config::OverrideSource,
     context::ProjectContext,
-    env::memory::MemoryStorageEnvironment,
     lock::Source,
     project::{
         AsSyncProjectTokio, ProjectRead, ProjectReadAsync as _,
@@ -126,7 +125,5 @@ impl<Policy: HTTPAuthentication> AnyProject<Policy> {
 }
 
 pub type OverrideProject<Policy> = ProjectReference<AnyProject<Policy>>;
-
-pub type OverrideEnvironment<Policy> = MemoryStorageEnvironment<OverrideProject<Policy>>;
 
 pub type OverrideResolver<Policy> = MemoryResolver<AcceptResource, OverrideProject<Policy>>;

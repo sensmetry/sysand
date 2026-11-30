@@ -36,24 +36,6 @@ pub fn empty_environment_local_storage<S: AsRef<str>, P: AsRef<Utf8UnixPath>>(
     Ok(result)
 }
 
-pub fn open_environment_local_storage<S: AsRef<str>, P: AsRef<Utf8UnixPath>>(
-    prefix: S,
-    root_path: P,
-) -> Result<LocalBrowserStorageEnvironment, Error> {
-    let result = LocalBrowserStorageEnvironment {
-        root_path: root_path.as_ref().to_path_buf(),
-        vfs: local_storage_utils::get_local_browser_storage(prefix.as_ref())?,
-    };
-
-    if !result.vfs.exists(result.entries_path())? {
-        return Err(Error::InvalidEnvironment(
-            "missing `entries.txt`".to_owned(),
-        ));
-    }
-
-    Ok(result)
-}
-
 const ENTRIES_PATH: &str = "entries.txt";
 const VERSIONS_PATH: &str = "versions.txt";
 

@@ -79,15 +79,6 @@ pub enum LoadError {
     Invalid(Box<LoadFailure>),
 }
 
-/// Why a member's `model.toml` could not be read again.
-#[derive(Debug, Error)]
-pub enum ReadMemberError {
-    #[error(transparent)]
-    Io(#[from] Box<FsIoError>),
-    #[error(transparent)]
-    Invalid(#[from] ProjectDeserializationError),
-}
-
 /// One member of a workspace.
 #[derive(Debug, Clone)]
 pub struct Member {

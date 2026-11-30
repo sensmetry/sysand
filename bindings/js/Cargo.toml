@@ -24,7 +24,6 @@ web-sys = { version = "0.3.91", default-features = false, optional = true, featu
   "Window",
   "Storage"
 ] }
-serde.workspace = true
 console_log = { version = "1.0.0", default-features = false }
 log.workspace = true
 typed-path.workspace = true

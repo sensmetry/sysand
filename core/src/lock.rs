@@ -27,7 +27,6 @@ use typed_path::Utf8UnixPathBuf;
 use crate::{
     commands::lock::DEFAULT_LOCKFILE_NAME,
     config::OverrideSource,
-    env::ReadEnvironment,
     format_migrate::{self, IdentifiedEntry, Migration},
     model::InterchangeProjectUsage,
     project::{
@@ -245,11 +244,6 @@ pub enum ValidationError {
         source: fluent_uri::ParseError,
     },
 }
-
-pub type ProjectResolution<Env> = (
-    Project,
-    Option<<Env as ReadEnvironment>::InterchangeProjectRead>,
-);
 
 /// Result of [`Lock::remove_usage`]
 #[derive(Debug, PartialEq, Eq)]
