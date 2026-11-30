@@ -42,7 +42,7 @@ pub struct StandardResolver<Policy: HTTPAuthentication>(StandardResolverInner<Po
 
 impl<Policy: HTTPAuthentication> fmt::Debug for StandardResolver<Policy> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_tuple("CliResolver").field(&self.0).finish()
+        f.debug_tuple("StandardResolver").field(&self.0).finish()
     }
 }
 
