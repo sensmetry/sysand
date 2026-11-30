@@ -4,6 +4,7 @@
 use std::collections::HashMap;
 
 use crate::{
+    model::SpecKind,
     project::{memory::InMemoryProject, utils::Identifier},
     utils::ProvidedProjects,
 };
@@ -48,6 +49,21 @@ const SEMANTIC_LIBRARY_INFO_20250201: &str =
     include_str!("stdlib_assets/20250201/semantic-library.project.json");
 const SEMANTIC_LIBRARY_META_20250201: &str =
     include_str!("stdlib_assets/20250201/semantic-library.meta.json");
+
+/// The stems of the KerML standard libraries OMG publishes.
+const KERML_STD_LIB_STEMS: [&str; 3] =
+    ["Semantic-Library", "Data-Type-Library", "Function-Library"];
+
+/// The stems of the SysML standard libraries OMG publishes.
+const SYSML_STD_LIB_STEMS: [&str; 7] = [
+    "Systems-Library",
+    "Analysis-Domain-Library",
+    "Cause-and-Effect-Domain-Library",
+    "Geometry-Domain-Library",
+    "Metadata-Domain-Library",
+    "Quantities-and-Units-Domain-Library",
+    "Requirement-Derivation-Domain-Library",
+];
 
 /// The releases this Sysand embeds: IRI, `.project.json` and `.meta.json`.
 const STD_LIB_ASSETS_20250201: [(&str, &str, &str); 10] = [
@@ -156,3 +172,17 @@ pub fn std_lib_name(iri: &str) -> Option<&'static str> {
     // out a `&'static str` is sound and saves a clone.
     NAMES.get(iri).map(String::as_str)
 }
+
+/// Whether OMG publishes a standard library with `stem` for `spec`, in
+/// any release.
+pub fn is_known_std_lib(spec: SpecKind, stem: &str) -> bool {
+    let stems: &[&str] = match spec {
+        SpecKind::KerMl => &KERML_STD_LIB_STEMS,
+        SpecKind::SysMl => &SYSML_STD_LIB_STEMS,
+    };
+    stems.contains(&stem)
+}
+
+#[cfg(test)]
+#[path = "./stdlib_tests.rs"]
+mod tests;

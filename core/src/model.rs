@@ -362,7 +362,7 @@ pub const LICENSE_EXPRESSION_HELP: &str = "\
     for the syntax and https://spdx.org/licenses/ for the list of license identifiers;\n\
     for custom licenses, use `LicenseRef-My-custom-license`";
 
-/// Whether an IRI is an OMG standard-library KPAR IRI.
+/// An OMG standard-library KPAR IRI, split into its segments.
 ///
 /// The standard libraries are published at
 /// `https://www.omg.org/spec/<KerML|SysML>/<date>/<stem>.kpar`.
@@ -376,25 +376,48 @@ pub const LICENSE_EXPRESSION_HELP: &str = "\
 /// The `sysand.com` spec family is not matched: those IRIs name a
 /// *metamodel*, never a library.
 ///
+/// This is a shape rule: the date need not be a valid
+/// [`MetamodelRelease`], and the stem need not name a library OMG
+/// publishes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct OmgStdlibIri<'a> {
+    pub spec: SpecKind,
+    /// The eight-digit date segment.
+    pub date: &'a str,
+    /// The file name without `.kpar`. It is not always the library's
+    /// declared name; for the name see [`crate::stdlib::std_lib_name`].
+    pub stem: &'a str,
+}
+
+impl<'a> OmgStdlibIri<'a> {
+    /// `iri` split into its segments, or `None` if it is not an OMG
+    /// standard-library KPAR IRI.
+    pub fn parse(iri: &'a str) -> Option<Self> {
+        let (spec, rest) = if let Some(rest) = iri.strip_prefix(KERML_SPEC_PREFIX) {
+            (SpecKind::KerMl, rest)
+        } else {
+            (SpecKind::SysMl, iri.strip_prefix(SYSML_SPEC_PREFIX)?)
+        };
+        let (date, file) = rest.split_once('/')?;
+        (date.len() == 8 && date.bytes().all(|b| b.is_ascii_digit())).then_some(())?;
+        let stem = file.strip_suffix(".kpar")?;
+        (!stem.is_empty() && !stem.contains('/')).then_some(Self { spec, date, stem })
+    }
+}
+
+/// Whether an IRI is an OMG standard-library KPAR IRI, as
+/// [`OmgStdlibIri::parse`] decides.
+///
 /// This is a shape rule: it does not tell whether this Sysand embeds a
 /// release at the IRI.
 pub fn is_omg_stdlib_iri(iri: &str) -> bool {
-    omg_stdlib_stem(iri).is_some()
+    OmgStdlibIri::parse(iri).is_some()
 }
 
 /// The `<stem>` of an OMG standard-library KPAR IRI, or `None` if the
-/// IRI is not one. See [`is_omg_stdlib_iri`] for the shape.
-///
-/// The stem is not always the library's declared name; for the name see
-/// [`crate::stdlib::std_lib_name`].
+/// IRI is not one. See [`OmgStdlibIri`] for the shape.
 pub fn omg_stdlib_stem(iri: &str) -> Option<&str> {
-    let rest = iri
-        .strip_prefix(KERML_SPEC_PREFIX)
-        .or_else(|| iri.strip_prefix(SYSML_SPEC_PREFIX))?;
-    let (date, file) = rest.split_once('/')?;
-    (date.len() == 8 && date.bytes().all(|b| b.is_ascii_digit())).then_some(())?;
-    let stem = file.strip_suffix(".kpar")?;
-    (!stem.is_empty() && !stem.contains('/')).then_some(stem)
+    OmgStdlibIri::parse(iri).map(|parsed| parsed.stem)
 }
 
 /// A dependency on another interchange project. In the dependency solver,

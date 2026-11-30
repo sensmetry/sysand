@@ -33,7 +33,7 @@ use crate::{
     model::{
         IndexName, IndexPublisher, InterchangeProjectChecksum, InterchangeProjectUsageRaw,
         KERML_SPEC_PREFIX, KerMlChecksumAlg, META_JSON_FILE, Metamodel, MetamodelRelease,
-        PROJECT_JSON_FILE, SYSML_SPEC_PREFIX, SpecKind,
+        OmgStdlibIri, PROJECT_JSON_FILE, SYSML_SPEC_PREFIX, SpecKind,
     },
     project::{
         ProjectDefinition, ProjectRead as _,
@@ -42,6 +42,7 @@ use crate::{
     },
     purl::{SysandPurlError, parse_sysand_purl},
     redact::{HttpError, RedactedUrl, ResponseUrl},
+    stdlib::is_known_std_lib,
     symbols::{Language, SymbolsError, top_level_symbols},
     utils::{license_file_stems, sha256_lowercase_hex},
 };
@@ -1641,22 +1642,6 @@ fn error_body_to_string(body_bytes: &[u8]) -> String {
         .map_or_else(|_| trimmed.to_owned(), |error| error.error)
 }
 
-const KERML_STD_LIB_SUFFIXES: [&str; 3] = [
-    "/Semantic-Library.kpar",
-    "/Data-Type-Library.kpar",
-    "/Function-Library.kpar",
-];
-
-const SYSML_STD_LIB_SUFFIXES: [&str; 7] = [
-    "/Systems-Library.kpar",
-    "/Analysis-Domain-Library.kpar",
-    "/Cause-and-Effect-Domain-Library.kpar",
-    "/Geometry-Domain-Library.kpar",
-    "/Metadata-Domain-Library.kpar",
-    "/Quantities-and-Units-Domain-Library.kpar",
-    "/Requirement-Derivation-Domain-Library.kpar",
-];
-
 /// Checks that a usage is allowed for a project in index. Does not
 /// duplicate checks performed by `InterchangeProjectUsage::validate()`.
 ///
@@ -1664,9 +1649,7 @@ const SYSML_STD_LIB_SUFFIXES: [&str; 7] = [
 /// index usage and a remote KPAR usage are always allowed.
 // TODO: be case insensitive
 fn check_usage(usage: &InterchangeProjectUsageRaw) -> Result<(), PublishError> {
-    if check_std_libs(usage, &SYSML_STD_LIB_SUFFIXES, SYSML_SPEC_PREFIX)?
-        || check_std_libs(usage, &KERML_STD_LIB_SUFFIXES, KERML_SPEC_PREFIX)?
-    {
+    if check_std_lib(usage)? {
         return Ok(());
     }
 
@@ -1711,13 +1694,10 @@ fn check_usage(usage: &InterchangeProjectUsageRaw) -> Result<(), PublishError> {
     }
 }
 
-/// `Ok(true)`: matched. `Ok(false)`: not matched. `Err`: matched, but
-/// incorrect.
-fn check_std_libs(
-    usage: &InterchangeProjectUsageRaw,
-    lib_names: &[&str],
-    prefix: &str,
-) -> Result<bool, PublishError> {
+/// `Ok(true)`: a known OMG standard library at a valid release.
+/// `Ok(false)`: not under an OMG specification prefix. `Err`: under one,
+/// but not such a library.
+fn check_std_lib(usage: &InterchangeProjectUsageRaw) -> Result<bool, PublishError> {
     let resource = match usage {
         InterchangeProjectUsageRaw::Resource {
             resource,
@@ -1744,28 +1724,26 @@ fn check_std_libs(
             version_constraint: _,
         } => return Ok(false),
     };
-    if let Some(stripped) = resource.strip_prefix(prefix) {
-        for s in lib_names {
-            if let Some(metamodel_version) = stripped.strip_suffix(s) {
-                if MetamodelRelease::parse(metamodel_version).is_some() {
-                    // A version constraint on a standard-library
-                    // usage is allowed: the release date in the IRI
-                    // and the version in the manifest are different
-                    // things, and both are kept.
-                    return Ok(true);
-                } else {
-                    return Err(PublishError::InvalidStdLibVersion {
-                        name: resource.as_str().into(),
-                        std_version: metamodel_version.into(),
-                    });
-                }
-            }
-        }
+    if !resource.starts_with(SYSML_SPEC_PREFIX) && !resource.starts_with(KERML_SPEC_PREFIX) {
+        return Ok(false);
+    }
+    let Some(std_lib) =
+        OmgStdlibIri::parse(resource).filter(|parsed| is_known_std_lib(parsed.spec, parsed.stem))
+    else {
         return Err(PublishError::UnknownStdLib {
             name: resource.as_str().into(),
         });
+    };
+    // A version constraint on a standard-library usage is allowed: the
+    // release date in the IRI and the version in the manifest are
+    // different things, and both are kept.
+    if MetamodelRelease::parse(std_lib.date).is_none() {
+        return Err(PublishError::InvalidStdLibVersion {
+            name: resource.as_str().into(),
+            std_version: std_lib.date.into(),
+        });
     }
-    Ok(false)
+    Ok(true)
 }
 
 #[cfg(test)]

@@ -805,7 +805,7 @@ fn check_usage_rejects_an_unknown_std_lib_with_a_constraint() {
 #[test]
 fn check_usage_rejects_an_invalid_std_lib_version_with_a_constraint() {
     let err = check_usage(&usage_with_vc(
-        "https://www.omg.org/spec/SysML/nonsense/Systems-Library.kpar",
+        "https://www.omg.org/spec/SysML/20251399/Systems-Library.kpar",
         "^1.0.0",
     ))
     .unwrap_err();
@@ -826,9 +826,9 @@ fn check_usage_rejects_a_plain_url_with_a_constraint() {
 
 #[test]
 fn check_usage_rejects_invalid_std_lib_version() {
-    // Valid SysML prefix + known suffix, but invalid date portion.
+    // Known library at an eight-digit date that is not a release (month 13).
     let err = check_usage(&usage(
-        "https://www.omg.org/spec/SysML/baddate/Systems-Library.kpar",
+        "https://www.omg.org/spec/SysML/20251399/Systems-Library.kpar",
     ))
     .unwrap_err();
     assert_matches!(
@@ -838,6 +838,24 @@ fn check_usage_rejects_invalid_std_lib_version() {
             std_version: _
         }
     );
+}
+
+#[test]
+fn check_usage_rejects_a_non_date_std_lib_segment_as_unknown() {
+    let err = check_usage(&usage(
+        "https://www.omg.org/spec/SysML/baddate/Systems-Library.kpar",
+    ))
+    .unwrap_err();
+    assert_matches!(err, PublishError::UnknownStdLib { name: _ });
+}
+
+#[test]
+fn check_usage_rejects_a_std_lib_under_the_other_spec() {
+    let err = check_usage(&usage(
+        "https://www.omg.org/spec/KerML/20250201/Systems-Library.kpar",
+    ))
+    .unwrap_err();
+    assert_matches!(err, PublishError::UnknownStdLib { name: _ });
 }
 
 #[test]

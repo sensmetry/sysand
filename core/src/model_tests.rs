@@ -14,8 +14,9 @@ use crate::{
         InterchangeProjectInfoPartial, InterchangeProjectInfoRaw,
         InterchangeProjectMetadataPartial, InterchangeProjectMetadataRaw,
         InterchangeProjectValidationError, KERML_SPEC_PREFIX, KnownMetamodel, Metamodel,
-        MetamodelFamily, MetamodelParseError, MetamodelRelease, PROJECT_FIELD_MAX_LEN, ProjectName,
-        ProjectPublisher, SYSML_SPEC_PREFIX, SpecKind, project_hash_hex,
+        MetamodelFamily, MetamodelParseError, MetamodelRelease, OmgStdlibIri,
+        PROJECT_FIELD_MAX_LEN, ProjectName, ProjectPublisher, SYSML_SPEC_PREFIX, SpecKind,
+        project_hash_hex,
     },
     utils::lowercase_hex,
 };
@@ -1700,5 +1701,36 @@ fn a_local_usage_path_follows_the_manifest_rule() {
         kpar("../vendor/lib.kpar"),
     ] {
         raw.validate().expect("a normal relative path");
+    }
+}
+
+#[test]
+fn omg_stdlib_iri_splits_into_spec_date_and_stem() {
+    assert_eq!(
+        OmgStdlibIri::parse("https://www.omg.org/spec/KerML/20250201/Semantic-Library.kpar"),
+        Some(OmgStdlibIri {
+            spec: SpecKind::KerMl,
+            date: "20250201",
+            stem: "Semantic-Library",
+        })
+    );
+    assert_eq!(
+        OmgStdlibIri::parse("https://www.omg.org/spec/SysML/20250201/Systems-Library.kpar")
+            .map(|parsed| parsed.spec),
+        Some(SpecKind::SysMl)
+    );
+}
+
+#[test]
+fn omg_stdlib_iri_refuses_other_shapes() {
+    for iri in [
+        "https://www.omg.org/spec/SysML/baddate/Systems-Library.kpar",
+        "https://www.omg.org/spec/SysML/2025020/Systems-Library.kpar",
+        "https://www.omg.org/spec/SysML/20250201/a/Systems-Library.kpar",
+        "https://www.omg.org/spec/SysML/20250201/.kpar",
+        "https://www.omg.org/spec/SysML/20250201/Systems-Library.kpar?x",
+        "https://example.com/spec/SysML/20250201/Systems-Library.kpar",
+    ] {
+        assert_eq!(OmgStdlibIri::parse(iri), None, "`{iri}`");
     }
 }
