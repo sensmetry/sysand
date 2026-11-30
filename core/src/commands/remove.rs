@@ -3,7 +3,7 @@
 
 use thiserror::Error;
 
-use crate::model::{InterchangeProjectUsageRaw, InterchangeProjectValidationError};
+use crate::model::{InterchangeProjectUsage, InterchangeProjectValidationError};
 #[cfg(feature = "filesystem")]
 use crate::{
     context::ManifestEdit,
@@ -34,7 +34,7 @@ pub enum RemoveError<ProjectError> {
         identifier: String,
         kind: &'static str,
         /// The declared usage
-        usage: Box<InterchangeProjectUsageRaw>,
+        usage: Box<InterchangeProjectUsage>,
     },
     /// No usage has the given spelling, but one of the same project is
     /// spelled differently
@@ -48,7 +48,7 @@ pub enum RemoveError<ProjectError> {
 pub(crate) fn remove_toml<E>(
     document: &mut toml_edit::DocumentMut,
     usage: &UsageRef<'_>,
-) -> Result<Vec<InterchangeProjectUsageRaw>, RemoveError<E>> {
+) -> Result<Vec<InterchangeProjectUsage>, RemoveError<E>> {
     use crate::manifest::{
         common::{NormalizedIdentity, normalized_identity},
         edit,
@@ -97,7 +97,7 @@ impl<'a> RemoveUsage<'a> {
 
 #[cfg(feature = "filesystem")]
 impl ManifestEdit for RemoveUsage<'_> {
-    type Output = Vec<InterchangeProjectUsageRaw>;
+    type Output = Vec<InterchangeProjectUsage>;
     type Error = RemoveError<LocalSrcError>;
 
     fn json_documents(&self) -> JsonDocuments {
@@ -126,8 +126,8 @@ impl ManifestEdit for RemoveUsage<'_> {
 pub(crate) fn remove_json<E>(
     definition: &mut JsonEdit,
     usage: &UsageRef<'_>,
-) -> Result<Vec<InterchangeProjectUsageRaw>, RemoveError<E>> {
-    let usages = &definition.info().usage;
+) -> Result<Vec<InterchangeProjectUsage>, RemoveError<E>> {
+    let usages = &definition.validated_info().usage;
     let matching: Vec<usize> = (0..usages.len())
         .filter(|index| usage.matches(&usages[*index]))
         .collect();
@@ -145,11 +145,10 @@ pub(crate) fn remove_json<E>(
         // The same project may be declared as a typed usage, which has the
         // same `Identifier` but is not a resource usage.
         UsageRef::Resource(iri) => {
-            if let Some(usage) = usages.iter().find(|usage| {
-                usage.is_typed()
-                    && Identifier::from_unvalidated_usage(usage)
-                        .is_some_and(|id| id.as_str() == iri.as_str())
-            }) {
+            if let Some(usage) = usages
+                .iter()
+                .find(|usage| usage.is_typed() && Identifier::from(*usage).as_str() == iri.as_str())
+            {
                 return Err(RemoveError::UsageIsTyped {
                     identifier: iri.to_string(),
                     kind: usage.kind_with_article(),
@@ -166,25 +165,36 @@ pub(crate) fn remove_json<E>(
         // not found
         UsageRef::Typed(publisher, name) => {
             let identifier = Identifier::from_project(publisher, name);
-            if let Some(
-                InterchangeProjectUsageRaw::Directory {
-                    publisher: p,
-                    name: n,
-                    dir: _,
-                }
-                | InterchangeProjectUsageRaw::KparPath {
-                    publisher: p,
-                    name: n,
-                    kpar_path: _,
-                }
-                | InterchangeProjectUsageRaw::Index {
-                    publisher: p,
-                    name: n,
-                    version_constraint: _,
-                },
-            ) = usages.iter().find(|usage| {
-                Identifier::from_unvalidated_usage(usage).is_some_and(|id| id == identifier)
-            }) {
+            let existing = usages
+                .iter()
+                .find(|usage| Identifier::from(*usage) == identifier)
+                .and_then(|usage| match usage {
+                    InterchangeProjectUsage::Directory {
+                        publisher: p,
+                        name: n,
+                        dir: _,
+                    }
+                    | InterchangeProjectUsage::KparPath {
+                        publisher: p,
+                        name: n,
+                        kpar_path: _,
+                    } => Some((p.as_str(), n.as_str())),
+                    InterchangeProjectUsage::Index {
+                        publisher: p,
+                        name: n,
+                        version_constraint: _,
+                    } => Some((p.as_str(), n.as_str())),
+                    InterchangeProjectUsage::Resource {
+                        resource: _,
+                        version_constraint: _,
+                    }
+                    | InterchangeProjectUsage::RemoteKpar {
+                        kpar_url: _,
+                        publisher: _,
+                        name: _,
+                    } => None,
+                });
+            if let Some((p, n)) = existing {
                 return Err(RemoveError::UsageSpelledDifferently {
                     requested: format!("{publisher}/{name}"),
                     existing: format!("{p}/{n}"),
@@ -202,7 +212,7 @@ pub(crate) fn remove_json<E>(
 pub(crate) fn remove_in_memory(
     project: &mut InMemoryProject,
     usage: UsageRef<'_>,
-) -> Result<Vec<InterchangeProjectUsageRaw>, RemoveError<std::convert::Infallible>> {
+) -> Result<Vec<InterchangeProjectUsage>, RemoveError<std::convert::Infallible>> {
     edit_in_memory(
         project,
         |document, _| remove_toml(document, &usage),

@@ -6,7 +6,6 @@ use std::sync::Arc;
 use anyhow::{Result, anyhow};
 use camino::Utf8PathBuf;
 
-use fluent_uri::Iri;
 use reqwest_middleware::ClientWithMiddleware;
 use sysand_core::{
     auth::HTTPAuthentication,
@@ -18,7 +17,7 @@ use sysand_core::{
     context::{EditError, ManifestStep, ProjectContext},
     env::utils::ErrorBound,
     lock::{Lockfile, RemoveUsageOutcome},
-    model::{InterchangeProjectUsageRaw, UsageRef},
+    model::{InterchangeProjectUsage, UsageRef},
     project::{ProjectDefinition, utils::Identifier},
     remove::{RemoveError, RemoveUsage},
     utils::ProvidedProjects,
@@ -83,10 +82,7 @@ pub fn command_remove<Policy: HTTPAuthentication>(
     // Identifiers must be derived from the removed usages, not from `usage`,
     // since a typed usage can be matched by a spelling that yields a
     // different identifier than the declared one
-    let removed_identifiers: Vec<_> = removed
-        .iter()
-        .filter_map(Identifier::from_unvalidated_usage)
-        .collect();
+    let removed_identifiers: Vec<_> = removed.iter().map(Identifier::from).collect();
     if !no_lock {
         lock_sync(
             ctx,
@@ -108,18 +104,17 @@ pub fn command_remove<Policy: HTTPAuthentication>(
     // aliases for index projects
     if let Some(path) = config_path {
         for usage in &removed {
-            if let InterchangeProjectUsageRaw::Resource {
+            if let InterchangeProjectUsage::Resource {
                 resource,
                 version_constraint: _,
             }
-            | InterchangeProjectUsageRaw::RemoteKpar {
+            | InterchangeProjectUsage::RemoteKpar {
                 kpar_url: resource,
                 publisher: _,
                 name: _,
             } = usage
-                && let Ok(iri) = Iri::parse(resource.as_str())
             {
-                remove_project_source_from_config(&path, iri)?;
+                remove_project_source_from_config(&path, resource.borrow())?;
             }
         }
     }
@@ -232,12 +227,12 @@ fn lock_sync<Policy: HTTPAuthentication>(
     Ok(())
 }
 
-fn print_removed(usages: &[InterchangeProjectUsageRaw]) {
+fn print_removed(usages: &[InterchangeProjectUsage]) {
     let removed = "Removed";
     let header = sysand_core::style::get_style_config().header;
     for usage in usages {
         match usage {
-            InterchangeProjectUsageRaw::Resource {
+            InterchangeProjectUsage::Resource {
                 resource,
                 version_constraint,
             } => match version_constraint {
@@ -250,19 +245,19 @@ fn print_removed(usages: &[InterchangeProjectUsageRaw]) {
                     log::info!("{header}{removed:>12}{header:#} `{resource}`");
                 }
             },
-            InterchangeProjectUsageRaw::Directory {
+            InterchangeProjectUsage::Directory {
                 dir: path,
                 publisher,
                 name,
             }
-            | InterchangeProjectUsageRaw::KparPath {
+            | InterchangeProjectUsage::KparPath {
                 kpar_path: path,
                 publisher,
                 name,
             } => {
                 log::info!("{header}{removed:>12}{header:#} `{publisher}/{name}` (path `{path}`)");
             }
-            InterchangeProjectUsageRaw::RemoteKpar {
+            InterchangeProjectUsage::RemoteKpar {
                 kpar_url,
                 publisher,
                 name,
@@ -274,7 +269,7 @@ fn print_removed(usages: &[InterchangeProjectUsageRaw]) {
                     log::info!("{header}{removed:>12}{header:#} `{name}` (KPAR URL `{kpar_url}`)")
                 }
             },
-            InterchangeProjectUsageRaw::Index {
+            InterchangeProjectUsage::Index {
                 publisher,
                 name,
                 version_constraint,

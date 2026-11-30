@@ -1796,16 +1796,20 @@ fn do_remove_py(
             ctx.edit(RemoveUsage::new(UsageRef::Typed(publisher, name)))
         }
     };
-    removed.map_err(|err| match err {
-        EditError::Edit(ManifestStep::Edit(RemoveError::UsageIsTyped {
+    match removed {
+        Ok(usages) => Ok(usages
+            .into_iter()
+            .map(InterchangeProjectUsageRaw::from)
+            .collect()),
+        Err(EditError::Edit(ManifestStep::Edit(RemoveError::UsageIsTyped {
             identifier,
             kind,
             usage: _,
-        })) => ProjectError::new_err(format!(
+        }))) => Err(ProjectError::new_err(format!(
             "`{identifier}` is declared as {kind} usage; name it by `publisher` and `name`"
-        )),
-        err => ProjectError::new_err(format_err(err)),
-    })
+        ))),
+        Err(err) => Err(ProjectError::new_err(format_err(err))),
+    }
 }
 
 /// `src_path` must be relative to and under the project root

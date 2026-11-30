@@ -168,6 +168,11 @@ impl JsonEdit {
         self.definition.info()
     }
 
+    /// [`Self::info`], validated.
+    pub fn validated_info(&self) -> &crate::model::InterchangeProjectInfo {
+        self.definition.validated_info()
+    }
+
     /// `.meta.json` as the model reads it, before any change other than a
     /// typed operation.
     pub fn meta(&self) -> &crate::model::InterchangeProjectMetadataRaw {

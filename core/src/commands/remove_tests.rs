@@ -3,8 +3,8 @@
 
 use crate::{
     model::{
-        InterchangeProjectInfoRaw, InterchangeProjectUsageRaw, ProjectName, ProjectPublisher,
-        UsageRef,
+        InterchangeProjectInfoRaw, InterchangeProjectUsage, InterchangeProjectUsageRaw,
+        ProjectName, ProjectPublisher, UsageRef,
     },
     project::memory::InMemoryProject,
     remove::{RemoveError, remove_in_memory as do_remove},
@@ -43,7 +43,7 @@ fn remove_typed(
     project: &mut InMemoryProject,
     publisher: &str,
     name: &str,
-) -> Result<Vec<InterchangeProjectUsageRaw>, RemoveError<std::convert::Infallible>> {
+) -> Result<Vec<InterchangeProjectUsage>, RemoveError<std::convert::Infallible>> {
     let publisher = ProjectPublisher::parse(publisher.to_owned()).unwrap();
     let name = ProjectName::parse(name.to_owned()).unwrap();
     do_remove(project, UsageRef::Typed(&publisher, &name))
@@ -66,8 +66,8 @@ fn remove_keeps_iri_resource() {
     assert_eq!(removed.len(), 1);
     assert_eq!(
         removed[0],
-        InterchangeProjectUsageRaw::Resource {
-            resource: "https://example.com/acme-labs/my.project".to_owned(),
+        InterchangeProjectUsage::Resource {
+            resource: Iri::parse("https://example.com/acme-labs/my.project".to_owned()).unwrap(),
             version_constraint: None
         }
     );
@@ -211,7 +211,7 @@ fn remove_typed_index_usage_by_exact_spelling() {
 
     let removed = remove_typed(&mut project, "Acme Labs", "My Lib").unwrap();
 
-    assert_eq!(removed, [index("Acme Labs", "My Lib")]);
+    assert_eq!(removed, [index("Acme Labs", "My Lib").validate().unwrap()]);
     assert_eq!(project.info.unwrap().usage, []);
 }
 
@@ -221,7 +221,7 @@ fn remove_typed_index_usage_by_normalized_spelling() {
 
     let removed = remove_typed(&mut project, "acme-labs", "my-lib").unwrap();
 
-    assert_eq!(removed, [index("Acme Labs", "My Lib")]);
+    assert_eq!(removed, [index("Acme Labs", "My Lib").validate().unwrap()]);
 }
 
 #[test]
