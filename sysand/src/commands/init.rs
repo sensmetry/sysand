@@ -131,21 +131,20 @@ pub fn init_project(
                 version,
                 license,
                 metamodel,
-                workspace: config.as_deref(),
             };
             match &member {
                 None => do_init_toml(init, &mut storage).map_err(InitFailure::Init),
                 // The workspace must load with the project before either
                 // is written.
                 Some(member) => {
-                    let plan = plan_init_toml(init).map_err(InitFailure::Init)?;
-                    let text = plan.text();
+                    let plan =
+                        plan_init_toml(init, config.as_deref()).map_err(InitFailure::Init)?;
                     let created_dir = outermost_missing(target)
                         .map_err(|error| InitFailure::Refused(anyhow::Error::new(error)))?;
                     ctx.add_member(
                         &member.path,
-                        &text,
-                        || plan.write(&mut storage),
+                        plan.document(),
+                        |manifest| plan.write(&mut storage, manifest),
                         |created| match created_dir {
                             Some(dir) => wrapfs::remove_dir_all(dir),
                             None => created.iter().try_for_each(|file| {

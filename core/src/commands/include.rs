@@ -18,7 +18,7 @@ use crate::{
     },
     model::{InterchangeProjectChecksumRaw, KerMlChecksumAlg},
     project::{
-        JsonEdit,
+        JsonDocuments, JsonEdit,
         local_src::{LocalSrcError, LocalSrcProject},
     },
     symbols::Language,
@@ -67,8 +67,6 @@ pub enum IncludeError<ProjectError> {
     /// The manifest could not be read, or the edit was refused.
     #[error(transparent)]
     Edit(EditError),
-    #[error(transparent)]
-    ManifestWrite(#[from] crate::project::ManifestWriteError<ProjectError>),
 }
 
 impl<ProjectError> From<FsIoError> for IncludeError<ProjectError> {
@@ -115,6 +113,10 @@ pub struct IncludeFiles {
 impl ManifestEdit for IncludeFiles {
     type Output = ();
     type Error = IncludeError<LocalSrcError>;
+
+    fn json_documents(&self) -> JsonDocuments {
+        JsonDocuments::Meta
+    }
 
     fn toml(
         self,

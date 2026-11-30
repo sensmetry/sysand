@@ -9,7 +9,6 @@ use thiserror::Error;
 use sysand_core::{
     context::ProjectContext,
     lock::Source,
-    manifest::edit::DocumentMut,
     project::{
         ProjectChecksum, ProjectDefinition, ProjectMut, ProjectRead, memory::InMemoryProject,
     },
@@ -28,15 +27,6 @@ where
 
 // What comes after there should essentially be what the ProjectRead and ProjectMut macros expand to,
 // so in case the macros are not working properly first make sure this here works.
-//
-// One deliberate exception: `ProjectMut::put_manifest_document` is not
-// forwarded here, where the derive forwards it. The method has a
-// refusing default, and leaving it unwritten is what proves that an
-// implementation outside this crate compiles without it, which is the
-// reason the default exists. The cost is that
-// `Variant3`, an `InMemoryProject` that *can* store a manifest, refuses
-// one through this wrapper; `a_hand_written_project_refuses_a_manifest`
-// pins exactly that.
 
 #[derive(Debug, Error)]
 pub enum GenericProjectError<Variant1, Variant2, Variant3> {
@@ -181,55 +171,21 @@ where
     A: ProjectMut,
     B: ProjectMut,
 {
-    fn put_manifest_document(
+    fn put_manifest(
         &mut self,
-        document: &DocumentMut,
-        overwrite: bool,
-    ) -> Result<(), sysand_core::project::ManifestWriteError<Self::Error>> {
-        match self {
-            Self::Variant1(project) => project
-                .put_manifest_document(document, overwrite)
-                .map_err(|e| e.map_project_write(GenericProjectError::Variant1)),
-            Self::Variant2(project) => project
-                .put_manifest_document(document, overwrite)
-                .map_err(|e| e.map_project_write(GenericProjectError::Variant2)),
-            Self::Variant3(project) => project
-                .put_manifest_document(document, overwrite)
-                .map_err(|e| e.map_project_write(GenericProjectError::Variant3)),
-        }
-    }
-
-    fn put_info(
-        &mut self,
-        info: &sysand_core::model::InterchangeProjectInfoRaw,
+        manifest: &sysand_core::project::ManifestSnapshot,
+        json: sysand_core::project::JsonDocuments,
         overwrite: bool,
     ) -> Result<(), Self::Error> {
         match self {
             Self::Variant1(project) => project
-                .put_info(info, overwrite)
+                .put_manifest(manifest, json, overwrite)
                 .map_err(GenericProjectError::Variant1),
             Self::Variant2(project) => project
-                .put_info(info, overwrite)
+                .put_manifest(manifest, json, overwrite)
                 .map_err(GenericProjectError::Variant2),
             Self::Variant3(project) => project
-                .put_info(info, overwrite)
-                .map_err(GenericProjectError::Variant3),
-        }
-    }
-    fn put_meta(
-        &mut self,
-        meta: &sysand_core::model::InterchangeProjectMetadataRaw,
-        overwrite: bool,
-    ) -> Result<(), Self::Error> {
-        match self {
-            Self::Variant1(project) => project
-                .put_meta(meta, overwrite)
-                .map_err(GenericProjectError::Variant1),
-            Self::Variant2(project) => project
-                .put_meta(meta, overwrite)
-                .map_err(GenericProjectError::Variant2),
-            Self::Variant3(project) => project
-                .put_meta(meta, overwrite)
+                .put_manifest(manifest, json, overwrite)
                 .map_err(GenericProjectError::Variant3),
         }
     }

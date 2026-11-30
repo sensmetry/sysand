@@ -5,7 +5,7 @@ use std::assert_matches;
 
 use crate::commands::init::{
     GivenProject, InheritableKey, InitError, InitProject, RequiredKey, do_init_json,
-    do_init_memory, do_init_toml,
+    do_init_memory, do_init_toml, plan_init_toml,
 };
 use crate::manifest::common::InheritFrom;
 use crate::manifest::workspace_config::{GroupProperties, WorkspaceConfig};
@@ -19,7 +19,7 @@ const SYSIDE_SYSML: &str = "https://www.sysand.com/spec/SysML/20250201";
 fn init(metamodel: &str) -> String {
     do_init_memory("widgets", "acme", "1.2.3", None, metamodel.to_owned())
         .expect("the project is created")
-        .model_toml
+        .model_toml_text()
         .expect("a manifest")
 }
 
@@ -53,21 +53,22 @@ fn license(value: &str) -> spdx::Expression {
 }
 
 /// A project that gives only its name, created in `workspace`.
-fn bare(workspace: Option<&WorkspaceConfig>) -> InitProject<'_> {
+fn bare() -> InitProject {
     InitProject {
         name: ProjectName::parse("widgets".to_owned()).expect("a valid name"),
         publisher: None,
         version: None,
         license: None,
         metamodel: None,
-        workspace,
     }
 }
 
-fn init_ext(init: InitProject<'_>) -> Result<String, InitError<InMemoryError>> {
-    let mut storage = InMemoryProject::default();
-    do_init_toml(init, &mut storage)?;
-    Ok(storage.model_toml.expect("a manifest"))
+/// The `model.toml` `init` would write.
+fn init_ext(
+    init: InitProject,
+    workspace: Option<&WorkspaceConfig>,
+) -> Result<String, InitError<InMemoryError>> {
+    Ok(plan_init_toml(init, workspace)?.document().to_string())
 }
 
 /// A workspace whose default group gives every inheritable key `init`
@@ -117,7 +118,7 @@ fn an_unrecognized_metamodel_is_refused() {
 #[test]
 fn init_writes_a_marker_for_every_key_the_group_gives() {
     let workspace = full_workspace();
-    let manifest = init_ext(bare(Some(&workspace))).expect("created");
+    let manifest = init_ext(bare(), Some(&workspace)).expect("created");
     for key in ["publisher", "version", "license", "metamodel"] {
         assert!(
             manifest.contains(&format!("\n{key}.workspace = true\n")),
@@ -131,13 +132,16 @@ fn init_writes_a_marker_for_every_key_the_group_gives() {
 #[test]
 fn a_given_key_is_written_even_when_the_group_gives_it() {
     let workspace = full_workspace();
-    let manifest = init_ext(InitProject {
-        publisher: Some(publisher("bravo")),
-        version: Some(semver::Version::new(2, 0, 0)),
-        license: Some(license("Apache-2.0")),
-        metamodel: Some(metamodel(OMG_SYSML)),
-        ..bare(Some(&workspace))
-    })
+    let manifest = init_ext(
+        InitProject {
+            publisher: Some(publisher("bravo")),
+            version: Some(semver::Version::new(2, 0, 0)),
+            license: Some(license("Apache-2.0")),
+            metamodel: Some(metamodel(OMG_SYSML)),
+            ..bare()
+        },
+        Some(&workspace),
+    )
     .expect("created");
     assert!(!manifest.contains(".workspace"), "{manifest}");
     assert!(manifest.contains("version = \"2.0.0\""), "{manifest}");
@@ -151,21 +155,27 @@ fn a_given_key_is_written_even_when_the_group_gives_it() {
 fn a_key_the_group_does_not_give_takes_its_fallback() {
     let empty = WorkspaceConfig::default();
     for workspace in [None, Some(&empty)] {
-        let error = init_ext(bare(workspace)).expect_err("no metamodel");
+        let error = init_ext(bare(), workspace).expect_err("no metamodel");
         assert_matches!(error, InitError::Missing(RequiredKey::Metamodel));
 
-        let error = init_ext(InitProject {
-            metamodel: Some(metamodel(OMG_SYSML)),
-            ..bare(workspace)
-        })
+        let error = init_ext(
+            InitProject {
+                metamodel: Some(metamodel(OMG_SYSML)),
+                ..bare()
+            },
+            workspace,
+        )
         .expect_err("no publisher");
         assert_matches!(error, InitError::Missing(RequiredKey::Publisher));
 
-        let manifest = init_ext(InitProject {
-            publisher: Some(publisher("acme")),
-            metamodel: Some(metamodel(OMG_SYSML)),
-            ..bare(workspace)
-        })
+        let manifest = init_ext(
+            InitProject {
+                publisher: Some(publisher("acme")),
+                metamodel: Some(metamodel(OMG_SYSML)),
+                ..bare()
+            },
+            workspace,
+        )
         .expect("created");
         assert!(manifest.contains("version = \"0.0.1\""), "{manifest}");
         assert!(!manifest.contains("license"), "{manifest}");
@@ -189,7 +199,7 @@ fn a_key_only_a_named_group_gives_is_inherited_from_it() {
         .groups
         .insert("empty".to_owned(), GroupProperties::default());
 
-    let manifest = init_ext(bare(Some(&workspace))).expect("created");
+    let manifest = init_ext(bare(), Some(&workspace)).expect("created");
     for key in ["publisher", "metamodel"] {
         assert!(
             manifest.contains(&format!("\n{key}.workspace = \"syside\"\n")),
@@ -216,7 +226,7 @@ fn a_key_more_than_one_group_gives_is_refused() {
     workspace.groups.insert("b".to_owned(), license.clone());
     workspace.groups.insert("a".to_owned(), license);
 
-    let error = init_ext(bare(Some(&workspace))).expect_err("ambiguous");
+    let error = init_ext(bare(), Some(&workspace)).expect_err("ambiguous");
     assert_matches!(
         &error,
         InitError::AmbiguousGroup { key: InheritableKey::License, groups }
@@ -237,7 +247,7 @@ fn a_key_more_than_one_group_gives_is_refused() {
     // Two named groups, without the default group, are ambiguous too.
     workspace.default_group.license = None;
     assert_matches!(
-        init_ext(bare(Some(&workspace))),
+        init_ext(bare(), Some(&workspace)),
         Err(InitError::AmbiguousGroup {
             key: InheritableKey::License,
             groups: _
@@ -257,10 +267,13 @@ fn a_given_key_is_not_ambiguous() {
             ..GroupProperties::default()
         },
     );
-    let manifest = init_ext(InitProject {
-        license: Some(license("MIT")),
-        ..bare(Some(&workspace))
-    })
+    let manifest = init_ext(
+        InitProject {
+            license: Some(license("MIT")),
+            ..bare()
+        },
+        Some(&workspace),
+    )
     .expect("created");
     assert!(manifest.contains("\nlicense = \"MIT\"\n"), "{manifest}");
 }
@@ -277,7 +290,7 @@ fn init_with_a_syside_metamodel_writes_the_layout_and_the_root_file() {
         "https://www.sysand.com/spec/KerML/20250201".to_owned(),
     )
     .expect("the project is created");
-    let manifest = project.model_toml.clone().expect("a manifest");
+    let manifest = project.model_toml_text().expect("a manifest");
     assert!(!manifest.contains("sources"), "{manifest}");
     assert!(
         manifest.contains("root = \"my-widgets.kerml\"\n"),

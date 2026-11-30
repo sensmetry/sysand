@@ -347,17 +347,47 @@ pub mod wrapfs {
             .map_err(|e| Box::new(FsIoError::WriteFile(path.as_ref().into(), e)))
     }
 
-    /// Write `contents` to `path` by writing a sibling file and renaming it
-    /// over `path`, so a reader sees the old file or the new one.
+    /// A file written beside its target, to be renamed over it by
+    /// [`Staged::commit`]. Dropping it without committing removes the file.
+    #[derive(Debug)]
+    pub struct Staged {
+        sibling: Utf8PathBuf,
+        target: Utf8PathBuf,
+        /// The path as given, for messages.
+        path: Utf8PathBuf,
+        committed: bool,
+    }
+
+    impl Staged {
+        /// Rename the staged file over its target.
+        pub fn commit(mut self) -> Result<(), Box<FsIoError>> {
+            fs::rename(&self.sibling, &self.target)
+                .map_err(|e| Box::new(FsIoError::WriteFile(self.path.as_path().into(), e)))?;
+            self.committed = true;
+            Ok(())
+        }
+    }
+
+    impl Drop for Staged {
+        fn drop(&mut self) {
+            if !self.committed {
+                drop(fs::remove_file(&self.sibling));
+            }
+        }
+    }
+
+    /// Write `contents` to a sibling of `path`, to be renamed over `path`
+    /// by [`Staged::commit`], so a reader sees the old file or the new one.
     ///
     /// A symlink at `path` is written through, so the link keeps pointing at
-    /// its target, and an existing file keeps its permissions. The sibling is
-    /// removed when the write fails. It is named after `path`, so concurrent
-    /// writers of one file need an outside lock.
-    pub fn write_atomic<P: AsRef<Utf8Path>, C: AsRef<[u8]>>(
+    /// its target, and an existing file keeps its permissions. The sibling
+    /// has a fixed name derived from `path`, so a leftover of a failed
+    /// write is overwritten by the next one, and concurrent writers of one
+    /// file need an outside lock.
+    pub fn stage<P: AsRef<Utf8Path>, C: AsRef<[u8]>>(
         path: P,
         contents: C,
-    ) -> Result<(), Box<FsIoError>> {
+    ) -> Result<Staged, Box<FsIoError>> {
         let path = path.as_ref();
         let target = canonicalize_raw(path).unwrap_or_else(|_missing| path.to_owned());
         let name = target.file_name().unwrap_or("manifest");
@@ -367,19 +397,42 @@ pub mod wrapfs {
             Err(e) if e.kind() == ErrorKind::NotFound => None,
             Err(e) => return Err(Box::new(FsIoError::WriteFile(target.as_path().into(), e))),
         };
-        let written = write(&sibling, contents).and_then(|()| {
-            if let Some(permissions) = permissions {
-                fs::set_permissions(&sibling, permissions)
-                    .map_err(|e| Box::new(FsIoError::WriteFile(sibling.as_path().into(), e)))?;
-            }
-            fs::rename(&sibling, &target)
-                .map_err(|e| Box::new(FsIoError::WriteFile(path.into(), e)))
-        });
-        if written.is_err() {
-            // The sibling is useless once a step failed.
-            drop(fs::remove_file(&sibling));
+        let staged = Staged {
+            sibling,
+            target,
+            path: path.to_owned(),
+            committed: false,
+        };
+        // TODO: open the sibling without following symlinks once
+        // `OpenOptions` supports it.
+        write(&staged.sibling, contents)?;
+        if let Some(permissions) = permissions {
+            fs::set_permissions(&staged.sibling, permissions)
+                .map_err(|e| Box::new(FsIoError::WriteFile(staged.sibling.as_path().into(), e)))?;
         }
-        written
+        Ok(staged)
+    }
+
+    /// Write `contents` to `path` by staging it and renaming it over `path`.
+    pub fn write_atomic<P: AsRef<Utf8Path>, C: AsRef<[u8]>>(
+        path: P,
+        contents: C,
+    ) -> Result<(), Box<FsIoError>> {
+        stage(path, contents)?.commit()
+    }
+
+    /// Write every file by staging all of them first: no target is replaced
+    /// until every file is written, and a failure removes what was staged.
+    /// The targets are replaced in the order given, so a failure while
+    /// replacing leaves the earlier ones replaced.
+    pub fn write_all_atomic<'a>(
+        files: impl IntoIterator<Item = (&'a Utf8Path, &'a [u8])>,
+    ) -> Result<(), Box<FsIoError>> {
+        let staged = files
+            .into_iter()
+            .map(|(path, contents)| stage(path, contents))
+            .collect::<Result<Vec<_>, _>>()?;
+        staged.into_iter().try_for_each(Staged::commit)
     }
 
     /// Canonicalizes UTF-8 path. If canonicalized path is not valid

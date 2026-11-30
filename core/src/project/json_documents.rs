@@ -18,7 +18,7 @@ use crate::{
         InterchangeProjectMetadataPartial, InterchangeProjectUsage, InterchangeProjectUsageRaw,
         PROJECT_JSON_FILE, PartialManifest,
     },
-    project::{JsonDefinition, utils::ProjectDeserializationError},
+    project::{JsonDefinition, ManifestSnapshot, utils::ProjectDeserializationError},
     utils::format_err,
 };
 
@@ -32,12 +32,68 @@ const VERSION_CONSTRAINT_KEY: &str = "versionConstraint";
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct JsonMaps {
     /// `.project.json`.
-    pub info: Map<String, Value>,
+    info: Map<String, Value>,
     /// `.meta.json`.
-    pub meta: Map<String, Value>,
+    meta: Map<String, Value>,
+}
+
+/// Which json documents an edit changes, and so which a write replaces.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum JsonDocuments {
+    /// `.project.json`.
+    Info,
+    /// `.meta.json`.
+    Meta,
+    /// Both documents.
+    Both,
+}
+
+impl JsonDocuments {
+    /// Whether `.project.json` is one of them.
+    pub fn has_info(self) -> bool {
+        self == Self::Info || self == Self::Both
+    }
+
+    /// Whether `.meta.json` is one of them.
+    pub fn has_meta(self) -> bool {
+        self == Self::Meta || self == Self::Both
+    }
+
+    /// Whether `after` differs from `before` only in these documents.
+    fn covers(self, before: &JsonMaps, after: &JsonMaps) -> bool {
+        (self.has_info() || before.info == after.info)
+            && (self.has_meta() || before.meta == after.meta)
+    }
 }
 
 impl JsonMaps {
+    #[cfg(feature = "filesystem")]
+    pub(crate) fn new(info: Map<String, Value>, meta: Map<String, Value>) -> Self {
+        Self { info, meta }
+    }
+
+    /// `.project.json`.
+    pub fn info(&self) -> &Map<String, Value> {
+        &self.info
+    }
+
+    /// `.meta.json`.
+    pub fn meta(&self) -> &Map<String, Value> {
+        &self.meta
+    }
+
+    /// `.project.json`, to change. The changed documents are validated
+    /// again when the edit finishes.
+    pub fn info_mut(&mut self) -> &mut Map<String, Value> {
+        &mut self.info
+    }
+
+    /// `.meta.json`, to change. The changed documents are validated again
+    /// when the edit finishes.
+    pub fn meta_mut(&mut self) -> &mut Map<String, Value> {
+        &mut self.meta
+    }
+
     /// The documents a project writes for `definition`: its typed forms,
     /// serialized.
     pub fn of_written(definition: &JsonDefinition) -> Self {
@@ -130,15 +186,26 @@ impl JsonEdit {
         &mut self.maps
     }
 
-    /// The project and its documents, validated again when the documents
-    /// were changed other than by typed operations.
-    pub fn finish(self) -> Result<(JsonDefinition, JsonMaps), ProjectDeserializationError> {
+    /// The edited project, validated again when the documents were changed
+    /// other than by typed operations.
+    ///
+    /// `documents` are the ones the edit declared, and `before` the
+    /// documents it started from: nothing outside `documents` may differ.
+    pub fn finish(
+        self,
+        documents: JsonDocuments,
+        before: &JsonMaps,
+    ) -> Result<ManifestSnapshot, ProjectDeserializationError> {
+        debug_assert!(
+            documents.covers(before, &self.maps),
+            "an edit changed a json document it did not declare"
+        );
         let definition = if self.stale {
             self.maps.validate()?
         } else {
             self.definition
         };
-        Ok((definition, self.maps))
+        Ok(ManifestSnapshot::json(definition, self.maps))
     }
 
     /// Set the version constraint of the usage at `index`, which is an

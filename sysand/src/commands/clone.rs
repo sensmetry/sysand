@@ -20,7 +20,7 @@ use sysand_core::{
     lock::Lockfile,
     model::InterchangeProjectUsage,
     project::{
-        JsonDefinition, JsonMaps, ManifestSnapshot, ProjectRead,
+        JsonDefinition, ManifestSnapshot, ProjectRead,
         editable::EditableProject,
         local_kpar::LocalKParProjectRaw,
         local_src::LocalSrcProject,
@@ -125,11 +125,10 @@ pub fn command_clone<Policy: HTTPAuthentication>(
 
     // The context of the cloned project. A clone creates a project outside
     // any scope, so no workspace is consulted and no lock is taken.
-    let written = JsonMaps::of_written(&cloned_project);
     let mut ctx = ProjectContext::new(
         None,
         Some(local_project.clone()),
-        Some(ManifestSnapshot::json(cloned_project, written)),
+        Some(ManifestSnapshot::from_definition(cloned_project)),
     );
     ctx.current_directory.clone_from(&project_path);
     ctx.config_root = project_path;

@@ -13,7 +13,7 @@ use thiserror::Error;
 use crate::{
     context::ManifestEdit,
     manifest::project::ResolvedProject,
-    project::{JsonEdit, local_src::LocalSrcProject},
+    project::{JsonDocuments, JsonEdit, local_src::LocalSrcProject},
 };
 use crate::{
     manifest::{
@@ -385,6 +385,10 @@ impl ManifestEdit for SetUsageConstraint {
     type Output = ConstraintChange;
     type Error = SetUsageConstraintError;
 
+    fn json_documents(&self) -> JsonDocuments {
+        JsonDocuments::Info
+    }
+
     fn toml(
         self,
         document: &mut toml_edit::DocumentMut,
@@ -405,7 +409,7 @@ impl ManifestEdit for SetUsageConstraint {
         _project: &LocalSrcProject,
         definition: &mut JsonEdit,
     ) -> Result<ConstraintChange, SetUsageConstraintError> {
-        let info = &definition.maps().info;
+        let info = definition.maps().info();
         let target = match &self.target {
             UsageTarget::Resource(resource) => find_resource_usage(info, resource),
             UsageTarget::Index { publisher, name } => find_index_usage(info, publisher, name),

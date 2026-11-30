@@ -1,11 +1,12 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 // SPDX-FileCopyrightText: © 2026 Sysand contributors <opensource@sensmetry.com>
 
+use crate::project::snapshot_testing::PutManifest as _;
 use crate::{
     add::{AddError, add_json, add_toml},
     commands::{edit_testing::edit_in_memory, remove},
     model::{InterchangeProjectInfoRaw, InterchangeProjectUsageRaw},
-    project::{ProjectMut as _, memory::InMemoryProject},
+    project::memory::InMemoryProject,
     utils::format_err,
 };
 use std::assert_matches;
@@ -636,7 +637,7 @@ fn adding_an_index_usage_appends_an_entry() {
 
     assert!(do_add(&mut project, &index_usage("other", "^2")).expect("a new usage"));
 
-    let manifest = project.model_toml.clone().expect("a manifest");
+    let manifest = project.model_toml_text().expect("a manifest");
     assert!(manifest.contains("name = \"other\""));
     assert!(manifest.contains("version = \"^2\""));
     // The comment that introduces the array is still there.
@@ -657,7 +658,7 @@ fn adding_a_different_constraint_sets_it() {
 
     assert!(do_add(&mut project, &index_usage("lib", "^2")).expect("the constraint changes"));
 
-    let manifest = project.model_toml.clone().expect("a manifest");
+    let manifest = project.model_toml_text().expect("a manifest");
     assert!(manifest.contains("version = \"^2\""));
     assert!(!manifest.contains("version = \"^1\""));
 }
@@ -701,8 +702,7 @@ fn adding_a_directory_usage_appends_a_dir_entry() {
 
     assert!(
         project
-            .model_toml
-            .as_deref()
+            .model_toml_text()
             .expect("a manifest")
             .contains("dir = \"../other\"")
     );
@@ -720,8 +720,7 @@ fn removing_a_usage_takes_its_entry() {
 
     assert!(
         !project
-            .model_toml
-            .as_deref()
+            .model_toml_text()
             .expect("a manifest")
             .contains("name = \"lib\"")
     );
@@ -750,8 +749,7 @@ fn removing_a_dir_entry_by_identity() {
 
     assert!(
         !project
-            .model_toml
-            .as_deref()
+            .model_toml_text()
             .expect("a manifest")
             .contains("../other")
     );

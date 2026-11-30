@@ -11,7 +11,7 @@ use sysand_core::{
         project::ResolvedProject,
     },
     model::{IndexName, IndexPublisher, KnownMetamodel, MetamodelFamily},
-    project::{JsonEdit, local_src::LocalSrcProject},
+    project::{JsonDocuments, JsonEdit, local_src::LocalSrcProject},
     utils::format_err,
 };
 
@@ -43,13 +43,21 @@ impl ManifestEdit for EditCommand<'_> {
         edit_toml(document, self.edits).map_err(EditFailed)
     }
 
+    fn json_documents(&self) -> JsonDocuments {
+        match (edits_info(self.edits), edits_meta(self.edits)) {
+            (true, false) => JsonDocuments::Info,
+            (false, true) => JsonDocuments::Meta,
+            (true, true) | (false, false) => JsonDocuments::Both,
+        }
+    }
+
     fn json(self, _project: &LocalSrcProject, definition: &mut JsonEdit) -> Result<(), EditFailed> {
         let maps = definition.maps_mut();
         if edits_info(self.edits) {
-            edit_info(self.edits, &mut maps.info).map_err(EditFailed)?;
+            edit_info(self.edits, maps.info_mut()).map_err(EditFailed)?;
         }
         if edits_meta(self.edits) {
-            edit_meta(self.edits, &mut maps.meta);
+            edit_meta(self.edits, maps.meta_mut());
         }
         Ok(())
     }

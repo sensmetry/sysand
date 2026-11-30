@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 // SPDX-FileCopyrightText: © 2026 Sysand contributors <opensource@sensmetry.com>
 
+use crate::project::snapshot_testing::{PutManifest as _, toml_snapshot};
 use std::assert_matches;
 
 use typed_path::Utf8UnixPathBuf;
@@ -10,7 +11,7 @@ use crate::commands::edit_testing::edit_in_memory;
 use crate::commands::exclude::{ExcludeError, exclude_in_memory as do_exclude};
 use crate::manifest::edit::EditError;
 use crate::project::memory::InMemoryError;
-use crate::project::{ProjectMut as _, memory::InMemoryProject};
+use crate::project::memory::InMemoryProject;
 use crate::symbols::Language;
 
 fn do_include(
@@ -71,7 +72,7 @@ fn toml_project() -> InMemoryProject {
 }
 
 fn sources_of(project: &InMemoryProject) -> String {
-    let text = project.model_toml.clone().expect("a manifest");
+    let text = project.model_toml_text().expect("a manifest");
     let start = text.find("sources = ").expect("a sources array");
     let end = start + text[start..].find(']').expect("a closing bracket") + 1;
     text[start..end].to_owned()
@@ -108,8 +109,7 @@ fn including_keeps_the_comments_in_the_manifest() {
 
     assert!(
         project
-            .model_toml
-            .as_deref()
+            .model_toml_text()
             .expect("a manifest")
             .contains("# the files this project is made of")
     );
@@ -306,9 +306,14 @@ fn a_json_project_hashes_and_indexes() {
 #[test]
 fn including_a_language_the_metamodel_does_not_admit_is_refused() {
     let mut project = InMemoryProject {
-        model_toml: Some(MANIFEST.replace(
-            "https://www.omg.org/spec/SysML/20250201",
-            "https://www.omg.org/spec/KerML/20250201",
+        model_toml: Some(toml_snapshot(
+            &MANIFEST
+                .replace(
+                    "https://www.omg.org/spec/SysML/20250201",
+                    "https://www.omg.org/spec/KerML/20250201",
+                )
+                .parse()
+                .expect("a manifest"),
         )),
         ..Default::default()
     };
@@ -323,8 +328,7 @@ fn including_a_language_the_metamodel_does_not_admit_is_refused() {
     assert_matches!(&error, IncludeError::NotAdmitted(message) if message.contains("does not admit"), "unexpected error: {error}");
     assert!(
         !project
-            .model_toml
-            .as_deref()
+            .model_toml_text()
             .expect("a manifest")
             .contains("Parts.sysml"),
         "nothing was written"
@@ -353,7 +357,7 @@ fn include_is_refused_on_a_syside_toml_project() {
     .expect("stores a manifest");
     toml.files
         .insert("Parts.sysml".into(), "package Parts;\n".to_owned());
-    let before = toml.model_toml.clone();
+    let before = toml.model_toml_text();
     for index_symbols in [true, false] {
         let error = do_include(
             &mut toml,
@@ -369,7 +373,7 @@ fn include_is_refused_on_a_syside_toml_project() {
             "a Syside-metamodel project lists no `sources`; its files are reached from its `root`"
         );
     }
-    assert_eq!(toml.model_toml, before, "nothing was written");
+    assert_eq!(toml.model_toml_text(), before, "nothing was written");
 }
 
 /// `--no-index-symbols` applies to a project whose KPAR has an `index`;

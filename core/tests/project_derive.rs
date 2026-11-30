@@ -37,6 +37,17 @@ enum OneVariantProjectMut {
     Variant(InMemoryProject),
 }
 
+/// The json project the documents are.
+fn json_project(
+    info: &InterchangeProjectInfoRaw,
+    meta: &InterchangeProjectMetadataRaw,
+) -> sysand_core::project::ManifestSnapshot {
+    sysand_core::project::ManifestSnapshot::from_definition(
+        sysand_core::project::JsonDefinition::new(info.clone(), meta.clone())
+            .expect("valid documents"),
+    )
+}
+
 #[test]
 fn macro_one_variant() {
     let _project = OneVariantProjectRead::Variant(InMemoryProject::new());
@@ -148,7 +159,13 @@ fn macro_put_info() {
 
     assert!(project.get_project().unwrap().is_none());
 
-    project.put_info(&info, false).unwrap();
+    project
+        .put_manifest(
+            &json_project(&info, &InterchangeProjectMetadataRaw::default()),
+            sysand_core::project::JsonDocuments::Info,
+            false,
+        )
+        .unwrap();
 
     let OneVariantProjectMut::Variant(inner) = &project;
     assert_eq!(inner.info.as_ref(), Some(&info));
@@ -170,7 +187,16 @@ fn macro_put_meta() {
 
     assert!(project.get_project().unwrap().is_none());
 
-    project.put_meta(&meta, false).unwrap();
+    project
+        .put_manifest(
+            &json_project(
+                &InterchangeProjectInfoRaw::minimal("p".to_owned(), "1.0.0".to_owned()),
+                &meta,
+            ),
+            sysand_core::project::JsonDocuments::Meta,
+            false,
+        )
+        .unwrap();
 
     let OneVariantProjectMut::Variant(inner) = &project;
     assert_eq!(inner.meta.as_ref(), Some(&meta));
@@ -314,12 +340,18 @@ publisher = "acme"
 name = "widgets"
 version = "1.0.0"
 sources = []
+metamodel = "https://www.omg.org/spec/SysML/20250201"
 "#
     .parse()
     .expect("a valid manifest document");
 
     project
-        .put_manifest_document(&document, false)
+        .put_manifest(
+            &sysand_core::project::ManifestSnapshot::standalone(document)
+                .expect("a valid manifest"),
+            sysand_core::project::JsonDocuments::Both,
+            false,
+        )
         .expect("the variant stores a manifest");
 
     assert_eq!(

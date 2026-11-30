@@ -17,12 +17,13 @@ use crate::{
     },
     model::{
         IdentifierError, IndexName, IndexPublisher, InterchangeProjectInfoRaw,
-        InterchangeProjectMetadata, KnownMetamodel, Metamodel, MetamodelFamily, ProjectFieldError,
-        ProjectName, ProjectPublisher,
+        InterchangeProjectMetadata, InterchangeProjectValidationError, KnownMetamodel, Metamodel,
+        MetamodelFamily, ProjectFieldError, ProjectName, ProjectPublisher,
     },
     project::{
-        ManifestWriteError, ProjectMut, ProjectRead as _,
+        JsonDefinition, JsonDocuments, ManifestSnapshot, ProjectMut, ProjectRead as _,
         memory::{InMemoryError, InMemoryProject},
+        utils::ProjectDeserializationError,
     },
 };
 use typed_path::Utf8UnixPathBuf;
@@ -49,8 +50,12 @@ pub enum InitError<ProjectError: ErrorBound> {
     /// The publisher or name is not one a `.project.json` can hold.
     #[error("invalid project identifier `{0}`")]
     ProjectField(Box<str>, #[source] ProjectFieldError),
+    /// The manifest that was built is not one that can be read.
     #[error(transparent)]
-    TomlWrite(ManifestWriteError<ProjectError>),
+    Manifest(ProjectDeserializationError),
+    /// The documents that were built are not valid.
+    #[error(transparent)]
+    Validation(InterchangeProjectValidationError),
     /// The metamodel is not one of the recognized values.
     #[error("`{0}` is not a metamodel Sysand recognizes;\nit is one of {list}", list = KnownMetamodel::RECOGNIZED)]
     Metamodel(Box<str>),
@@ -119,24 +124,22 @@ pub enum ProjectKind {
     ProjectJson,
 }
 
-/// The `[project]` keys [`do_init_toml`] writes.
+/// The `[project]` keys [`do_init_toml`] and [`plan_init_toml`] write.
 ///
-/// A key left out is inherited from the one group of
-/// [`InitProject::workspace`] that gives it, the default group or a named
-/// one, and written as `<key>.workspace = true` or
+/// A key left out is inherited from the one group of the workspace given
+/// to [`plan_init_toml`] that gives it, the default group or a named one,
+/// and written as `<key>.workspace = true` or
 /// `<key>.workspace = "<group-name>"`. More than one group giving it is
 /// an error. When no group gives it, `version` is [`DEFAULT_VERSION`],
 /// `license` is left out, and a missing `publisher` or `metamodel` is an
 /// error.
 #[derive(Clone, Debug)]
-pub struct InitProject<'a> {
+pub struct InitProject {
     pub name: ProjectName,
     pub publisher: Option<ProjectPublisher>,
     pub version: Option<Version>,
     pub license: Option<spdx::Expression>,
     pub metamodel: Option<KnownMetamodel>,
-    /// The workspace the project is a member of.
-    pub workspace: Option<&'a WorkspaceConfig>,
 }
 
 /// A project outside any workspace that gives every required key.
@@ -182,7 +185,7 @@ impl GivenProject {
     }
 }
 
-impl From<GivenProject> for InitProject<'_> {
+impl From<GivenProject> for InitProject {
     fn from(given: GivenProject) -> Self {
         Self {
             name: given.name,
@@ -190,12 +193,11 @@ impl From<GivenProject> for InitProject<'_> {
             version: Some(given.version),
             license: given.license,
             metamodel: Some(given.metamodel),
-            workspace: None,
         }
     }
 }
 
-/// Create a project, a `model.toml`.
+/// Create a project that is a member of no workspace, a `model.toml`.
 ///
 /// A project created with a Syside metamodel gets `root` naming one file,
 /// and the file itself, created with a package declaration when it does
@@ -211,10 +213,12 @@ impl From<GivenProject> for InitProject<'_> {
 /// The file's existence is checked first, then the manifest is written
 /// (refused when one exists), then the file.
 pub fn do_init_toml<P: ProjectMut>(
-    init: InitProject<'_>,
+    init: InitProject,
     storage: &mut P,
 ) -> Result<(), InitError<P::Error>> {
-    plan_init_toml(init)?.write(storage).map(drop)
+    let plan = plan_init_toml(init, None)?;
+    let manifest = plan.standalone()?;
+    plan.write(storage, &manifest).map(drop)
 }
 
 /// A `model.toml` project that is ready to be written.
@@ -226,28 +230,35 @@ pub struct InitPlan {
 }
 
 impl InitPlan {
-    /// The text of the project's `model.toml`.
-    pub fn text(&self) -> String {
-        self.document.to_string()
+    /// The project's `model.toml`.
+    pub fn document(&self) -> &DocumentMut {
+        &self.document
     }
 
-    /// Write the `model.toml`, and the root source of a Syside project that
-    /// has none, and return the paths of the files created, relative to the
-    /// project.
+    /// The project's manifest as a project that is a member of no
+    /// workspace.
+    pub fn standalone<E: ErrorBound>(&self) -> Result<ManifestSnapshot, InitError<E>> {
+        ManifestSnapshot::standalone(self.document.clone()).map_err(InitError::Manifest)
+    }
+
+    /// Write `manifest`, the project's manifest, and the root source of a
+    /// Syside project that has none, and return the paths of the files
+    /// created, relative to the project.
     pub fn write<P: ProjectMut>(
-        self,
+        &self,
         storage: &mut P,
+        manifest: &ManifestSnapshot,
     ) -> Result<Vec<Utf8UnixPathBuf>, InitError<P::Error>> {
         let root_exists = self
             .syside_root
             .as_ref()
             .is_some_and(|root| storage.read_source(root).is_ok());
         storage
-            .put_manifest_document(&self.document, false)
-            .map_err(InitError::TomlWrite)?;
+            .put_manifest(manifest, JsonDocuments::Both, false)
+            .map_err(InitError::Project)?;
         let mut created = vec![Utf8UnixPathBuf::from(MODEL_TOML_FILE)];
 
-        if let Some(root) = self.syside_root
+        if let Some(root) = self.syside_root.clone()
             && !root_exists
         {
             let declaration = format!("package {};\n", package_name(&self.name.normalized()));
@@ -261,14 +272,21 @@ impl InitPlan {
 }
 
 /// Decide what [`do_init_toml`] would write, without writing it.
-pub fn plan_init_toml<E: ErrorBound>(init: InitProject<'_>) -> Result<InitPlan, InitError<E>> {
+///
+/// `workspace` is the config of the workspace the project is to be a
+/// member of, if any. A key left out that one of its groups gives is
+/// written as an inheritance marker, and the plan's document then resolves
+/// only as a member of that workspace.
+pub fn plan_init_toml<E: ErrorBound>(
+    init: InitProject,
+    workspace: Option<&WorkspaceConfig>,
+) -> Result<InitPlan, InitError<E>> {
     let InitProject {
         name,
         publisher,
         version,
         license,
         metamodel,
-        workspace,
     } = init;
 
     // The metamodel the project ends up with decides the layout.
@@ -346,30 +364,33 @@ pub fn do_init_json<P: ProjectMut>(
 
     log_creating(&name);
 
+    let info = InterchangeProjectInfoRaw {
+        name: name.into_string(),
+        publisher: Some(publisher.into_string()),
+        description: None,
+        version: version.to_string(),
+        license: license.map(|l| l.to_string()),
+        maintainer: vec![],
+        topic: vec![],
+        usage: vec![],
+        website: None,
+    };
+    let meta = InterchangeProjectMetadata {
+        index: Some(indexmap::IndexMap::new()),
+        root: None,
+        exports: None,
+        created: jiff::Timestamp::now(),
+        metamodel: Some(Metamodel::Known(metamodel)),
+        includes_derived: None,
+        includes_implied: None,
+        checksum: None,
+    }
+    .into();
+    let definition = JsonDefinition::new(info, meta).map_err(InitError::Validation)?;
     storage
-        .put_project(
-            &InterchangeProjectInfoRaw {
-                name: name.into_string(),
-                publisher: Some(publisher.into_string()),
-                description: None,
-                version: version.to_string(),
-                license: license.map(|l| l.to_string()),
-                maintainer: vec![],
-                topic: vec![],
-                usage: vec![],
-                website: None,
-            },
-            &InterchangeProjectMetadata {
-                index: Some(indexmap::IndexMap::new()),
-                root: None,
-                exports: None,
-                created: jiff::Timestamp::now(),
-                metamodel: Some(Metamodel::Known(metamodel)),
-                includes_derived: None,
-                includes_implied: None,
-                checksum: None,
-            }
-            .into(),
+        .put_manifest(
+            &ManifestSnapshot::from_definition(definition),
+            JsonDocuments::Both,
             false,
         )
         .map_err(InitError::Project)

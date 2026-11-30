@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 // SPDX-FileCopyrightText: © 2026 Sysand contributors <opensource@sensmetry.com>
 
+use crate::project::snapshot_testing::PutManifest as _;
 use std::collections::HashMap;
 
 use indexmap::IndexMap;
@@ -15,8 +16,8 @@ use crate::{
         KerMlChecksumAlg,
     },
     project::{
-        ManifestWriteError, ProjectChecksum, ProjectDefinition, ProjectFormat, ProjectMut,
-        ProjectRead, VersionAndUsage, hash_reader,
+        ProjectChecksum, ProjectDefinition, ProjectFormat, ProjectMut, ProjectRead,
+        VersionAndUsage, hash_reader,
         memory::{InMemoryError, InMemoryProject},
         reference::ProjectReference,
     },
@@ -231,6 +232,7 @@ publisher = "acme"
 name = "widgets"
 version = "1.0.0"
 sources = []
+metamodel = "https://www.omg.org/spec/SysML/20250201"
 "#
     .parse()
     .expect("a valid manifest document")
@@ -238,10 +240,7 @@ sources = []
 
 /// Stores a manifest through the trait, so `P = &mut T` picks the blanket
 /// implementation.
-fn store<P: ProjectMut>(
-    mut project: P,
-    document: &DocumentMut,
-) -> Result<(), ManifestWriteError<P::Error>> {
+fn store<P: ProjectMut>(mut project: P, document: &DocumentMut) -> Result<(), P::Error> {
     project.put_manifest_document(document, false)
 }
 
@@ -252,4 +251,37 @@ fn a_mutable_reference_forwards_a_manifest_write() {
     store(&mut project, &a_manifest()).expect("an in-memory project stores a manifest");
 
     assert_eq!(project.format().expect("a format"), ProjectFormat::Toml);
+}
+
+// ----- a snapshot is valid -----
+
+#[test]
+fn a_snapshot_is_not_built_from_invalid_json_documents() {
+    use crate::project::{JsonMaps, ManifestSnapshot};
+
+    let maps = JsonMaps::new(
+        serde_json::Map::from_iter([("name".to_owned(), serde_json::json!(3))]),
+        serde_json::Map::new(),
+    );
+
+    ManifestSnapshot::from_json_maps(maps).unwrap_err();
+}
+
+#[test]
+fn a_standalone_snapshot_refuses_an_inheritance_marker() {
+    use crate::project::ManifestSnapshot;
+
+    let document = r#"manifest-version = "1.0"
+
+[project]
+publisher = "acme"
+name = "widgets"
+version.workspace = true
+sources = []
+metamodel = "https://www.omg.org/spec/SysML/20250201"
+"#
+    .parse()
+    .expect("a valid manifest document");
+
+    ManifestSnapshot::standalone(document).unwrap_err();
 }

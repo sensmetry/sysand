@@ -1,12 +1,14 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 // SPDX-FileCopyrightText: © 2026 Sysand contributors <opensource@sensmetry.com>
 
+use crate::project::ProjectMut as _;
+use crate::project::snapshot_testing::{PutManifest as _, toml_snapshot};
 use std::assert_matches;
 
 use super::{InMemoryError, InMemoryProject};
 use crate::manifest::edit::DocumentMut;
 use crate::model::InterchangeProjectInfoRaw;
-use crate::project::{FormatError, ProjectFormat, ProjectMut as _, ProjectRead as _};
+use crate::project::{FormatError, ProjectFormat, ProjectRead as _};
 
 const MANIFEST: &str = r#"manifest-version = "1.0"
 
@@ -44,7 +46,7 @@ fn a_memory_project_stores_and_reports_a_manifest() {
         .expect("an empty project takes a manifest");
 
     assert_eq!(project.format().expect("a format"), ProjectFormat::Toml);
-    assert_eq!(project.model_toml.as_deref(), Some(MANIFEST));
+    assert_eq!(project.model_toml_text().as_deref(), Some(MANIFEST));
 }
 
 #[test]
@@ -85,7 +87,7 @@ fn a_memory_project_holding_both_is_ambiguous() {
     // is answered rather than declared impossible.
     let project = InMemoryProject {
         info: Some(info()),
-        model_toml: Some(MANIFEST.to_owned()),
+        model_toml: Some(toml_snapshot(&document(MANIFEST))),
         meta: Some(crate::model::InterchangeProjectMetadataRaw::minimal(
             "1970-01-01T00:00:00Z".to_owned(),
         )),
@@ -121,8 +123,7 @@ fn writing_a_memory_manifest_that_is_there_is_refused_without_overwrite() {
         .expect("overwrite replaces it");
     assert!(
         project
-            .model_toml
-            .as_deref()
+            .model_toml_text()
             .expect("a manifest")
             .contains("2.0.0")
     );
@@ -152,8 +153,24 @@ fn a_json_memory_project_refuses_a_manifest_write() {
 
     assert_matches!(
         project.put_manifest_document(&document(MANIFEST), false),
-        Err(crate::project::ManifestWriteError::Project(
-            InMemoryError::Format(FormatError::TomlWriteToJson)
-        ))
+        Err(InMemoryError::Format(FormatError::TomlWriteToJson))
     );
+}
+
+#[test]
+fn a_memory_project_stores_only_the_json_documents_a_write_names() {
+    use crate::project::{JsonDocuments, snapshot_testing::json_snapshot};
+
+    let mut project = InMemoryProject::default();
+    let snapshot = json_snapshot(
+        &info(),
+        &crate::model::InterchangeProjectMetadataRaw::minimal("1970-01-01T00:00:00Z".to_owned()),
+    );
+
+    project
+        .put_manifest(&snapshot, JsonDocuments::Info, false)
+        .expect("the information is stored");
+
+    assert_eq!(project.info, Some(info()));
+    assert_eq!(project.meta, None);
 }

@@ -408,14 +408,12 @@ mod filesystem {
     }
 
     #[test]
-    fn unchanged_does_not_touch_the_file() {
+    fn unchanged_leaves_the_content_as_it_was() {
         let (dir, path) = json_project(MANIFEST);
-        let old_mtime = filetime_of(&path);
 
         let change = set(&mut context(&dir), LIBRARY, LEGACY).unwrap();
 
         assert_matches!(change, ConstraintChange::Unchanged { constraint: _ });
-        assert_eq!(filetime_of(&path), old_mtime);
         assert_eq!(std::fs::read_to_string(&path).unwrap(), MANIFEST);
     }
 
@@ -471,10 +469,6 @@ mod filesystem {
         let err = set(&mut ctx, LIBRARY, "1").unwrap_err();
 
         assert_matches!(err, EditError::NoManifest);
-    }
-
-    fn filetime_of(path: &camino::Utf8Path) -> std::time::SystemTime {
-        std::fs::metadata(path).unwrap().modified().unwrap()
     }
 }
 

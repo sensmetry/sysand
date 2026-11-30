@@ -1,6 +1,9 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 // SPDX-FileCopyrightText: © 2026 Sysand contributors <opensource@sensmetry.com>
 
+use crate::project::ProjectMut as _;
+use crate::project::snapshot_testing::{PutManifest as _, json_snapshot};
+use crate::project::utils::wrapfs;
 use camino_tempfile::tempdir;
 
 use std::assert_matches;
@@ -11,7 +14,7 @@ use crate::context::ProjectContext;
 use crate::manifest::edit::DocumentMut;
 use crate::manifest::project::ResolvedProject;
 use crate::model::{InterchangeProjectInfoRaw, InterchangeProjectMetadataRaw};
-use crate::project::{FormatError, MODEL_TOML_FILE, ProjectMut as _, ProjectRead as _};
+use crate::project::{FormatError, MODEL_TOML_FILE, ProjectRead as _};
 
 fn write_project_json(dir: &camino::Utf8Path, content: &str) {
     std::fs::write(dir.join(".project.json"), content).expect("write .project.json");
@@ -826,4 +829,79 @@ fn a_root_shaped_json_pair_is_detected_as_a_json_project() {
         detect_format(dir.path()).expect("readable"),
         ProjectFormat::Json
     );
+}
+
+// ----- writing json documents -----
+
+fn minimal_snapshot() -> crate::project::ManifestSnapshot {
+    json_snapshot(
+        &InterchangeProjectInfoRaw::minimal("widgets".into(), "1.0.0".into()),
+        &InterchangeProjectMetadataRaw::minimal("1970-01-01T00:00:00Z".into()),
+    )
+}
+
+#[test]
+fn a_write_replaces_only_the_json_documents_it_names() -> Result<(), Box<dyn std::error::Error>> {
+    use crate::project::JsonDocuments;
+
+    let dir = tempdir()?;
+    let hand_formatted = r#"{"index":{},"created":"1970-01-01T00:00:00Z"}"#;
+    std::fs::write(dir.path().join(".meta.json"), hand_formatted)?;
+    std::fs::write(dir.path().join(".project.json"), "{}")?;
+    let mut project = LocalSrcProject::new_access(dir.path(), None);
+
+    project.put_manifest(&minimal_snapshot(), JsonDocuments::Info, true)?;
+
+    assert_eq!(
+        std::fs::read_to_string(dir.path().join(".meta.json"))?,
+        hand_formatted
+    );
+    assert!(std::fs::read_to_string(dir.path().join(".project.json"))?.contains("widgets"));
+    Ok(())
+}
+
+#[test]
+fn a_failure_while_staging_leaves_every_json_document_as_it_was()
+-> Result<(), Box<dyn std::error::Error>> {
+    use crate::project::JsonDocuments;
+
+    let dir = tempdir()?;
+    std::fs::write(dir.path().join(".meta.json"), "old meta")?;
+    std::fs::write(dir.path().join(".project.json"), "old info")?;
+    // The second document cannot be staged: its sibling is a directory.
+    std::fs::create_dir(dir.path().join("..project.json.sysand-tmp"))?;
+    let mut project = LocalSrcProject::new_access(dir.path(), None);
+
+    project
+        .put_manifest(&minimal_snapshot(), JsonDocuments::Both, true)
+        .expect_err("the second document cannot be staged");
+
+    assert_eq!(
+        std::fs::read_to_string(dir.path().join(".meta.json"))?,
+        "old meta"
+    );
+    assert_eq!(
+        std::fs::read_to_string(dir.path().join(".project.json"))?,
+        "old info"
+    );
+    assert!(!wrapfs::exists(dir.path().join("..meta.json.sysand-tmp"))?);
+    Ok(())
+}
+
+#[test]
+fn writing_json_documents_that_are_there_is_refused_without_overwrite()
+-> Result<(), Box<dyn std::error::Error>> {
+    use crate::project::JsonDocuments;
+
+    let dir = tempdir()?;
+    std::fs::write(dir.path().join(".project.json"), "old info")?;
+    let mut project = LocalSrcProject::new_access(dir.path(), None);
+
+    let error = project
+        .put_manifest(&minimal_snapshot(), JsonDocuments::Both, false)
+        .expect_err("the project information is already there");
+
+    assert!(error.to_string().contains("`.project.json` already exists"));
+    assert!(!wrapfs::exists(dir.path().join(".meta.json"))?);
+    Ok(())
 }

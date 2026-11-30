@@ -13,14 +13,14 @@ use crate::{
     context::ProjectContext,
     env::utils::{CloneError, clone_project},
     lock::Source,
-    manifest::{MODEL_TOML_FILE, edit::DocumentMut, kpar_view},
+    manifest::MODEL_TOML_FILE,
     model::{
         InterchangeProjectInfoRaw, InterchangeProjectMetadataRaw, META_JSON_FILE, PROJECT_JSON_FILE,
     },
     project::{
-        CanonicalizationError, FormatError, ManifestWriteError, ProjectDefinition, ProjectFormat,
-        ProjectMut, ProjectRead, VersionAndUsage, utils::ProjectDeserializationError,
-        version_and_usage_by_definition,
+        CanonicalizationError, FormatError, JsonDocuments, ManifestDocuments, ManifestSnapshot,
+        ProjectDefinition, ProjectFormat, ProjectMut, ProjectRead, VersionAndUsage,
+        utils::ProjectDeserializationError, version_and_usage_by_definition,
     },
 };
 
@@ -31,12 +31,11 @@ use super::ProjectChecksum;
 pub struct InMemoryProject {
     pub info: Option<InterchangeProjectInfoRaw>,
     pub meta: Option<InterchangeProjectMetadataRaw>,
-    /// The project's `model.toml` text, if it has one; parsing it is
-    /// [`ProjectRead::get_project`]'s job.
+    /// The project's `model.toml` manifest, if it has one.
     ///
     /// A project holding this *and* `info`/`meta` is ambiguous, and is
     /// refused when read.
-    pub model_toml: Option<String>,
+    pub model_toml: Option<ManifestSnapshot>,
     pub files: HashMap<Utf8UnixPathBuf, String>,
     pub nominal_sources: Vec<Source>,
     /// What [`ProjectRead::source_may_offer_multiple_versions`] answers. An
@@ -48,6 +47,13 @@ pub struct InMemoryProject {
 impl InMemoryProject {
     pub fn new() -> Self {
         Self::default()
+    }
+
+    /// The text of the project's `model.toml`, if it has one.
+    pub fn model_toml_text(&self) -> Option<String> {
+        self.model_toml
+            .as_ref()
+            .and_then(ManifestSnapshot::toml_text)
     }
 
     pub fn from_info_meta(
@@ -83,55 +89,51 @@ impl InMemoryProject {
 }
 
 impl ProjectMut for InMemoryProject {
-    fn put_info(
+    fn put_manifest(
         &mut self,
-        info: &InterchangeProjectInfoRaw,
+        manifest: &ManifestSnapshot,
+        json: JsonDocuments,
         overwrite: bool,
     ) -> Result<(), InMemoryError> {
-        self.format()?.check_json_write(PROJECT_JSON_FILE)?;
-        if !overwrite && self.info.is_some() {
-            return Err(InMemoryError::AlreadyExists(
-                "project already has an information file".to_owned(),
-            ));
+        match manifest.documents() {
+            ManifestDocuments::Toml(_) => {
+                self.format()?.check_toml_write()?;
+                if !overwrite && self.model_toml.is_some() {
+                    return Err(InMemoryError::AlreadyExists(format!(
+                        "project already has a `{MODEL_TOML_FILE}`"
+                    )));
+                }
+                self.model_toml = Some(manifest.clone());
+            }
+            ManifestDocuments::Json(_) => {
+                let definition = manifest
+                    .json_definition()
+                    .ok_or(FormatError::JsonWriteToToml(PROJECT_JSON_FILE))?;
+                let format = self.format()?;
+                if json.has_info() {
+                    format.check_json_write(PROJECT_JSON_FILE)?;
+                    if !overwrite && self.info.is_some() {
+                        return Err(InMemoryError::AlreadyExists(
+                            "project already has an information file".to_owned(),
+                        ));
+                    }
+                }
+                if json.has_meta() {
+                    format.check_json_write(META_JSON_FILE)?;
+                    if !overwrite && self.meta.is_some() {
+                        return Err(InMemoryError::AlreadyExists(
+                            "project already has a meta manifest".to_owned(),
+                        ));
+                    }
+                }
+                if json.has_info() {
+                    self.info = Some(definition.info().clone());
+                }
+                if json.has_meta() {
+                    self.meta = Some(definition.meta().clone());
+                }
+            }
         }
-
-        self.info = Some(info.clone());
-
-        Ok(())
-    }
-
-    fn put_meta(
-        &mut self,
-        meta: &InterchangeProjectMetadataRaw,
-        overwrite: bool,
-    ) -> Result<(), InMemoryError> {
-        self.format()?.check_json_write(META_JSON_FILE)?;
-        if !overwrite && self.meta.is_some() {
-            return Err(InMemoryError::AlreadyExists(
-                "project already has a meta manifest".to_owned(),
-            ));
-        }
-
-        self.meta = Some(meta.clone());
-
-        Ok(())
-    }
-
-    fn put_manifest_document(
-        &mut self,
-        document: &DocumentMut,
-        overwrite: bool,
-    ) -> Result<(), ManifestWriteError<InMemoryError>> {
-        self.format()?
-            .check_toml_write()
-            .map_err(InMemoryError::from)?;
-        if !overwrite && self.model_toml.is_some() {
-            return Err(InMemoryError::AlreadyExists(format!(
-                "project already has a `{MODEL_TOML_FILE}`"
-            ))
-            .into());
-        }
-        self.model_toml = Some(document.to_string());
         Ok(())
     }
 
@@ -189,13 +191,11 @@ impl ProjectRead for InMemoryProject {
             }
             .into()),
             ProjectFormat::Toml => {
-                let text = self
+                let manifest = self
                     .model_toml
                     .as_ref()
                     .ok_or(InMemoryError::MissingInfoMeta)?;
-                Ok(Some(ProjectDefinition::Toml(Box::new(
-                    kpar_view::resolved_of_text(MODEL_TOML_FILE, text)?,
-                ))))
+                Ok(Some(manifest.definition().clone()))
             }
             ProjectFormat::Json | ProjectFormat::Neither => Ok(ProjectDefinition::from_json(
                 self.info.clone(),

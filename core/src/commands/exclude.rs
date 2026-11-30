@@ -14,7 +14,7 @@ use crate::{
         project::ResolvedProject,
     },
     project::{
-        JsonEdit,
+        JsonDocuments, JsonEdit,
         local_src::{LocalSrcError, LocalSrcProject},
     },
 };
@@ -40,8 +40,6 @@ pub enum ExcludeError<ProjectError> {
     /// The manifest edit was refused.
     #[error(transparent)]
     Edit(EditError),
-    #[error(transparent)]
-    ManifestWrite(#[from] crate::project::ManifestWriteError<ProjectError>),
     /// A Syside-metamodel `model.toml` has no `sources` to remove from.
     #[error("a Syside-metamodel project lists no `sources`; its files are reached from its `root`")]
     RootOnly,
@@ -71,6 +69,10 @@ pub struct ExcludeFiles {
 impl ManifestEdit for ExcludeFiles {
     type Output = Vec<SourceExclusionOutcome>;
     type Error = ExcludeError<LocalSrcError>;
+
+    fn json_documents(&self) -> JsonDocuments {
+        JsonDocuments::Meta
+    }
 
     fn toml(
         self,

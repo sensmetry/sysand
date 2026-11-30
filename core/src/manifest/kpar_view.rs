@@ -332,7 +332,11 @@ pub fn view<E>(
 ///
 /// `file` names the document in messages; nothing here opens one. The
 /// project is resolved standalone, as a member of no workspace, so every
-/// inheritance marker is refused. Warnings are logged.
+/// inheritance marker is refused. Resolving is the second half of
+/// validation: `metamodel` is required, `sources` and `root` must suit the
+/// metamodel's family, the spec kind's language must admit the listed
+/// files, and `stdlib` needs an OMG publisher and metamodel. Warnings are
+/// logged.
 pub fn resolved_of_text(
     file: &str,
     text: &str,
@@ -347,18 +351,6 @@ pub fn resolved_of_document(
     root: &toml_edit::Table,
 ) -> Result<ResolvedProject, ProjectDeserializationError> {
     resolved_of_parsed(file, ModelToml::parse_document(file, root))
-}
-
-/// Validate the `model.toml` `text` of a project that is a member of no
-/// workspace, as reading it would.
-///
-/// Beyond parsing, resolving the standalone manifest is the second half of
-/// validation: inheritance markers are refused, `metamodel` is required,
-/// `sources` and `root` must suit the metamodel's family, the spec kind's
-/// language must admit the listed files, and `stdlib` needs an OMG
-/// publisher and metamodel.
-pub fn validate_model_toml(text: &str) -> Result<ResolvedProject, ProjectDeserializationError> {
-    resolved_of_text(crate::manifest::MODEL_TOML_FILE, text)
 }
 
 /// [`resolved_of_text`] for a `model.toml` that was already parsed.

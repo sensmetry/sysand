@@ -10,7 +10,7 @@ use crate::{
     manifest::project::ResolvedProject,
     model::UsageRef,
     project::{
-        JsonEdit,
+        JsonDocuments, JsonEdit,
         local_src::{LocalSrcError, LocalSrcProject},
         utils::Identifier,
     },
@@ -42,17 +42,6 @@ pub enum RemoveError<ProjectError> {
     UsageSpelledDifferently { requested: String, existing: String },
     #[error("project is missing project information")]
     MissingInfo,
-}
-
-impl<ProjectError> From<crate::project::ManifestWriteError<ProjectError>>
-    for RemoveError<ProjectError>
-{
-    fn from(error: crate::project::ManifestWriteError<ProjectError>) -> Self {
-        match error {
-            crate::project::ManifestWriteError::Project(e) => Self::Project(e),
-            crate::project::ManifestWriteError::Unsupported => Self::MissingInfo,
-        }
-    }
 }
 
 #[cfg(feature = "filesystem")]
@@ -110,6 +99,10 @@ impl<'a> RemoveUsage<'a> {
 impl ManifestEdit for RemoveUsage<'_> {
     type Output = Vec<InterchangeProjectUsageRaw>;
     type Error = RemoveError<LocalSrcError>;
+
+    fn json_documents(&self) -> JsonDocuments {
+        JsonDocuments::Info
+    }
 
     fn toml(
         self,

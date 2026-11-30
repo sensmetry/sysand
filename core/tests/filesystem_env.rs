@@ -1,6 +1,17 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 // SPDX-FileCopyrightText: © 2025 Sysand contributors <opensource@sensmetry.com>
 
+/// The json project the documents are.
+fn json_project(
+    info: &sysand_core::model::InterchangeProjectInfoRaw,
+    meta: &sysand_core::model::InterchangeProjectMetadataRaw,
+) -> sysand_core::project::ManifestSnapshot {
+    sysand_core::project::ManifestSnapshot::from_definition(
+        sysand_core::project::JsonDefinition::new(info.clone(), meta.clone())
+            .expect("valid documents"),
+    )
+}
+
 #[cfg(feature = "filesystem")]
 mod filesystem_tests {
     use std::{
@@ -127,7 +138,11 @@ version = \"0.2\"
             };
 
             let mut source_project = InMemoryProject::default();
-            source_project.put_project(&info, &meta, true)?;
+            source_project.put_manifest(
+                &super::json_project(&info, &meta),
+                sysand_core::project::JsonDocuments::Both,
+                true,
+            )?;
             source_project.write_source(
                 Utf8UnixPath::new("Pkg.sysml"),
                 &mut Cursor::new("package Pkg;"),
@@ -216,7 +231,11 @@ version = \"0.2\"
                 checksum: None,
             };
             let mut other_project = InMemoryProject::default();
-            other_project.put_project(&info, &meta, true)?;
+            other_project.put_manifest(
+                &super::json_project(&info, &meta),
+                sysand_core::project::JsonDocuments::Both,
+                true,
+            )?;
             other_project.write_source(
                 Utf8UnixPath::new("Other.sysml"),
                 &mut Cursor::new("package Other;"),
@@ -329,7 +348,11 @@ version = \"0.2\"
 
         let mut source_project = InMemoryProject::default();
 
-        source_project.put_project(&info, &meta, true)?;
+        source_project.put_manifest(
+            &super::json_project(&info, &meta),
+            sysand_core::project::JsonDocuments::Both,
+            true,
+        )?;
 
         let source_path = Utf8UnixPath::new("SomePackage.sysml");
         let source_code = "package SomePackage;";

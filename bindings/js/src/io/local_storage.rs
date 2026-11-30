@@ -10,14 +10,14 @@ use sysand_core::project::{
     version_and_usage_by_definition,
 };
 use sysand_core::{
-    manifest::{MODEL_TOML_FILE, edit::DocumentMut, kpar_view, project::ResolvedProject},
+    manifest::{MODEL_TOML_FILE, kpar_view, project::ResolvedProject},
     model::{
-        InterchangeProjectInfoPartial, InterchangeProjectInfoRaw,
-        InterchangeProjectMetadataPartial, InterchangeProjectMetadataRaw, META_JSON_FILE,
+        InterchangeProjectInfoPartial, InterchangeProjectMetadataPartial, META_JSON_FILE,
         PROJECT_JSON_FILE, PartialManifest,
     },
     project::{
-        ManifestWriteError, ProjectDefinition, ProjectFormat, ProjectMut, ProjectRead,
+        JsonDocuments, ManifestDocuments, ManifestSnapshot, ProjectDefinition, ProjectFormat,
+        ProjectMut, ProjectRead,
         utils::{FsIoError, ProjectDeserializationError, read_json_manifest},
     },
 };
@@ -120,21 +120,39 @@ impl ProjectLocalBrowserStorage {
         }
     }
 
-    /// Write `value` as the json manifest `file`.
-    fn write_json(
+    /// Write the manifest files in order. A failed write puts back the
+    /// files already written, as they were.
+    fn write_manifest_files(
         &self,
-        file: &'static str,
-        value: &impl serde::Serialize,
+        files: &[(&'static str, String)],
         overwrite: bool,
     ) -> Result<(), Error> {
-        self.format()?
-            .check_json_write(file)
-            .map_err(|problem| self.format_error(problem))?;
-        let path = self.root_path.join(file);
-        if !overwrite && self.vfs.exists(&path)? {
-            return Err(Error::AlreadyExists(file.into()));
+        if !overwrite {
+            for (file, _) in files {
+                if self.vfs.exists(self.root_path.join(file))? {
+                    return Err(Error::AlreadyExists((*file).into()));
+                }
+            }
         }
-        self.vfs.write_serialisable(&path, value)?;
+        let mut written = Vec::new();
+        for (file, contents) in files {
+            let path = self.root_path.join(file);
+            let before = if self.vfs.exists(&path)? {
+                Some(self.vfs.read_string(&path)?)
+            } else {
+                None
+            };
+            if let Err(error) = self.vfs.write_string(&path, contents) {
+                for (path, before) in written.iter().rev() {
+                    drop(match before {
+                        Some(text) => self.vfs.write_string(path, text),
+                        None => self.vfs.delete(path),
+                    });
+                }
+                return Err(error.into());
+            }
+            written.push((path, before));
+        }
         Ok(())
     }
 
@@ -254,40 +272,43 @@ impl ProjectRead for ProjectLocalBrowserStorage {
 }
 
 impl ProjectMut for ProjectLocalBrowserStorage {
-    fn put_info(
+    fn put_manifest(
         &mut self,
-        info: &InterchangeProjectInfoRaw,
+        manifest: &ManifestSnapshot,
+        json: JsonDocuments,
         overwrite: bool,
     ) -> Result<(), Self::Error> {
-        self.write_json(PROJECT_JSON_FILE, info, overwrite)
-    }
-
-    fn put_meta(
-        &mut self,
-        meta: &InterchangeProjectMetadataRaw,
-        overwrite: bool,
-    ) -> Result<(), Self::Error> {
-        self.write_json(META_JSON_FILE, meta, overwrite)
-    }
-
-    fn put_manifest_document(
-        &mut self,
-        document: &DocumentMut,
-        overwrite: bool,
-    ) -> Result<(), ManifestWriteError<Self::Error>> {
-        self.format()?
-            .check_toml_write()
-            .map_err(|problem| self.format_error(problem))?;
-
-        let manifest_path = self.root_path.join(MODEL_TOML_FILE);
-        if !overwrite && self.vfs.exists(&manifest_path).map_err(Error::from)? {
-            return Err(Error::AlreadyExists(MODEL_TOML_FILE.into()).into());
+        let mut files = Vec::new();
+        match manifest.documents() {
+            ManifestDocuments::Toml(document) => {
+                self.format()?
+                    .check_toml_write()
+                    .map_err(|problem| self.format_error(problem))?;
+                files.push((MODEL_TOML_FILE, document.text()));
+            }
+            ManifestDocuments::Json(maps) => {
+                let format = self.format()?;
+                if json.has_meta() {
+                    format
+                        .check_json_write(META_JSON_FILE)
+                        .map_err(|problem| self.format_error(problem))?;
+                    files.push((
+                        META_JSON_FILE,
+                        serde_json::to_string(maps.meta()).map_err(LocalStorageError::from)?,
+                    ));
+                }
+                if json.has_info() {
+                    format
+                        .check_json_write(PROJECT_JSON_FILE)
+                        .map_err(|problem| self.format_error(problem))?;
+                    files.push((
+                        PROJECT_JSON_FILE,
+                        serde_json::to_string(maps.info()).map_err(LocalStorageError::from)?,
+                    ));
+                }
+            }
         }
-
-        self.vfs
-            .write_string(&manifest_path, document.to_string())
-            .map_err(Error::from)?;
-        Ok(())
+        self.write_manifest_files(&files, overwrite)
     }
 
     fn write_source<P: AsRef<Utf8UnixPath>, R: Read>(

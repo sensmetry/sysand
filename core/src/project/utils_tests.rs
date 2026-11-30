@@ -234,3 +234,89 @@ fn write_atomic_leaves_no_sibling_behind_when_the_rename_fails() {
 
     assert!(!wrapfs::exists(dir.path().join(".model.toml.sysand-tmp")).unwrap());
 }
+
+#[cfg(feature = "filesystem")]
+#[test]
+fn a_staged_file_replaces_its_target_only_when_committed() {
+    use crate::project::utils::wrapfs;
+
+    let dir = camino_tempfile::tempdir().unwrap();
+    let path = dir.path().join("model.toml");
+    std::fs::write(&path, "old").unwrap();
+
+    let staged = wrapfs::stage(&path, "new").unwrap();
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), "old");
+    staged.commit().unwrap();
+
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), "new");
+    assert!(!wrapfs::exists(dir.path().join(".model.toml.sysand-tmp")).unwrap());
+}
+
+#[cfg(feature = "filesystem")]
+#[test]
+fn a_staged_file_that_is_dropped_leaves_nothing_behind() {
+    use crate::project::utils::wrapfs;
+
+    let dir = camino_tempfile::tempdir().unwrap();
+    let path = dir.path().join("model.toml");
+    std::fs::write(&path, "old").unwrap();
+
+    drop(wrapfs::stage(&path, "new").unwrap());
+
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), "old");
+    assert!(!wrapfs::exists(dir.path().join(".model.toml.sysand-tmp")).unwrap());
+}
+
+#[cfg(feature = "filesystem")]
+#[test]
+fn a_stale_sibling_is_overwritten_by_the_next_write() {
+    use crate::project::utils::wrapfs;
+
+    let dir = camino_tempfile::tempdir().unwrap();
+    let path = dir.path().join("model.toml");
+    std::fs::write(dir.path().join(".model.toml.sysand-tmp"), "stale").unwrap();
+
+    wrapfs::write_atomic(&path, "new").unwrap();
+
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), "new");
+    assert!(!wrapfs::exists(dir.path().join(".model.toml.sysand-tmp")).unwrap());
+}
+
+#[cfg(feature = "filesystem")]
+#[test]
+fn a_failure_while_staging_replaces_none_of_the_targets() {
+    use crate::project::utils::wrapfs;
+
+    let dir = camino_tempfile::tempdir().unwrap();
+    let first = dir.path().join(".project.json");
+    let second = dir.path().join("missing-directory").join(".meta.json");
+    std::fs::write(&first, "old").unwrap();
+
+    wrapfs::write_all_atomic([
+        (first.as_path(), b"new".as_slice()),
+        (second.as_path(), b"new".as_slice()),
+    ])
+    .unwrap_err();
+
+    assert_eq!(std::fs::read_to_string(&first).unwrap(), "old");
+    assert!(!wrapfs::exists(dir.path().join("..project.json.sysand-tmp")).unwrap());
+}
+
+#[cfg(feature = "filesystem")]
+#[test]
+fn every_file_is_replaced_once_all_are_staged() {
+    use crate::project::utils::wrapfs;
+
+    let dir = camino_tempfile::tempdir().unwrap();
+    let first = dir.path().join(".project.json");
+    let second = dir.path().join(".meta.json");
+
+    wrapfs::write_all_atomic([
+        (first.as_path(), b"a".as_slice()),
+        (second.as_path(), b"b".as_slice()),
+    ])
+    .unwrap();
+
+    assert_eq!(std::fs::read_to_string(&first).unwrap(), "a");
+    assert_eq!(std::fs::read_to_string(&second).unwrap(), "b");
+}

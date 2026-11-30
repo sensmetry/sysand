@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 // SPDX-FileCopyrightText: © 2026 Sysand contributors <opensource@sensmetry.com>
 
+use crate::project::snapshot_testing::PutManifest as _;
 use std::{collections::HashMap, num::NonZeroU64};
 
 use indexmap::IndexMap;
@@ -14,7 +15,7 @@ use crate::{
     },
     lock::{Lock, Project, Source},
     model::{InterchangeProjectInfo, InterchangeProjectMetadata, ProjectName},
-    project::{ProjectChecksum, ProjectMut as _, ProjectRead as _, memory::InMemoryProject},
+    project::{ProjectChecksum, ProjectRead as _, memory::InMemoryProject},
     sync::{SyncError, SyncOutcome, SyncedProject, do_sync, try_install},
 };
 

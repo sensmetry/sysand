@@ -257,7 +257,7 @@ fn init_error_to_pyerr(err: InitError<LocalSrcError>) -> PyErr {
     let e = format_err(&err);
     match err {
         InitError::Identifier(..) | InitError::ProjectField(..) => PyValueError::new_err(e),
-        InitError::TomlWrite(..) => PyRuntimeError::new_err(e),
+        InitError::Manifest(..) | InitError::Validation(..) => PyRuntimeError::new_err(e),
         InitError::SemVerParse(..)
         | InitError::SPDXLicenseParse(..)
         | InitError::Metamodel(..)

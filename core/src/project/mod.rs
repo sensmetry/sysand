@@ -15,7 +15,7 @@ use std::{
 use thiserror::Error;
 use utils::FsIoError;
 
-pub use json_documents::{JsonEdit, JsonMaps};
+pub use json_documents::{JsonDocuments, JsonEdit, JsonMaps};
 pub use sysand_macros::ProjectMut;
 pub use sysand_macros::ProjectRead;
 pub use typed_path::Utf8UnixPath;
@@ -40,6 +40,8 @@ use crate::{
     utils::{SP, lowercase_hex},
 };
 
+use self::utils::ProjectDeserializationError;
+
 #[cfg(all(feature = "filesystem", feature = "networking"))]
 pub mod any;
 pub mod editable;
@@ -56,6 +58,8 @@ pub mod memory;
 pub mod null;
 #[cfg(all(feature = "filesystem", feature = "networking"))]
 pub mod reqwest_kpar_download;
+#[cfg(test)]
+pub(crate) mod snapshot_testing;
 // TODO: reintroduce `reqwest_kpar_ranged`
 #[cfg(feature = "networking")]
 pub mod reqwest_src;
@@ -130,32 +134,6 @@ impl<E: ErrorBound> CanonicalizationError<E> {
         match self {
             Self::ProjectRead(e) => CanonicalizationError::ProjectRead(f(e)),
             Self::FileRead(p, io) => CanonicalizationError::FileRead(p, io),
-        }
-    }
-}
-
-/// Why a manifest could not be stored.
-#[derive(Error, Debug)]
-pub enum ManifestWriteError<WriteError> {
-    #[error(transparent)]
-    Project(#[from] WriteError),
-    /// The project has nowhere to put one (a KPAR, a remote source project,
-    /// an index entry).
-    #[error("this project cannot store a `model.toml` manifest")]
-    Unsupported,
-}
-
-impl<E: ErrorBound> ManifestWriteError<E> {
-    /// Map the inner write error, leaving the rest alone. Used by the
-    /// `ProjectMut` derive to rewrap a variant's error.
-    pub fn map_project_write<F, E2>(self, f: F) -> ManifestWriteError<E2>
-    where
-        F: FnOnce(E) -> E2,
-        E2: ErrorBound,
-    {
-        match self {
-            Self::Project(e) => ManifestWriteError::Project(f(e)),
-            Self::Unsupported => ManifestWriteError::Unsupported,
         }
     }
 }
@@ -339,6 +317,21 @@ pub struct ManifestSnapshot {
     documents: ManifestDocuments,
 }
 
+/// Snapshots are equal when their documents are: the definition is the
+/// resolution of the document.
+impl PartialEq for ManifestSnapshot {
+    fn eq(&self, other: &Self) -> bool {
+        match (&self.documents, &other.documents) {
+            (ManifestDocuments::Toml(a), ManifestDocuments::Toml(b)) => a.text() == b.text(),
+            (ManifestDocuments::Json(a), ManifestDocuments::Json(b)) => a == b,
+            (ManifestDocuments::Toml(_), ManifestDocuments::Json(_))
+            | (ManifestDocuments::Json(_), ManifestDocuments::Toml(_)) => false,
+        }
+    }
+}
+
+impl Eq for ManifestSnapshot {}
+
 /// The documents of a [`ManifestSnapshot`], in the format of its
 /// definition.
 #[derive(Clone, Debug)]
@@ -349,7 +342,7 @@ pub enum ManifestDocuments {
 
 impl ManifestSnapshot {
     /// A `model.toml` project: `resolved` is the resolution of `document`.
-    pub fn toml(resolved: ResolvedProject, document: TomlDocument) -> Self {
+    pub(crate) fn toml(resolved: ResolvedProject, document: TomlDocument) -> Self {
         Self {
             definition: ProjectDefinition::Toml(Box::new(resolved)),
             documents: ManifestDocuments::Toml(document),
@@ -357,10 +350,59 @@ impl ManifestSnapshot {
     }
 
     /// A json project: `definition` is the validation of `maps`.
-    pub fn json(definition: JsonDefinition, maps: JsonMaps) -> Self {
+    pub(crate) fn json(definition: JsonDefinition, maps: JsonMaps) -> Self {
         Self {
             definition: ProjectDefinition::Json(definition),
             documents: ManifestDocuments::Json(maps),
+        }
+    }
+
+    /// A `model.toml` project that is a member of no workspace: the
+    /// document is resolved standalone, so every inheritance marker is
+    /// refused.
+    pub fn standalone(document: DocumentMut) -> Result<Self, ProjectDeserializationError> {
+        let resolved = kpar_view::resolved_of_document(MODEL_TOML_FILE, document.as_table())?;
+        Ok(Self::toml(resolved, TomlDocument::Editable(document)))
+    }
+
+    /// A json project that is the validation of `maps`.
+    pub fn from_json_maps(maps: JsonMaps) -> Result<Self, ProjectDeserializationError> {
+        let definition = maps.validate()?;
+        Ok(Self::json(definition, maps))
+    }
+
+    /// A json project that is `definition`, whose documents are what the
+    /// definition writes.
+    pub fn from_definition(definition: JsonDefinition) -> Self {
+        let maps = JsonMaps::of_written(&definition);
+        Self::json(definition, maps)
+    }
+
+    /// The text of the `model.toml`, when the project is a `model.toml` one.
+    pub fn toml_text(&self) -> Option<String> {
+        match &self.documents {
+            ManifestDocuments::Toml(document) => Some(document.text()),
+            ManifestDocuments::Json(_) => None,
+        }
+    }
+
+    /// The validated json project, when the project is a json one.
+    pub fn json_definition(&self) -> Option<&JsonDefinition> {
+        match &self.definition {
+            ProjectDefinition::Json(definition) => Some(definition),
+            ProjectDefinition::Toml(_) => None,
+        }
+    }
+
+    /// The resolved project and the document it is the resolution of, when
+    /// the project is a `model.toml` one.
+    #[cfg(feature = "filesystem")]
+    pub(crate) fn as_toml(&self) -> Option<(&ResolvedProject, &TomlDocument)> {
+        match (&self.definition, &self.documents) {
+            (ProjectDefinition::Toml(resolved), ManifestDocuments::Toml(document)) => {
+                Some((resolved, document))
+            }
+            _ => None,
         }
     }
 
@@ -1300,27 +1342,24 @@ impl<ProjectError> From<FsIoError> for ProjectOrIOError<ProjectError> {
 }
 
 pub trait ProjectMut: ProjectRead {
-    fn put_info(
+    /// Store the project's manifest: a `model.toml`, or the json documents
+    /// `json` names. A `model.toml` snapshot has one document, so `json`
+    /// does not apply to it.
+    ///
+    /// The snapshot is valid already, and nothing here checks it again.
+    /// `overwrite` governs a manifest that is already there. A project that
+    /// holds one format refuses the other; a directory holding both is
+    /// ambiguous and refuses either.
+    ///
+    /// A failed call leaves the manifest files as they were and no file of
+    /// its own behind, except that a failure while replacing the second of
+    /// two json documents leaves the first replaced.
+    fn put_manifest(
         &mut self,
-        info: &InterchangeProjectInfoRaw,
+        manifest: &ManifestSnapshot,
+        json: JsonDocuments,
         overwrite: bool,
     ) -> Result<(), Self::Error>;
-
-    fn put_meta(
-        &mut self,
-        meta: &InterchangeProjectMetadataRaw,
-        overwrite: bool,
-    ) -> Result<(), Self::Error>;
-
-    fn put_project(
-        &mut self,
-        info: &InterchangeProjectInfoRaw,
-        meta: &InterchangeProjectMetadataRaw,
-        overwrite: bool,
-    ) -> Result<(), Self::Error> {
-        self.put_info(info, overwrite)?;
-        self.put_meta(meta, overwrite)
-    }
 
     fn write_source<P: AsRef<Utf8UnixPath>, R: Read>(
         &mut self,
@@ -1328,39 +1367,16 @@ pub trait ProjectMut: ProjectRead {
         source: &mut R,
         overwrite: bool,
     ) -> Result<(), Self::Error>;
-
-    /// Store a `model.toml` manifest.
-    ///
-    /// The document is what [`crate::manifest::edit::render_new`] built or
-    /// [`crate::manifest::edit::open`] parsed. A project with nowhere to
-    /// put one returns [`ManifestWriteError::Unsupported`].
-    ///
-    /// `overwrite` governs a manifest that is already there, as for the two
-    /// json documents. Whether a project that holds json documents accepts a
-    /// manifest beside them is up to the implementation; a directory refuses,
-    /// as it would be ambiguous.
-    fn put_manifest_document(
-        &mut self,
-        document: &DocumentMut,
-        overwrite: bool,
-    ) -> Result<(), ManifestWriteError<Self::Error>>;
 }
 
 impl<T: ProjectMut> ProjectMut for &mut T {
-    fn put_info(
+    fn put_manifest(
         &mut self,
-        info: &InterchangeProjectInfoRaw,
+        manifest: &ManifestSnapshot,
+        json: JsonDocuments,
         overwrite: bool,
     ) -> Result<(), Self::Error> {
-        (**self).put_info(info, overwrite)
-    }
-
-    fn put_meta(
-        &mut self,
-        meta: &InterchangeProjectMetadataRaw,
-        overwrite: bool,
-    ) -> Result<(), Self::Error> {
-        (**self).put_meta(meta, overwrite)
+        (**self).put_manifest(manifest, json, overwrite)
     }
 
     fn write_source<P: AsRef<Utf8UnixPath>, R: Read>(
@@ -1370,23 +1386,6 @@ impl<T: ProjectMut> ProjectMut for &mut T {
         overwrite: bool,
     ) -> Result<(), Self::Error> {
         (**self).write_source(path, source, overwrite)
-    }
-
-    fn put_project(
-        &mut self,
-        info: &InterchangeProjectInfoRaw,
-        meta: &InterchangeProjectMetadataRaw,
-        overwrite: bool,
-    ) -> Result<(), Self::Error> {
-        (**self).put_project(info, meta, overwrite)
-    }
-
-    fn put_manifest_document(
-        &mut self,
-        document: &DocumentMut,
-        overwrite: bool,
-    ) -> Result<(), ManifestWriteError<Self::Error>> {
-        (**self).put_manifest_document(document, overwrite)
     }
 }
 

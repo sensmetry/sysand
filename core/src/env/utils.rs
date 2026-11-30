@@ -2,7 +2,10 @@
 // SPDX-FileCopyrightText: © 2025 Sysand contributors <opensource@sensmetry.com>
 
 use crate::{
-    project::{JsonDefinition, ProjectDefinition, ProjectMut, ProjectRead, utils::FsIoError},
+    project::{
+        JsonDefinition, JsonDocuments, ManifestSnapshot, ProjectDefinition, ProjectMut,
+        ProjectRead, utils::FsIoError,
+    },
     utils::license_file_stems,
 };
 
@@ -66,8 +69,12 @@ pub fn clone_read_project<P: ProjectRead, Q: ProjectMut>(
         }
         ProjectDefinition::Json(json) => {
             let (info, meta) = (json.info(), json.meta());
-            to.put_project(info, meta, overwrite)
-                .map_err(CloneError::EnvWrite)?;
+            to.put_manifest(
+                &ManifestSnapshot::from_definition(json.clone()),
+                JsonDocuments::Both,
+                overwrite,
+            )
+            .map_err(CloneError::EnvWrite)?;
 
             for source_path in &meta.source_paths(true) {
                 let mut source = from

@@ -194,9 +194,9 @@ pub fn command_migrate<Policy: HTTPAuthentication>(
     // deleted: a failed write must not leave a project with no manifest at
     // all. The migrated manifest has no inheritance markers, and the project
     // is no workspace member, so it is validated standalone.
-    let text = render_new(&manifest).to_string();
-    kpar_view::validate_model_toml(&text)?;
-    wrapfs::write_atomic(dir.join(MODEL_TOML_FILE), text)?;
+    let document = render_new(&manifest);
+    kpar_view::resolved_of_document(MODEL_TOML_FILE, document.as_table())?;
+    wrapfs::write_atomic(dir.join(MODEL_TOML_FILE), document.to_string())?;
     delete_json_pair(&dir)?;
 
     let header = sysand_core::style::get_style_config().header;

@@ -6,7 +6,7 @@ use crate::paths::{
 };
 use std::{
     fs::File,
-    io::{ErrorKind, Read, Write as _},
+    io::{ErrorKind, Read},
 };
 
 use camino::{Utf8Path, Utf8PathBuf};
@@ -19,8 +19,8 @@ use crate::{
     context::ProjectContext,
     lock::Source,
     manifest::{
-        MODEL_TOML_FILE, ModelToml, ParsedModelToml, TomlDocument, edit::DocumentMut, kpar_view,
-        project::ResolvedProject,
+        MODEL_TOML_FILE, ModelToml, ParsedModelToml, TomlDocument, diagnostics::Diagnostic,
+        kpar_view, project::ResolvedProject,
     },
     model::{
         InterchangeProjectInfoPartial, InterchangeProjectInfoRaw,
@@ -28,11 +28,12 @@ use crate::{
         PROJECT_JSON_FILE, PartialManifest,
     },
     project::{
-        FormatError, JsonDefinition, JsonMaps, ManifestSnapshot, ProjectDefinition, ProjectMut,
-        ProjectRead, VersionAndUsage,
+        FormatError, JsonDefinition, JsonDocuments, JsonMaps, ManifestDocuments, ManifestSnapshot,
+        ProjectDefinition, ProjectMut, ProjectRead, VersionAndUsage,
         utils::{ToPathBuf as _, wrapfs},
         version_and_usage_by_definition,
     },
+    utils::format_err,
 };
 
 use super::{
@@ -213,16 +214,47 @@ impl LocalSrcProject {
     }
 
     pub fn set_index(&mut self, new_index: IndexMap<String, String>) -> Result<(), LocalSrcError> {
-        let mut meta = match self.get_project()? {
+        self.replace_json(JsonDocuments::Meta, |_info, meta| {
+            meta.index = Some(new_index);
+        })
+    }
+
+    /// Replace `.project.json` with `info`, which must be valid with the
+    /// `.meta.json` the project has.
+    pub fn set_info(&mut self, info: InterchangeProjectInfoRaw) -> Result<(), LocalSrcError> {
+        self.replace_json(JsonDocuments::Info, |current, _meta| *current = info)
+    }
+
+    /// Replace `.meta.json` with `meta`, which must be valid with the
+    /// `.project.json` the project has.
+    pub fn set_meta(&mut self, meta: InterchangeProjectMetadataRaw) -> Result<(), LocalSrcError> {
+        self.replace_json(JsonDocuments::Meta, |_info, current| *current = meta)
+    }
+
+    /// Let `replace` change the json documents of the project, and write
+    /// the ones `documents` names when the result is valid.
+    fn replace_json(
+        &mut self,
+        documents: JsonDocuments,
+        replace: impl FnOnce(&mut InterchangeProjectInfoRaw, &mut InterchangeProjectMetadataRaw),
+    ) -> Result<(), LocalSrcError> {
+        let (mut info, mut meta) = match self.get_project()? {
             None => return Err(LocalSrcError::MissingMeta),
             Some(ProjectDefinition::Toml(_)) => {
                 return Err(self.format_error(FormatError::JsonWriteToToml(META_JSON_FILE)));
             }
-            Some(ProjectDefinition::Json(json)) => json.into_documents().1,
+            Some(ProjectDefinition::Json(json)) => json.into_documents(),
         };
-        meta.index = Some(new_index);
-        self.put_meta(&meta, true)?;
-        Ok(())
+        replace(&mut info, &mut meta);
+        let manifest = ManifestSnapshot::from_definition(JsonDefinition::new(info, meta).map_err(
+            |error| {
+                ProjectDeserializationError::invalid(
+                    META_JSON_FILE,
+                    Diagnostic::error(format_err(error)),
+                )
+            },
+        )?);
+        self.put_manifest(&manifest, documents, true)
     }
 }
 
@@ -235,53 +267,10 @@ impl LocalSrcProject {
             Ok(serde_json::from_str(&text)
                 .map_err(|e| ProjectDeserializationError::new(&path, e))?)
         };
-        Ok(JsonMaps {
-            info: read(PROJECT_JSON_FILE)?,
-            meta: read(META_JSON_FILE)?,
-        })
-    }
-
-    /// Write the documents of `after` that differ from `before`,
-    /// `.meta.json` first. Each file is replaced atomically; when
-    /// `.project.json` cannot be written, `.meta.json` is put back as it
-    /// was.
-    pub fn write_json_documents(
-        &self,
-        before: &JsonMaps,
-        after: &JsonMaps,
-    ) -> Result<(), LocalSrcError> {
-        self.write_json_document(META_JSON_FILE, &before.meta, &after.meta)?;
-        let written = self.write_json_document(PROJECT_JSON_FILE, &before.info, &after.info);
-        if written.is_err()
-            && let Err(rollback) =
-                self.write_json_document(META_JSON_FILE, &after.meta, &before.meta)
-        {
-            log::error!(
-                "`{META_JSON_FILE}` could not be put back after `{PROJECT_JSON_FILE}` failed to \
-                 be written: {rollback}"
-            );
-        }
-        written
-    }
-
-    fn write_json_document(
-        &self,
-        file: &'static str,
-        before: &serde_json::Map<String, serde_json::Value>,
-        after: &serde_json::Map<String, serde_json::Value>,
-    ) -> Result<(), LocalSrcError> {
-        if before == after {
-            return Ok(());
-        }
-        detect_format(&self.project_path)?
-            .check_json_write(file)
-            .map_err(|problem| self.format_error(problem))?;
-        let mut buf = serde_json::to_vec_pretty(after).map_err(|e| {
-            ProjectSerializationError::new(format!("failed to serialize `{file}`"), e)
-        })?;
-        buf.push(b'\n');
-        wrapfs::write_atomic(self.project_path.join(file), buf)?;
-        Ok(())
+        Ok(JsonMaps::new(
+            read(PROJECT_JSON_FILE)?,
+            read(META_JSON_FILE)?,
+        ))
     }
 }
 
@@ -390,10 +379,7 @@ impl LocalSrcProject {
             (Some((info, info_map)), Some((meta, meta_map))) => {
                 let definition = JsonDefinition::new(info, meta)
                     .map_err(|error| self.format_error(FormatError::Invalid(Box::new(error))))?;
-                let maps = JsonMaps {
-                    info: info_map,
-                    meta: meta_map,
-                };
+                let maps = JsonMaps::new(info_map, meta_map);
                 return Ok(Some(ManifestSnapshot::json(definition, maps)));
             }
             (info, meta) => (info.map(|(info, _)| info), meta.map(|(meta, _)| meta)),
@@ -484,66 +470,86 @@ impl LocalSrcProject {
         )?)
     }
 
-    /// Write `value` as the json manifest `file`, pretty-printed with a
-    /// trailing newline.
-    fn write_json(
+    /// Write the files, each as a sibling that replaces its target only
+    /// once every file is written. A target that exists is replaced only
+    /// with `overwrite`.
+    fn put_files(
         &self,
-        file: &'static str,
-        value: &impl serde::Serialize,
+        files: &[(&'static str, Vec<u8>)],
         overwrite: bool,
     ) -> Result<(), LocalSrcError> {
-        detect_format(&self.project_path)?
-            .check_json_write(file)
-            .map_err(|problem| self.format_error(problem))?;
-        let path = self.project_path.join(file);
-
+        if !overwrite {
+            for (file, _) in files {
+                if wrapfs::exists(self.project_path.join(file))? {
+                    return Err(LocalSrcError::AlreadyExists(format!(
+                        "`{file}` already exists"
+                    )));
+                }
+            }
+        }
         wrapfs::create_dir_all(&self.project_path)?;
-        let mut buf = serde_json::to_vec_pretty(value).map_err(|e| {
-            ProjectSerializationError::new(format!("failed to serialize `{path}`"), e)
-        })?;
-        buf.push(b'\n');
-        write_file(&path, &buf, overwrite, file)?;
-
+        let paths: Vec<_> = files
+            .iter()
+            .map(|(file, contents)| (self.project_path.join(file), contents.as_slice()))
+            .collect();
+        wrapfs::write_all_atomic(
+            paths
+                .iter()
+                .map(|(path, contents)| (path.as_path(), *contents)),
+        )?;
         Ok(())
     }
 }
 
+/// `document` pretty-printed with a trailing newline.
+fn json_bytes(
+    file: &str,
+    document: &serde_json::Map<String, serde_json::Value>,
+) -> Result<Vec<u8>, LocalSrcError> {
+    let mut buf = serde_json::to_vec_pretty(document)
+        .map_err(|e| ProjectSerializationError::new(format!("failed to serialize `{file}`"), e))?;
+    buf.push(b'\n');
+    Ok(buf)
+}
+
 impl ProjectMut for LocalSrcProject {
-    fn put_info(
+    fn put_manifest(
         &mut self,
-        info: &InterchangeProjectInfoRaw,
+        manifest: &ManifestSnapshot,
+        json: JsonDocuments,
         overwrite: bool,
     ) -> Result<(), LocalSrcError> {
-        self.write_json(PROJECT_JSON_FILE, info, overwrite)
-    }
-
-    fn put_meta(
-        &mut self,
-        meta: &InterchangeProjectMetadataRaw,
-        overwrite: bool,
-    ) -> Result<(), LocalSrcError> {
-        self.write_json(META_JSON_FILE, meta, overwrite)
-    }
-
-    fn put_manifest_document(
-        &mut self,
-        document: &DocumentMut,
-        overwrite: bool,
-    ) -> Result<(), crate::project::ManifestWriteError<LocalSrcError>> {
-        self.format()?
-            .check_toml_write()
-            .map_err(|problem| self.format_error(problem))?;
-
-        let path = self.project_path.join(MODEL_TOML_FILE);
-        wrapfs::create_dir_all(&self.project_path).map_err(LocalSrcError::from)?;
-        write_file(
-            &path,
-            document.to_string().as_bytes(),
-            overwrite,
-            MODEL_TOML_FILE,
-        )?;
-
-        Ok(())
+        match manifest.documents() {
+            ManifestDocuments::Toml(document) => {
+                self.format()?
+                    .check_toml_write()
+                    .map_err(|problem| self.format_error(problem))?;
+                self.put_files(
+                    &[(MODEL_TOML_FILE, document.text().into_bytes())],
+                    overwrite,
+                )
+            }
+            ManifestDocuments::Json(maps) => {
+                let format = detect_format(&self.project_path)?;
+                let mut files = Vec::new();
+                if json.has_meta() {
+                    format
+                        .check_json_write(META_JSON_FILE)
+                        .map_err(|problem| self.format_error(problem))?;
+                    files.push((META_JSON_FILE, json_bytes(META_JSON_FILE, maps.meta())?));
+                }
+                if json.has_info() {
+                    format
+                        .check_json_write(PROJECT_JSON_FILE)
+                        .map_err(|problem| self.format_error(problem))?;
+                    files.push((
+                        PROJECT_JSON_FILE,
+                        json_bytes(PROJECT_JSON_FILE, maps.info())?,
+                    ));
+                }
+                self.put_files(&files, overwrite)
+            }
+        }
     }
 
     fn write_source<P: AsRef<Utf8UnixPath>, R: Read>(
@@ -690,24 +696,6 @@ impl ProjectRead for LocalSrcProject {
     fn checksum_canonical_variant(&self) -> Result<ProjectChecksum, Self::Error> {
         Ok(ProjectChecksum::Project(self.project_checksum()?))
     }
-}
-
-/// Writes `contents` to the file at `path`. An existing file is replaced
-/// atomically when `overwrite`; otherwise it is an `AlreadyExists` error
-/// naming it as `what`.
-fn write_file(
-    path: &Utf8Path,
-    contents: &[u8],
-    overwrite: bool,
-    what: &str,
-) -> Result<(), LocalSrcError> {
-    if overwrite {
-        return Ok(wrapfs::write_atomic(path, contents)?);
-    }
-    let mut file = create_file(path, false, what)?;
-    file.write_all(contents)
-        .map_err(|e| FsIoError::WriteFile(path.into(), e))?;
-    Ok(())
 }
 
 /// Creates the file at `path`, truncating an existing one only when

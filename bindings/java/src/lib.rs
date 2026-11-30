@@ -31,7 +31,6 @@ use sysand_core::{
     env::{DEFAULT_ENV_NAME, local_directory::LocalWriteError},
     init::InitError,
     project::{
-        ProjectMut as _,
         local_src::{LocalSrcError, LocalSrcProject},
         utils::wrapfs,
     },
@@ -137,7 +136,8 @@ fn init<'local>(
                 }
                 InitError::Identifier(..)
                 | InitError::ProjectField(..)
-                | InitError::TomlWrite(..) => {
+                | InitError::Manifest(..)
+                | InitError::Validation(..) => {
                     env.throw_exception(ExceptionKind::SysandException, e);
                 }
                 InitError::SPDXLicenseParse(..) => {
@@ -433,7 +433,7 @@ fn set_project_info<'local>(
         env,
         &project_path,
         |env| java_info_to_raw(env, &info),
-        |project, value| project.put_info(&value, true),
+        LocalSrcProject::set_info,
     )
 }
 
@@ -450,7 +450,7 @@ fn set_project_metadata<'local>(
         env,
         &project_path,
         |env| java_metadata_to_raw(env, &metadata),
-        |project, value| project.put_meta(&value, true),
+        LocalSrcProject::set_meta,
     )
 }
 

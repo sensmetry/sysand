@@ -358,7 +358,7 @@ pub fn project_read_derive(input: TokenStream) -> TokenStream {
 /// reuses that implementation's `Error` type and introduces no associated
 /// types.
 ///
-/// `put_info`, `put_meta`, `write_source` and `put_manifest_document` are
+/// `put_manifest` and `write_source` are
 /// delegated to the active variant by a `match` on `self`, with errors
 /// forwarded into the enum's error type. All other methods keep the
 /// `ProjectMut` defaults.
@@ -401,16 +401,10 @@ pub fn project_mut_derive(input: TokenStream) -> TokenStream {
                 }
             }
             Ok((
-                // put_info_match
+                // put_manifest_match
                 quote! {
                     #enum_ident::#variant_ident(project) => project
-                        .put_info(info, overwrite)
-                        .map_err(#error_ident::#variant_ident)
-                },
-                // put_meta_match
-                quote! {
-                    #enum_ident::#variant_ident(project) => project
-                        .put_meta(meta, overwrite)
+                        .put_manifest(manifest, json, overwrite)
                         .map_err(#error_ident::#variant_ident)
                 },
                 // write_source_match
@@ -418,12 +412,6 @@ pub fn project_mut_derive(input: TokenStream) -> TokenStream {
                     #enum_ident::#variant_ident(project) => project
                         .write_source(path, source, overwrite)
                         .map_err(#error_ident::#variant_ident)
-                },
-                // put_manifest_document_match
-                quote! {
-                    #enum_ident::#variant_ident(project) => project
-                        .put_manifest_document(document, overwrite)
-                        .map_err(|e| e.map_project_write(#error_ident::#variant_ident))
                 },
             ))
         })
@@ -436,32 +424,19 @@ pub fn project_mut_derive(input: TokenStream) -> TokenStream {
         }
     };
 
-    let (put_info_match, put_meta_match, write_source_match, put_manifest_document_match): (
-        Vec<_>,
-        Vec<_>,
-        Vec<_>,
-        Vec<_>,
-    ) = variant_parts.iter().cloned().multiunzip();
+    let (put_manifest_match, write_source_match): (Vec<_>, Vec<_>) =
+        variant_parts.iter().cloned().multiunzip();
 
     let expanded = quote! {
         impl #impl_generics ProjectMut for #enum_ident #type_generics #where_clause {
-            fn put_info(
+            fn put_manifest(
                 &mut self,
-                info: &InterchangeProjectInfoRaw,
+                manifest: &::sysand_core::project::ManifestSnapshot,
+                json: ::sysand_core::project::JsonDocuments,
                 overwrite: bool,
             ) -> ::std::result::Result<(), Self::Error> {
                 match self {
-                    #( #put_info_match ),*
-                }
-            }
-
-            fn put_meta(
-                &mut self,
-                meta: &InterchangeProjectMetadataRaw,
-                overwrite: bool,
-            ) -> ::std::result::Result<(), Self::Error> {
-                match self {
-                    #( #put_meta_match ),*
+                    #( #put_manifest_match ),*
                 }
             }
 
@@ -473,19 +448,6 @@ pub fn project_mut_derive(input: TokenStream) -> TokenStream {
             ) -> ::std::result::Result<(), Self::Error> {
                 match self {
                     #( #write_source_match ),*
-                }
-            }
-
-            fn put_manifest_document(
-                &mut self,
-                document: &::sysand_core::manifest::edit::DocumentMut,
-                overwrite: bool,
-            ) -> ::std::result::Result<
-                (),
-                ::sysand_core::project::ManifestWriteError<Self::Error>,
-            > {
-                match self {
-                    #( #put_manifest_document_match ),*
                 }
             }
         }

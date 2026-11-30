@@ -15,7 +15,7 @@ use crate::{
     },
     model::InterchangeProjectUsage,
     project::{
-        JsonEdit,
+        JsonDocuments, JsonEdit,
         local_src::{LocalSrcError, LocalSrcProject},
     },
 };
@@ -69,8 +69,6 @@ pub enum AddError<ProjectError> {
     NoManifestForm(kpar_view::NoManifestForm),
     #[error(transparent)]
     Edit(EditError),
-    #[error(transparent)]
-    ManifestWrite(#[from] crate::project::ManifestWriteError<ProjectError>),
 }
 
 /// Why [`spell_index_usage`] could not settle the spelling of an index usage
@@ -480,6 +478,10 @@ impl ManifestEdit for AddUsage {
     type Output = bool;
     type Error = AddError<LocalSrcError>;
 
+    fn json_documents(&self) -> JsonDocuments {
+        JsonDocuments::Info
+    }
+
     fn toml(
         self,
         document: &mut toml_edit::DocumentMut,
@@ -516,6 +518,10 @@ pub struct SettleUsage {
 impl ManifestEdit for SettleUsage {
     type Output = ();
     type Error = AddError<LocalSrcError>;
+
+    fn json_documents(&self) -> JsonDocuments {
+        JsonDocuments::Info
+    }
 
     fn toml(
         self,

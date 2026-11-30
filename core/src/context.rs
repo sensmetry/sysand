@@ -16,14 +16,13 @@ use crate::cancel::CancellationToken;
 use crate::{
     env::local_directory::LocalDirectoryEnvironment,
     manifest::{
-        MODEL_TOML_FILE, TomlDocument,
+        MODEL_TOML_FILE,
         edit::{self, DocumentMut},
-        kpar_view,
         project::ResolvedProject,
     },
     paths::{RelativizePathError, relativize_path},
     project::{
-        JsonEdit, ManifestDocuments, ManifestSnapshot, ManifestWriteError, ProjectDefinition,
+        JsonDocuments, JsonEdit, ManifestDocuments, ManifestSnapshot, ProjectDefinition,
         ProjectMut as _,
         local_src::{LocalSrcError, LocalSrcProject},
         utils::{FsIoError, ProjectDeserializationError, wrapfs},
@@ -157,6 +156,10 @@ pub trait ManifestEdit {
         project: &ResolvedProject,
     ) -> Result<Self::Output, Self::Error>;
 
+    /// The json documents [`ManifestEdit::json`] changes, which are the
+    /// ones written.
+    fn json_documents(&self) -> JsonDocuments;
+
     /// Edit the json documents of `project`.
     fn json(
         self,
@@ -195,7 +198,7 @@ pub enum ManifestStep<E> {
     #[error(transparent)]
     Workspace(Box<LoadError>),
     #[error(transparent)]
-    Write(#[from] ManifestWriteError<LocalSrcError>),
+    Write(#[from] LocalSrcError),
 }
 
 #[cfg(feature = "filesystem")]
@@ -352,34 +355,25 @@ impl ProjectContext {
         let edited = (|| {
             let mut document = stored.clone().into_editable();
             let value = edit(&mut document).map_err(ManifestStep::Edit)?;
-            let resolved = match member {
-                Some((workspace, index)) => workspace.resolve_member_document(index, &document),
-                None => kpar_view::resolved_of_document(MODEL_TOML_FILE, &document),
+            let snapshot = match member {
+                Some((workspace, index)) => workspace.member_snapshot(index, document),
+                None => ManifestSnapshot::standalone(document),
             }
             .map_err(ManifestStep::Invalid)?;
             let workspace = member
-                .map(|(workspace, index)| {
-                    workspace.with_member_replaced(
-                        index,
-                        resolved.clone(),
-                        TomlDocument::Editable(document.clone()),
-                    )
-                })
+                .map(|(workspace, index)| workspace.with_member_replaced(index, &snapshot))
                 .transpose()
                 .map_err(|error| ManifestStep::Workspace(Box::new(error)))?;
-            project.put_manifest_document(&document, true)?;
-            Ok::<_, ManifestStep<E>>((value, resolved, workspace, document))
+            project.put_manifest(&snapshot, JsonDocuments::Both, true)?;
+            Ok::<_, ManifestStep<E>>((value, snapshot, workspace))
         })();
         match edited {
-            Ok((value, resolved, workspace, document)) => {
-                if workspace.is_some() {
+            Ok((value, snapshot, workspace)) => {
+                if let (Some(workspace), Some((resolved, _))) = (workspace, snapshot.as_toml()) {
                     project.set_member_manifest(resolved.clone());
-                    self.workspace = workspace;
+                    self.workspace = Some(workspace);
                 }
-                self.current = Some(ManifestSnapshot::toml(
-                    resolved,
-                    TomlDocument::Editable(document),
-                ));
+                self.current = Some(snapshot);
                 Ok(value)
             }
             Err(error) => Err(EditError::Edit(error)),
@@ -401,7 +395,10 @@ impl ProjectContext {
                 self.edit_manifest(|document| edit.toml(document, &resolved))
             }
             Some(ProjectDefinition::Json(_)) => {
-                self.edit_json(|project, definition| edit.json(project, definition))
+                let documents = edit.json_documents();
+                self.edit_json(documents, |project, definition| {
+                    edit.json(project, definition)
+                })
             }
             None if self.current_project.is_some() => Err(EditError::NoManifest),
             None => Err(EditError::NoProject),
@@ -411,6 +408,7 @@ impl ProjectContext {
     /// [`ProjectContext::edit`] for a json project.
     fn edit_json<T, E>(
         &mut self,
+        documents: JsonDocuments,
         edit: impl FnOnce(&LocalSrcProject, &mut JsonEdit) -> Result<T, E>,
     ) -> Result<T, EditError<ManifestStep<E>>> {
         let Some(snapshot) = &self.current else {
@@ -421,29 +419,27 @@ impl ProjectContext {
         else {
             return Err(EditError::NoManifest);
         };
-        let Some(project) = &self.current_project else {
+        let Some(project) = &mut self.current_project else {
             return Err(EditError::NoProject);
         };
         let mut edit_state = JsonEdit::new(definition.clone(), before.clone());
         let value = edit(project, &mut edit_state)
             .map_err(|error| EditError::Edit(ManifestStep::Edit(error)))?;
-        let (edited, after) = edit_state
-            .finish()
+        let edited = edit_state
+            .finish(documents, before)
             .map_err(|error| EditError::Edit(ManifestStep::Invalid(error)))?;
-        match project.write_json_documents(before, &after) {
+        match project.put_manifest(&edited, documents, true) {
             Ok(()) => {
-                self.current = Some(ManifestSnapshot::json(edited, after));
+                self.current = Some(edited);
                 Ok(value)
             }
-            Err(error) => Err(EditError::Edit(ManifestStep::Write(
-                ManifestWriteError::Project(error),
-            ))),
+            Err(error) => Err(EditError::Edit(ManifestStep::Write(error))),
         }
     }
 
     /// Add a member to the workspace: `relative` is appended to the
-    /// `members` of the root `model.toml`, and `member_text` is the
-    /// member's `model.toml`, which `write_member` writes.
+    /// `members` of the root `model.toml`, and `member` is the member's
+    /// `model.toml`, whose manifest `write_member` is given to write.
     ///
     /// The workspace must load with the member before anything is written.
     /// The member is written first, then the root. When the root cannot be
@@ -453,8 +449,8 @@ impl ProjectContext {
     pub fn add_member<W, E>(
         &mut self,
         relative: &str,
-        member_text: &str,
-        write_member: impl FnOnce() -> Result<W, E>,
+        member: &DocumentMut,
+        write_member: impl FnOnce(&ManifestSnapshot) -> Result<W, E>,
         remove_member: impl FnOnce(W) -> Result<(), Box<FsIoError>>,
     ) -> Result<(), AddMemberError<E>> {
         let Some(workspace) = &self.workspace else {
@@ -463,8 +459,8 @@ impl ProjectContext {
         let file = workspace.root().join(MODEL_TOML_FILE);
         let mut document = workspace.document().clone().into_editable();
         edit::push_member(&mut document, relative)?;
-        let with_member = workspace.with_member_added(document, member_text)?;
-        let written = write_member().map_err(AddMemberError::Member)?;
+        let (with_member, member_manifest) = workspace.with_member_added(document, member)?;
+        let written = write_member(&member_manifest).map_err(AddMemberError::Member)?;
         if let Err(write) = wrapfs::write_atomic(&file, with_member.document().text()) {
             return Err(match remove_member(written) {
                 Ok(()) => AddMemberError::Root(write),
@@ -499,19 +495,19 @@ impl ProjectContext {
             return Err(BackupError::NoManifest);
         };
         match (backup.0.documents(), current.documents()) {
-            (ManifestDocuments::Toml(document), ManifestDocuments::Toml(_)) => {
-                wrapfs::write_atomic(project.root_path().join(MODEL_TOML_FILE), document.text())?;
-                if let (Some(workspace), Some(index), ProjectDefinition::Toml(resolved)) =
-                    (self.workspace.as_mut(), index, backup.0.definition())
+            (ManifestDocuments::Toml(_), ManifestDocuments::Toml(_)) => {
+                project.put_manifest(&backup.0, JsonDocuments::Both, true)?;
+                if let (Some(workspace), Some(index), Some((resolved, _))) =
+                    (self.workspace.as_mut(), index, backup.0.as_toml())
                 {
-                    project.set_member_manifest((**resolved).clone());
+                    project.set_member_manifest(resolved.clone());
                     workspace
-                        .replace_member(index, (**resolved).clone(), document.clone())
+                        .replace_member(index, &backup.0)
                         .map_err(Box::new)?;
                 }
             }
-            (ManifestDocuments::Json(backed_up), ManifestDocuments::Json(current)) => {
-                project.write_json_documents(current, backed_up)?;
+            (ManifestDocuments::Json(_), ManifestDocuments::Json(_)) => {
+                project.put_manifest(&backup.0, JsonDocuments::Both, true)?;
             }
             _ => return Err(BackupError::FormatChanged),
         }

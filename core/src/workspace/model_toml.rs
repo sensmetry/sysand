@@ -27,9 +27,9 @@ use crate::manifest::project::ResolvedProject;
 use crate::manifest::usage::Usage;
 use crate::manifest::workspace_config::{MemberPath, Region, WorkspaceConfig};
 use crate::manifest::{MODEL_TOML_FILE, ModelToml, ModelTomlKind};
-use crate::project::ProjectFormat;
 use crate::project::local_src::{detect_format, json_manifest};
 use crate::project::utils::{FsIoError, ProjectDeserializationError, validate_manifest, wrapfs};
+use crate::project::{ManifestSnapshot, ProjectFormat};
 use crate::{commands::lock::DEFAULT_LOCKFILE_NAME, lock::Lockfile};
 
 /// Why a load failed, split by the file each half is about.
@@ -174,7 +174,8 @@ impl Workspace {
 
     /// The workspace as it would be with one more member: `workspace` is
     /// the root `model.toml` with the member appended to `members`, and
-    /// `member_text` is the member's `model.toml`.
+    /// `member` is the member's `model.toml`. The member's manifest is
+    /// returned with it.
     ///
     /// The member's directory need not exist. When it does, it is checked
     /// for the state a member must not hold: its own lockfile, environment
@@ -183,8 +184,8 @@ impl Workspace {
     pub fn with_member_added(
         &self,
         workspace: DocumentMut,
-        member_text: &str,
-    ) -> Result<Self, LoadError> {
+        member: &DocumentMut,
+    ) -> Result<(Self, ManifestSnapshot), LoadError> {
         let root_failure = |message: String| {
             LoadError::Invalid(Box::new(LoadFailure {
                 root: Some(ProjectDeserializationError::invalid(
@@ -194,7 +195,7 @@ impl Workspace {
                 members: Vec::new(),
             }))
         };
-        let manifest = ModelToml::parse(MODEL_TOML_FILE, &workspace.to_string());
+        let manifest = ModelToml::parse_document(MODEL_TOML_FILE, workspace.as_table());
         let config = match validate_manifest(MODEL_TOML_FILE, manifest).map_err(LoadError::Root)? {
             ModelToml::Workspace(table) => Arc::new(*table),
             ModelToml::Project(_) => return Err(LoadError::NotAWorkspace(self.root.clone())),
@@ -212,25 +213,22 @@ impl Workspace {
         let dir = join_lexical(&self.root, Utf8Path::new(path.path.as_str()))
             .expect("BUG: a member path holds no `..` component");
         let file = format!("{}/{MODEL_TOML_FILE}", path.path);
-        let parsed = ModelToml::parse_with_kind(&file, member_text);
-        let document = parsed.document;
         let project = config
-            .resolve_member_parsed(index, &file, parsed.manifest)
+            .resolve_member_document(index, &file, member.as_table())
             .map_err(|error| {
                 LoadError::Invalid(Box::new(LoadFailure {
                     root: None,
                     members: vec![error],
                 }))
             })?;
+        let snapshot =
+            ManifestSnapshot::toml(project.clone(), TomlDocument::Editable(member.clone()));
         let mut members = self.members.clone();
         members.push(Member {
             path: path.clone(),
             dir,
             project,
-            document: TomlDocument::Parsed(match document {
-                Some(document) => document,
-                None => unreachable!("a manifest that resolved is TOML"),
-            }),
+            document: TomlDocument::Editable(member.clone()),
         });
         let mut report = Diagnostics::new();
         let added = &members[index];
@@ -246,12 +244,15 @@ impl Workspace {
                 members: Vec::new(),
             })));
         }
-        Ok(Self {
-            root: self.root.clone(),
-            config,
-            document: TomlDocument::Editable(workspace),
-            members,
-        })
+        Ok((
+            Self {
+                root: self.root.clone(),
+                config,
+                document: TomlDocument::Editable(workspace),
+                members,
+            },
+            snapshot,
+        ))
     }
 
     /// The root `model.toml`.
@@ -260,7 +261,7 @@ impl Workspace {
     }
 
     /// The workspace as it would be with the manifest of the member at
-    /// `index` replaced by `project`: the checks that span members run over
+    /// `index` replaced by `manifest`: the checks that span members run over
     /// the members and it.
     ///
     /// # Panics
@@ -269,11 +270,10 @@ impl Workspace {
     pub fn with_member_replaced(
         &self,
         index: usize,
-        project: ResolvedProject,
-        document: TomlDocument,
+        manifest: &ManifestSnapshot,
     ) -> Result<Self, LoadError> {
         let mut candidate = self.clone();
-        candidate.replace_member(index, project, document)?;
+        candidate.replace_member(index, manifest)?;
         Ok(candidate)
     }
 
@@ -286,11 +286,12 @@ impl Workspace {
     pub fn replace_member(
         &mut self,
         index: usize,
-        project: ResolvedProject,
-        document: TomlDocument,
+        manifest: &ManifestSnapshot,
     ) -> Result<(), LoadError> {
-        self.members[index].project = project;
-        self.members[index].document = document;
+        if let Some((project, document)) = manifest.as_toml() {
+            self.members[index].project = project.clone();
+            self.members[index].document = document.clone();
+        }
         let mut report = Diagnostics::new();
         report.extend(cross_member_checks(&self.members));
         if report.is_empty() {
@@ -304,6 +305,24 @@ impl Workspace {
             )),
             members: Vec::new(),
         })))
+    }
+
+    /// The manifest of the member at `index` that `document` is, resolved
+    /// against this workspace.
+    ///
+    /// # Panics
+    ///
+    /// If `index` is not the index of a member.
+    pub fn member_snapshot(
+        &self,
+        index: usize,
+        document: DocumentMut,
+    ) -> Result<ManifestSnapshot, ProjectDeserializationError> {
+        let project = self.resolve_member_document(index, document.as_table())?;
+        Ok(ManifestSnapshot::toml(
+            project,
+            TomlDocument::Editable(document),
+        ))
     }
 
     /// Resolve `text`, the `model.toml` of the member at `index`, against

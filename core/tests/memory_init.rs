@@ -6,7 +6,7 @@ use sysand_core::{
     commands::init::{GivenProject, InitError, do_init_toml},
     init::do_init_memory,
     project::{
-        ManifestWriteError, ProjectDefinition, ProjectFormat, ProjectRead as _,
+        ProjectDefinition, ProjectFormat, ProjectRead as _,
         memory::{InMemoryError, InMemoryProject},
     },
     utils::format_err,
@@ -30,7 +30,7 @@ fn init_basic() -> Result<(), Box<dyn std::error::Error>> {
 
     assert_eq!(memory_storage.format()?, ProjectFormat::Toml);
     assert_eq!(
-        memory_storage.model_toml.as_deref(),
+        memory_storage.model_toml_text().as_deref(),
         Some(
             r#"manifest-version = "1.0"
 
@@ -74,7 +74,7 @@ fn init_fail_on_double_init() -> Result<(), Box<dyn std::error::Error>> {
         SYSML.to_owned(),
     )?;
 
-    let original = memory_storage.model_toml.clone();
+    let original = memory_storage.model_toml_text();
 
     let second_result = do_init_toml(
         given(
@@ -87,16 +87,12 @@ fn init_fail_on_double_init() -> Result<(), Box<dyn std::error::Error>> {
         &mut memory_storage,
     );
 
-    // The refusal comes back through the manifest writer, which is
-    // what `init` stores through.
     assert_matches!(
         second_result,
-        Err(InitError::TomlWrite(ManifestWriteError::Project(
-            InMemoryError::AlreadyExists(_)
-        )))
+        Err(InitError::Project(InMemoryError::AlreadyExists(_)))
     );
 
-    assert_eq!(memory_storage.model_toml, original);
+    assert_eq!(memory_storage.model_toml_text(), original);
 
     Ok(())
 }
@@ -153,7 +149,7 @@ fn init_metamodel() -> Result<(), Box<dyn std::error::Error>> {
 
     do_init_toml(given("name", "echo", None, SYSML)?.into(), &mut storage)?;
 
-    let manifest = storage.model_toml.expect("a model.toml");
+    let manifest = storage.model_toml_text().expect("a model.toml");
     assert!(
         manifest.contains("metamodel = \"https://www.omg.org/spec/SysML/20250201\"\n"),
         "{manifest}"

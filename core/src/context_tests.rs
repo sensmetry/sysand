@@ -97,6 +97,11 @@ metamodel = "https://www.omg.org/spec/SysML/20250201"
 }
 
 #[cfg(feature = "filesystem")]
+fn member_document(text: &str) -> toml_edit::DocumentMut {
+    text.parse().expect("a member manifest")
+}
+
+#[cfg(feature = "filesystem")]
 fn member_context(dir: &camino_tempfile::Utf8TempDir, member: &str) -> ProjectContext {
     use crate::project::local_src::LocalSrcProject;
     let workspace = Workspace::load(dir.path()).unwrap();
@@ -207,8 +212,8 @@ fn add_member_writes_the_member_then_the_root() {
 
     ctx.add_member(
         "extra",
-        &text,
-        || {
+        &member_document(&text),
+        |_manifest| {
             std::fs::create_dir(dir.path().join("extra")).unwrap();
             std::fs::write(dir.path().join("extra/model.toml"), &text)
         },
@@ -239,8 +244,10 @@ fn add_member_refuses_a_member_the_workspace_would_not_load_with() {
 
     let result = ctx.add_member(
         "extra",
-        &text,
-        || -> Result<(), std::io::Error> { panic!("the member is written only after the checks") },
+        &member_document(&text),
+        |_manifest| -> Result<(), std::io::Error> {
+            panic!("the member is written only after the checks")
+        },
         |()| panic!("nothing is written to remove"),
     );
 
@@ -275,8 +282,8 @@ fn add_member_removes_the_member_when_the_root_is_not_written() {
 
     let result = ctx.add_member(
         "extra",
-        &text,
-        || {
+        &member_document(&text),
+        |_manifest| {
             std::fs::create_dir(&member).unwrap();
             std::fs::write(member.join("model.toml"), &text)?;
             set_read_only(dir.path(), true);
@@ -313,8 +320,8 @@ fn add_member_names_a_member_left_behind() {
 
     let result = ctx.add_member(
         "extra",
-        &text,
-        || {
+        &member_document(&text),
+        |_manifest| {
             std::fs::create_dir(&member).unwrap();
             std::fs::write(member.join("model.toml"), &text)?;
             set_read_only(dir.path(), true);
@@ -373,13 +380,17 @@ fn a_json_edit_that_does_not_validate_is_not_written() {
     use crate::{
         context::{EditError, ManifestEdit, ManifestStep},
         manifest::project::ResolvedProject,
-        project::{JsonEdit, local_src::LocalSrcProject},
+        project::{JsonDocuments, JsonEdit, local_src::LocalSrcProject},
     };
 
     struct SwitchFamily;
     impl ManifestEdit for SwitchFamily {
         type Output = ();
         type Error = std::convert::Infallible;
+
+        fn json_documents(&self) -> JsonDocuments {
+            JsonDocuments::Meta
+        }
 
         fn toml(
             self,
@@ -395,7 +406,7 @@ fn a_json_edit_that_does_not_validate_is_not_written() {
             definition: &mut JsonEdit,
         ) -> Result<(), Self::Error> {
             // A Syside project needs a `root`, which this has none of.
-            definition.maps_mut().meta.insert(
+            definition.maps_mut().meta_mut().insert(
                 "metamodel".to_owned(),
                 "https://www.sysand.com/spec/SysML/20250201".into(),
             );

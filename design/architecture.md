@@ -102,8 +102,9 @@ implementations to define their own error types while keeping the trait generic.
 `read_source`, `sources`). Each implementation defines its own error and
 reader types.
 
-`ProjectMut` extends `ProjectRead` with write operations (`put_info`,
-`put_meta`, `write_source`, etc.).
+`ProjectMut` extends `ProjectRead` with write operations (`put_manifest`,
+`write_source`, etc.). `put_manifest` takes a `ManifestSnapshot`, a manifest that
+was validated when it was built, and writes it without checking it again.
 
 Notable implementations include `LocalSrcProject` (directory on disk; also
 implements `ProjectMut`), `LocalKParProject` (KPAR/ZIP archive),
