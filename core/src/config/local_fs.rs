@@ -11,7 +11,6 @@ use toml_edit::{ArrayOfTables, DocumentMut, Item, Table, Value};
 use super::Config;
 use crate::{
     config::OverrideSource,
-    paths::{PathKind, UnixPathError, parse_unix_path},
     project::utils::{FsIoError, wrapfs},
     utils::multiline_array,
 };
@@ -23,8 +22,6 @@ pub const CONFIG_FILE: &str = "sysand.toml";
 pub enum ConfigReadError {
     #[error("failed to deserialize TOML file `{0}`")]
     Toml(Box<Utf8Path>, #[source] toml::de::Error),
-    #[error("invalid project source path in configuration file `{0}`")]
-    SourcePath(Box<Utf8Path>, #[source] UnixPathError),
     #[error(transparent)]
     Io(#[from] Box<FsIoError>),
 }
@@ -95,23 +92,9 @@ fn validate_config_text(path: &Utf8Path, text: &str) -> Result<(), ConfigProject
     Ok(())
 }
 
-/// The configuration `text` of the file at `path`. A local source path
-/// takes the rule of a usage path.
+/// The configuration `text` of the file at `path`.
 fn parse_config(path: &Utf8Path, text: &str) -> Result<Config, ConfigReadError> {
-    let config: Config = toml::from_str(text).map_err(|e| ConfigReadError::Toml(path.into(), e))?;
-    for source in config.projects.iter().flat_map(|project| &project.sources) {
-        let (local, kind) = match source {
-            OverrideSource::Editable { editable: local }
-            | OverrideSource::LocalSrc { src_path: local } => (local, PathKind::Directory),
-            OverrideSource::LocalKpar { kpar_path: local } => (local, PathKind::File),
-            OverrideSource::RemoteKpar { remote_kpar: _ }
-            | OverrideSource::RemoteSrc { remote_src: _ }
-            | OverrideSource::RemoteGit { remote_git: _ } => continue,
-        };
-        parse_unix_path(local.as_str(), kind)
-            .map_err(|e| ConfigReadError::SourcePath(path.into(), e))?;
-    }
-    Ok(config)
+    toml::from_str(text).map_err(|e| ConfigReadError::Toml(path.into(), e))
 }
 
 pub fn add_project_source_to_config<P: AsRef<Utf8Path>>(

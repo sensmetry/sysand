@@ -4,10 +4,11 @@
 use fluent_uri::Iri;
 use serde::{Deserialize, Serialize};
 use toml_edit::{InlineTable, Value};
-use typed_path::Utf8UnixPathBuf;
+use typed_path::{Utf8UnixPath, Utf8UnixPathBuf};
 
 use crate::index_location::IndexSource;
-use crate::project::utils::{deserialize_unix_path, serialize_unix_path};
+use crate::paths::{PathKind, UnixPathError, parse_unix_path};
+use crate::project::utils::serialize_unix_path;
 
 #[cfg(feature = "filesystem")]
 pub mod local_fs;
@@ -29,35 +30,28 @@ pub struct ConfigProject {
     pub sources: Vec<OverrideSource>,
 }
 
+/// A project source. Local paths follow the usage path rule: relative, no
+/// `.` component, `..` only as leading components, and no trailing slash on
+/// a file.
 #[derive(Clone, Eq, Debug, Deserialize, Ord, PartialEq, PartialOrd, Serialize)]
 // Serde reports any error raised inside a variant of an untagged enum as
-// `data did not match any variant`, so the local paths are validated after
-// deserialization, which keeps the specific error. Do not move that check
-// into `deserialize_with`.
-#[serde(untagged)]
+// `data did not match any variant`, so the local paths are validated in the
+// conversion from `OverrideSourceRaw`, which keeps the specific error.
+#[serde(untagged, try_from = "OverrideSourceRaw")]
 pub enum OverrideSource {
     // Path must be a Unix path relative to workspace root
     Editable {
-        #[serde(
-            deserialize_with = "deserialize_unix_path",
-            serialize_with = "serialize_unix_path"
-        )]
+        #[serde(serialize_with = "serialize_unix_path")]
         editable: Utf8UnixPathBuf,
     },
     // Path must be a Unix path relative to workspace root
     LocalSrc {
-        #[serde(
-            deserialize_with = "deserialize_unix_path",
-            serialize_with = "serialize_unix_path"
-        )]
+        #[serde(serialize_with = "serialize_unix_path")]
         src_path: Utf8UnixPathBuf,
     },
     // Path must be a Unix path relative to workspace root
     LocalKpar {
-        #[serde(
-            deserialize_with = "deserialize_unix_path",
-            serialize_with = "serialize_unix_path"
-        )]
+        #[serde(serialize_with = "serialize_unix_path")]
         kpar_path: Utf8UnixPathBuf,
     },
     RemoteKpar {
@@ -69,6 +63,41 @@ pub enum OverrideSource {
     RemoteGit {
         remote_git: Iri<String>,
     },
+}
+
+/// The shape of an [`OverrideSource`] in TOML, before its local path is
+/// validated.
+#[derive(Deserialize)]
+#[serde(untagged)]
+enum OverrideSourceRaw {
+    Editable { editable: String },
+    LocalSrc { src_path: String },
+    LocalKpar { kpar_path: String },
+    RemoteKpar { remote_kpar: Iri<String> },
+    RemoteSrc { remote_src: Iri<String> },
+    RemoteGit { remote_git: Iri<String> },
+}
+
+impl TryFrom<OverrideSourceRaw> for OverrideSource {
+    type Error = UnixPathError;
+
+    fn try_from(raw: OverrideSourceRaw) -> Result<Self, Self::Error> {
+        let local = |path: &str, kind| parse_unix_path(path, kind).map(Utf8UnixPath::to_path_buf);
+        Ok(match raw {
+            OverrideSourceRaw::Editable { editable } => Self::Editable {
+                editable: local(&editable, PathKind::Directory)?,
+            },
+            OverrideSourceRaw::LocalSrc { src_path } => Self::LocalSrc {
+                src_path: local(&src_path, PathKind::Directory)?,
+            },
+            OverrideSourceRaw::LocalKpar { kpar_path } => Self::LocalKpar {
+                kpar_path: local(&kpar_path, PathKind::File)?,
+            },
+            OverrideSourceRaw::RemoteKpar { remote_kpar } => Self::RemoteKpar { remote_kpar },
+            OverrideSourceRaw::RemoteSrc { remote_src } => Self::RemoteSrc { remote_src },
+            OverrideSourceRaw::RemoteGit { remote_git } => Self::RemoteGit { remote_git },
+        })
+    }
 }
 
 impl OverrideSource {

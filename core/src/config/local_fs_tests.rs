@@ -187,7 +187,10 @@ sources = [{{ {source} }}]
     ] {
         wrapfs::write(&config_path, config(source))?;
         let err = local_fs::read_config(&config_path).expect_err(source);
-        assert_matches!(err, local_fs::ConfigReadError::SourcePath(_, _), "{source}");
+        let local_fs::ConfigReadError::Toml(_, err) = err else {
+            panic!("{source}: {err:?}");
+        };
+        assert!(err.message().starts_with("path `"), "{source}: {err}");
     }
     for source in [r#"kpar_path = "../a.kpar""#, r#"editable = "dep/""#] {
         wrapfs::write(&config_path, config(source))?;
