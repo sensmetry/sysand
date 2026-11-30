@@ -8,6 +8,7 @@ use std::{
 };
 
 use camino::Utf8PathBuf;
+use fluent_uri::Iri;
 #[cfg(feature = "python")]
 use pyo3::IntoPyObject;
 use thiserror::Error;
@@ -426,17 +427,17 @@ where
     EditableStorage: ProjectRead,
     CreateSrcPathStorage: Fn(Utf8UnixPathBuf) -> SrcPathStorage,
     SrcPathStorage: ProjectRead,
-    CreateRemoteSrcStorage: Fn(String, String) -> Result<RemoteSrcStorage, UrlParseError>,
+    CreateRemoteSrcStorage: Fn(&Iri<String>, String) -> Result<RemoteSrcStorage, UrlParseError>,
     RemoteSrcStorage: ProjectRead,
     CreateKParPathStorage: Fn(Utf8UnixPathBuf, NonZeroU64, String) -> KParPathStorage,
     KParPathStorage: ProjectRead,
     CreateRemoteKParStorage:
-        Fn(String, NonZeroU64, String) -> Result<RemoteKParStorage, UrlParseError>,
+        Fn(&Iri<String>, NonZeroU64, String) -> Result<RemoteKParStorage, UrlParseError>,
     RemoteKParStorage: ProjectRead,
     CreateIndexKParStorage:
-        Fn(String, NonZeroU64, String) -> Result<IndexKParStorage, UrlParseError>,
+        Fn(&Iri<String>, NonZeroU64, String) -> Result<IndexKParStorage, UrlParseError>,
     IndexKParStorage: ProjectRead,
-    CreateRemoteGitStorage: Fn(String) -> Result<RemoteGitStorage, GitError>,
+    CreateRemoteGitStorage: Fn(&Iri<String>) -> Result<RemoteGitStorage, GitError>,
     RemoteGitStorage: ProjectRead,
 {
     let syncing = "Syncing";
@@ -572,8 +573,8 @@ where
                     let remote_src_storage = remote_src_storage
                         .as_ref()
                         .ok_or_else(|| SyncError::MissingRemoteSrcStorage(uri.as_str().into()))?;
-                    let storage = remote_src_storage(remote_src.to_string(), checksum.clone())
-                        .map_err(|e| {
+                    let storage =
+                        remote_src_storage(remote_src, checksum.clone()).map_err(|e| {
                             SyncError::InvalidRemoteSource(remote_src.as_str().into(), e)
                         })?;
                     log::debug!("trying to install `{uri}` from remote_src: {remote_src}");
@@ -634,12 +635,11 @@ where
                     let remote_kpar_storage = remote_kpar_storage.as_ref().ok_or_else(|| {
                         SyncError::MissingRemoteKparStorage(remote_kpar.as_str().into())
                     })?;
-                    let storage = remote_kpar_storage(
-                        remote_kpar.to_string(),
-                        *kpar_size,
-                        kpar_digest.to_owned(),
-                    )
-                    .map_err(|e| SyncError::InvalidRemoteSource(remote_kpar.as_str().into(), e))?;
+                    let storage =
+                        remote_kpar_storage(remote_kpar, *kpar_size, kpar_digest.to_owned())
+                            .map_err(|e| {
+                                SyncError::InvalidRemoteSource(remote_kpar.as_str().into(), e)
+                            })?;
                     log::debug!("trying to install `{uri}` from remote_kpar: {remote_kpar}");
                     let definition = check_against_lock(
                         uri,
@@ -668,11 +668,10 @@ where
                     let index_kpar_storage = index_kpar_storage
                         .as_ref()
                         .ok_or_else(|| SyncError::MissingIndexKparStorage(uri.as_str().into()))?;
-                    let storage =
-                        index_kpar_storage(index_kpar.to_string(), *kpar_size, kpar_digest.clone())
-                            .map_err(|e| {
-                                SyncError::InvalidRemoteSource(index_kpar.as_str().into(), e)
-                            })?;
+                    let storage = index_kpar_storage(index_kpar, *kpar_size, kpar_digest.clone())
+                        .map_err(|e| {
+                        SyncError::InvalidRemoteSource(index_kpar.as_str().into(), e)
+                    })?;
                     log::debug!("trying to install `{uri}` from index_kpar: {index_kpar}");
                     let definition = check_against_lock(
                         uri,
@@ -702,7 +701,7 @@ where
                     let remote_git_storage = remote_git_storage.as_ref().ok_or_else(|| {
                         SyncError::MissingRemoteGitStorage(remote_git.as_str().into())
                     })?;
-                    let storage = remote_git_storage(remote_git.to_string())
+                    let storage = remote_git_storage(remote_git)
                         .map_err(|e| SyncError::GitDownload(remote_git.as_str().into(), e))?;
                     log::debug!("trying to install `{uri}` from remote_git: {remote_git}");
                     // Not the version: the lockfile does not pin a commit, so

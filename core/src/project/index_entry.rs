@@ -97,20 +97,20 @@ impl<Policy: HTTPAuthentication> IndexEntryProject<Policy> {
         advertised: AdvertisedVersion,
         client: reqwest_middleware::ClientWithMiddleware,
         auth_policy: Arc<Policy>,
-    ) -> Result<Self, IndexEntryProjectError> {
-        Ok(Self {
+    ) -> Self {
+        Self {
             archive: ReqwestIndexKparDownloadedProject::new(
                 kpar_url,
                 client,
                 auth_policy,
                 advertised.kpar_size,
                 advertised.kpar_digest.as_hex().to_owned(),
-            )?,
+            ),
             advertised,
             project_json_url,
             meta_json_url,
             fetched_info_meta: OnceCell::new(),
-        })
+        }
     }
 
     async fn fetch_required_json<T: serde::de::DeserializeOwned>(

@@ -21,8 +21,7 @@ use crate::{
         local_src::LocalSrcProject,
         reference::ProjectReference,
         reqwest_kpar_download::{
-            ReqwestIndexKparDownloadedProject, ReqwestKparDownloadedError,
-            ReqwestRemoteKparDownloadedProject,
+            ReqwestIndexKparDownloadedProject, ReqwestRemoteKparDownloadedProject,
         },
         reqwest_src::ReqwestSrcProjectAsync,
         utils::FsIoError,
@@ -48,10 +47,6 @@ pub enum AnyProject<Policy: HTTPAuthentication> {
 pub enum TryFromSourceError {
     #[error(transparent)]
     LocalKpar(Box<FsIoError>),
-    #[error(transparent)]
-    RemoteKpar(ReqwestKparDownloadedError),
-    #[error(transparent)]
-    IndexKpar(ReqwestKparDownloadedError),
     #[error("failed to parse project url `{0}`")]
     UrlParse(String, #[source] url::ParseError),
     #[error(transparent)]
@@ -105,12 +100,12 @@ impl<Policy: HTTPAuthentication> AnyProject<Policy> {
             // TODO: use expected size
             OverrideSource::RemoteKpar { remote_kpar } => Ok(Self::RemoteKpar(
                 ReqwestRemoteKparDownloadedProject::<Policy>::new_guess_root(
-                    remote_kpar,
+                    reqwest::Url::parse(remote_kpar.as_str())
+                        .map_err(|e| TryFromSourceError::UrlParse(remote_kpar.to_string(), e))?,
                     client,
                     auth_policy,
                     None,
                 )
-                .map_err(TryFromSourceError::RemoteKpar)?
                 .to_tokio_sync(runtime, cancellation),
             )),
             OverrideSource::RemoteSrc { remote_src } => Ok(Self::RemoteSrc(

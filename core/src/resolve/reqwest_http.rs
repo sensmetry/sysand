@@ -226,12 +226,11 @@ impl<Policy: HTTPAuthentication> HTTPProjects<Policy> {
 
         Some(HTTPProjectAsync::HTTPKParProjectDownloaded(Box::new(
             ReqwestRemoteKparDownloadedProject::new_guess_root(
-                &url,
+                url,
                 self.client.clone(),
                 self.auth_policy.clone(),
                 None,
-            )
-            .expect("internal IO error"),
+            ),
         )))
     }
 

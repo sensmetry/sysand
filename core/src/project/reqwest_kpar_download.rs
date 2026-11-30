@@ -17,7 +17,7 @@ use crate::{
         local_kpar::{LocalKParError, LocalKParProject, LocalKParProjectRaw},
         version_and_usage_by_definition_async,
     },
-    redact::{HttpFailure, ResponseUrl, redact_userinfo},
+    redact::{HttpFailure, ResponseUrl},
     resolve::net_utils::kpar_get_request,
     utils::{format_err, lowercase_hex},
 };
@@ -77,8 +77,6 @@ pub struct ReqwestIndexKparDownloadedProject<Policy> {
 pub enum ReqwestKparDownloadedError {
     #[error(transparent)]
     Http(#[from] HttpFailure),
-    #[error("failed to parse URL `{0}`")]
-    ParseUrl(Box<str>, #[source] url::ParseError),
     #[error(transparent)]
     KPar(#[from] LocalKParError),
     #[error(transparent)]
@@ -107,23 +105,19 @@ impl From<FsIoError> for ReqwestKparDownloadedError {
 
 impl<Policy: HTTPAuthentication> ReqwestRemoteKparDownloadedProject<Policy> {
     // TODO: indicate to `inner` that it should not guess root
-    // Also decide whether to take URL or str in all constructors here, and
-    // do so consistently for all project types
-    pub fn new_guess_root<S: AsRef<str>>(
-        url: S,
+    pub fn new_guess_root(
+        url: reqwest::Url,
         client: reqwest_middleware::ClientWithMiddleware,
         auth_policy: Arc<Policy>,
         expected: Option<KparMeta>,
-    ) -> Result<Self, ReqwestKparDownloadedError> {
-        let url = reqwest::Url::parse(url.as_ref())
-            .map_err(|e| ReqwestKparDownloadedError::ParseUrl(redact_userinfo(url.as_ref()), e))?;
-        Ok(Self {
+    ) -> Self {
+        Self {
             url,
             client,
             auth_policy,
             expected,
             downloaded_verified: tokio::sync::OnceCell::new(),
-        })
+        }
     }
 
     /// True iff the archive has been downloaded and verified against the
@@ -254,10 +248,8 @@ impl<Policy: HTTPAuthentication> ReqwestIndexKparDownloadedProject<Policy> {
         auth_policy: Arc<Policy>,
         expected_size: NonZeroU64,
         expected_kpar_sha256: String,
-    ) -> Result<Self, ReqwestKparDownloadedError> {
-        let url = reqwest::Url::parse(url.as_ref())
-            .map_err(|e| ReqwestKparDownloadedError::ParseUrl(redact_userinfo(url.as_ref()), e))?;
-        Ok(Self {
+    ) -> Self {
+        Self {
             url,
             client,
             auth_policy,
@@ -266,7 +258,7 @@ impl<Policy: HTTPAuthentication> ReqwestIndexKparDownloadedProject<Policy> {
                 sha256_hex: expected_kpar_sha256,
             },
             downloaded_verified: tokio::sync::OnceCell::new(),
-        })
+        }
     }
 
     /// True iff the archive has been downloaded and verified against the

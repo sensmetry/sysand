@@ -426,17 +426,14 @@ impl<Policy: HTTPAuthentication> ReadEnvironmentAsync for IndexEnvironmentAsync<
         let project_json_url = endpoints.project_json_url(&uri, &advertised_version)?;
         let meta_json_url = endpoints.meta_json_url(&uri, &advertised_version)?;
 
-        let project = IndexEntryProject::new(
+        Ok(IndexEntryProject::new(
             kpar_url,
             project_json_url,
             meta_json_url,
             advertised,
             self.client.clone(),
             self.auth_policy.clone(),
-        )
-        .map_err(Box::new)?;
-
-        Ok(project)
+        ))
     }
 }
 

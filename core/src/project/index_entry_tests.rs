@@ -59,7 +59,6 @@ fn make_fixture_with_kpar_url(kpar_url: reqwest::Url) -> IndexEntryProject<Unaut
         create_reqwest_client().expect("reqwest client builder succeeds"),
         Arc::new(Unauthenticated {}),
     )
-    .expect("IndexEntryProject::new has no fallible steps given a temp dir")
 }
 
 fn block_on<F: Future>(f: F) -> F::Output {

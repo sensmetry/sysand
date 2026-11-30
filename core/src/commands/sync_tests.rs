@@ -4,6 +4,7 @@
 use crate::project::snapshot_testing::PutManifest as _;
 use std::{collections::HashMap, num::NonZeroU64};
 
+use fluent_uri::Iri;
 use indexmap::IndexMap;
 use semver::Version;
 use typed_path::Utf8UnixPathBuf;
@@ -210,10 +211,10 @@ fn has_version_verified_version_not_found_for_known_uri() {
 
 // --- do_sync outcome ------------------------------------------------------
 
-type NoRemoteSrc = fn(String, String) -> Result<InMemoryProject, !>;
+type NoRemoteSrc = fn(&Iri<String>, String) -> Result<InMemoryProject, !>;
 type NoKparPath = fn(Utf8UnixPathBuf, NonZeroU64, String) -> InMemoryProject;
-type NoRemoteKpar = fn(String, NonZeroU64, String) -> Result<InMemoryProject, !>;
-type NoGit = fn(String) -> Result<InMemoryProject, !>;
+type NoRemoteKpar = fn(&Iri<String>, NonZeroU64, String) -> Result<InMemoryProject, !>;
+type NoGit = fn(&Iri<String>) -> Result<InMemoryProject, !>;
 type NoEditable = fn(Utf8UnixPathBuf) -> Result<InMemoryProject, !>;
 
 const URI: &str = "urn:kpar:install_test";
@@ -353,7 +354,7 @@ fn run_sync_git(
         None::<NoKparPath>,
         None::<NoRemoteKpar>,
         None::<NoRemoteKpar>,
-        Some(|_remote_git: String| -> Result<InMemoryProject, !> { Ok(storage_example()) }),
+        Some(|_remote_git: &Iri<String>| -> Result<InMemoryProject, !> { Ok(storage_example()) }),
         &HashMap::default(),
         false,
         &mut SyncOutcome::default(),
@@ -363,8 +364,7 @@ fn run_sync_git(
 fn git_entry() -> Project {
     Project {
         sources: vec![Source::RemoteGit {
-            remote_git: fluent_uri::Iri::parse("https://example.com/install_test.git".to_owned())
-                .unwrap(),
+            remote_git: Iri::parse("https://example.com/install_test.git".to_owned()).unwrap(),
         }],
         ..local_src_entry()
     }

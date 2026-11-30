@@ -8,6 +8,7 @@ use std::{io::Write as _, num::NonZeroU64};
 
 use camino::Utf8Path;
 use camino_tempfile::{Utf8TempDir, tempdir};
+use fluent_uri::Iri;
 
 use super::*;
 use crate::{
@@ -21,9 +22,9 @@ use crate::{
     utils::sha256_lowercase_hex,
 };
 
-type NoRemoteSrc = fn(String, String) -> Result<InMemoryProject, !>;
-type NoRemoteKpar = fn(String, NonZeroU64, String) -> Result<InMemoryProject, !>;
-type NoGit = fn(String) -> Result<InMemoryProject, !>;
+type NoRemoteSrc = fn(&Iri<String>, String) -> Result<InMemoryProject, !>;
+type NoRemoteKpar = fn(&Iri<String>, NonZeroU64, String) -> Result<InMemoryProject, !>;
+type NoGit = fn(&Iri<String>) -> Result<InMemoryProject, !>;
 type NoEditable = fn(Utf8UnixPathBuf) -> Result<InMemoryProject, !>;
 
 /// A dependency project directory: one model file, checksummed in

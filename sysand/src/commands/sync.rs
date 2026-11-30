@@ -4,6 +4,7 @@
 use std::{num::NonZeroU64, sync::Arc};
 
 use camino::{Utf8Path, Utf8PathBuf};
+use fluent_uri::Iri;
 use thiserror::Error;
 use typed_path::Utf8UnixPathBuf;
 use url::ParseError;
@@ -406,12 +407,12 @@ pub fn command_sync<P: AsRef<Utf8Path>, Policy: HTTPAuthentication>(
             LocalSrcProject::new_access(relative_root.join(src_path.as_str()), Some(src_path))
         }),
         Some(
-            |remote_src: String,
+            |remote_src: &Iri<String>,
              checksum: String|
              -> Result<AsSyncProjectTokio<ReqwestSrcProjectAsync<Policy>>, ParseError> {
                 Ok(ReqwestSrcProjectAsync {
                     client: client.clone(),
-                    url: url::Url::parse(&remote_src)?,
+                    url: url::Url::parse(remote_src.as_str())?,
                     auth_policy: auth_policy.clone(),
                     expected_checksum: Some(checksum),
                 }
@@ -434,50 +435,47 @@ pub fn command_sync<P: AsRef<Utf8Path>, Policy: HTTPAuthentication>(
                 )
             },
         ),
-        // TODO: Fix error handling here
         Some(
-            |index_kpar: String,
-             index_kpar_size: NonZeroU64,
-             index_kpar_digest: String|
+            |remote_kpar: &Iri<String>,
+             kpar_size: NonZeroU64,
+             kpar_digest: String|
              -> Result<
                 AsSyncProjectTokio<ReqwestRemoteKparDownloadedProject<Policy>>,
                 ParseError,
             > {
-                let project = ReqwestRemoteKparDownloadedProject::new_guess_root(
-                    url::Url::parse(&index_kpar)?,
+                Ok(ReqwestRemoteKparDownloadedProject::new_guess_root(
+                    url::Url::parse(remote_kpar.as_str())?,
                     client.clone(),
                     auth_policy.clone(),
                     Some(KparMeta {
-                        size_bytes: index_kpar_size,
-                        sha256_hex: index_kpar_digest,
+                        size_bytes: kpar_size,
+                        sha256_hex: kpar_digest,
                     }),
                 )
-                .unwrap();
-                Ok(project.to_tokio_sync(runtime.clone(), token.clone()))
+                .to_tokio_sync(runtime.clone(), token.clone()))
             },
         ),
         Some(
-            |index_kpar: String,
+            |index_kpar: &Iri<String>,
              index_kpar_size: NonZeroU64,
              index_kpar_digest: String|
              -> Result<
                 AsSyncProjectTokio<ReqwestIndexKparDownloadedProject<Policy>>,
                 ParseError,
             > {
-                let project = ReqwestIndexKparDownloadedProject::new(
-                    url::Url::parse(&index_kpar)?,
+                Ok(ReqwestIndexKparDownloadedProject::new(
+                    url::Url::parse(index_kpar.as_str())?,
                     client.clone(),
                     auth_policy.clone(),
                     index_kpar_size,
                     index_kpar_digest,
                 )
-                .unwrap();
-                Ok(project.to_tokio_sync(runtime.clone(), token.clone()))
+                .to_tokio_sync(runtime.clone(), token.clone()))
             },
         ),
         Some(
-            |remote_git: String| -> Result<GixDownloadedProject, GixDownloadedError> {
-                GixDownloadedProject::new(remote_git)
+            |remote_git: &Iri<String>| -> Result<GixDownloadedProject, GixDownloadedError> {
+                GixDownloadedProject::new(remote_git.as_str())
                     .map(|project| project.with_cancellation(token.clone()))
             },
         ),

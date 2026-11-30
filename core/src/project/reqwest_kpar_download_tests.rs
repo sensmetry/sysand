@@ -61,11 +61,11 @@ fn basic_download_request() -> Result<(), Box<dyn std::error::Error>> {
         .create();
 
     let project = ReqwestRemoteKparDownloadedProject::new_guess_root(
-        format!("{url}basic_download_request.kpar"),
+        Url::parse(&format!("{url}basic_download_request.kpar"))?,
         create_reqwest_client()?,
         Arc::new(Unauthenticated {}),
         None,
-    )?
+    )
     .to_tokio_sync(
         Arc::new(
             tokio::runtime::Builder::new_current_thread()
@@ -137,14 +137,14 @@ fn concurrent_downloads_fan_in_to_single_fetch() -> Result<(), Box<dyn std::erro
         .create();
 
     let project = Arc::new(ReqwestRemoteKparDownloadedProject::new_guess_root(
-        format!("{url}concurrent.kpar"),
+        Url::parse(&format!("{url}concurrent.kpar"))?,
         create_reqwest_client()?,
         Arc::new(Unauthenticated {}),
         Some(KparMeta {
             size_bytes: NonZeroU64::new(kpar_bytes.len() as u64).unwrap(),
             sha256_hex: expected_digest,
         }),
-    )?);
+    ));
 
     let runtime = tokio::runtime::Builder::new_current_thread()
         .enable_all()
@@ -203,14 +203,14 @@ fn expected_size_mismatch_rejects_download() -> Result<(), Box<dyn std::error::E
         .create();
 
     let project = ReqwestRemoteKparDownloadedProject::new_guess_root(
-        format!("{url}size-mismatch.kpar"),
+        Url::parse(&format!("{url}size-mismatch.kpar"))?,
         create_reqwest_client()?,
         Arc::new(Unauthenticated {}),
         Some(KparMeta {
             size_bytes: wrong_size,
             sha256_hex: expected_digest,
         }),
-    )?;
+    );
 
     let runtime = tokio::runtime::Builder::new_current_thread()
         .enable_all()
@@ -251,7 +251,7 @@ fn index_kpar_source_roundtrips_digest_and_size() -> Result<(), Box<dyn std::err
         Arc::new(Unauthenticated {}),
         index_kpar_size,
         index_kpar_digest.clone(),
-    )?;
+    );
 
     let runtime = tokio::runtime::Builder::new_current_thread()
         .enable_all()
@@ -280,14 +280,14 @@ fn remote_kpar_sources_keep_userinfo_verbatim() -> Result<(), Box<dyn std::error
     let kpar_digest = "a".repeat(64);
 
     let project = ReqwestRemoteKparDownloadedProject::new_guess_root(
-        remote_kpar,
+        Url::parse(remote_kpar)?,
         create_reqwest_client()?,
         Arc::new(Unauthenticated {}),
         Some(KparMeta {
             size_bytes: kpar_size,
             sha256_hex: kpar_digest.clone(),
         }),
-    )?;
+    );
 
     let sources = tokio::runtime::Builder::new_current_thread()
         .enable_all()
