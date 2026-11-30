@@ -1421,14 +1421,6 @@ pub fn do_auth_whoami<P: HTTPAuthentication>(
     })
 }
 
-/// The URL-glob match target of a validated index key
-/// ([`location_glob_root`] of its parsed location). `None` when the key
-/// does not parse.
-fn index_key_glob_root(key: &str) -> Option<String> {
-    // ast-grep-ignore: dot-ok
-    Some(location_glob_root(&IndexLocation::parse(key).ok()?))
-}
-
 /// Whether `pattern` matches `target`, compiled the same way runtime
 /// matching does (`literal_separator(true)`). Lenient: an invalid pattern
 /// matches nothing instead of erroring, because `auth status` must stay
@@ -1444,17 +1436,17 @@ fn lenient_glob_matches(pattern: &str, target: &str) -> bool {
 /// entries, against the given clock. Exposed for deterministic tests;
 /// [`do_auth_status`] is the store-reading entry point.
 ///
-/// `default_key` is the normalized key of the default index, when the
-/// caller could resolve one; entries that apply to it are marked
+/// `default_key` is the key of the default index, when the caller could
+/// resolve one; entries that apply to it are marked
 /// (`applies_to_default`), answering "which credential will bare commands
 /// use". Purely diagnostic: `None` simply marks nothing.
 pub fn assemble_auth_status(
     records: Vec<CredentialRecord>,
     mut env: Vec<EnvCredentialEntry>,
     now: Timestamp,
-    default_key: Option<&str>,
+    default_key: Option<&IndexKey>,
 ) -> AuthStatus {
-    let default_glob_root = default_key.and_then(index_key_glob_root);
+    let default_glob_root = default_key.map(|key| location_glob_root(&key.location));
     let default_applies = |globs: &[String]| {
         default_glob_root
             .as_deref()
@@ -1490,7 +1482,7 @@ pub fn assemble_auth_status(
                 expires_in_days: record
                     .expires_at
                     .map(|expiry| expiry.duration_since(now).as_secs() / 86400),
-                applies_to_default: default_key == Some(record.key.as_str())
+                applies_to_default: default_key.map(IndexKey::as_str) == Some(record.key.as_str())
                     || default_applies(&record.globs),
                 key: record.key,
                 globs: record.globs,
@@ -1517,7 +1509,7 @@ pub fn assemble_auth_status(
 pub fn do_auth_status<B: BlobBackend>(
     store: &LockedBlobStore<B>,
     env: Vec<EnvCredentialEntry>,
-    default_key: Option<&str>,
+    default_key: Option<&IndexKey>,
 ) -> Result<AuthStatus, AuthCommandError> {
     match store.list() {
         Ok(records) => Ok(assemble_auth_status(

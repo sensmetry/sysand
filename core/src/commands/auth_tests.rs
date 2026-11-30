@@ -217,7 +217,12 @@ fn status_marks_entries_applying_to_the_default_index() {
         env_entry("SYSAND_CRED_MISS", "https://elsewhere.example/**"),
     ];
 
-    let status = assemble_auth_status(records, env, Timestamp::now(), Some("https://sysand.com/"));
+    let status = assemble_auth_status(
+        records,
+        env,
+        Timestamp::now(),
+        Some(&IndexKey::validate("https://sysand.com/").unwrap()),
+    );
 
     let StoredCredentialsStatus::Available(stored) = status.stored else {
         panic!("expected stored credentials");
@@ -244,7 +249,7 @@ fn status_marks_entries_for_a_template_default_index() {
         vec![template_entry, host_entry],
         env,
         Timestamp::now(),
-        Some(template_key),
+        Some(&IndexKey::validate(template_key).unwrap()),
     );
 
     let StoredCredentialsStatus::Available(stored) = status.stored else {

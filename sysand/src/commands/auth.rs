@@ -452,7 +452,7 @@ pub fn command_auth_status(config: &Config) -> Result<()> {
             None
         }
     };
-    let default_key = default_key.as_ref().map(IndexKey::as_str);
+    let default_key = default_key.as_ref();
     let env = collect_env_credential_entries()?;
     let status = match open_cli_credential_store() {
         Ok(store) => match do_auth_status(&store, env, default_key) {
