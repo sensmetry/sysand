@@ -217,14 +217,6 @@ impl<B: BlobBackend> LockedBlobStore<B> {
         }
     }
 
-    /// Override the bounded lock wait (mainly for tests).
-    #[must_use]
-    pub fn with_lock_timing(mut self, timeout: Duration, poll_interval: Duration) -> Self {
-        self.lock_timeout = timeout;
-        self.lock_poll_interval = poll_interval;
-        self
-    }
-
     fn open_lock_file(&self) -> Result<fs::File, CredentialStoreError> {
         if let Some(parent) = self.lock_path.parent() {
             create_private_dir_all(parent)?;

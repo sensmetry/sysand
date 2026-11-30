@@ -212,6 +212,7 @@ pub struct Index {
     default: Option<bool>,
 }
 
+#[cfg(test)]
 impl Index {
     pub fn new_url(url: IndexSource) -> Self {
         Self {

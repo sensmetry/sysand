@@ -161,11 +161,6 @@ impl GitInterrupt {
     pub fn is_cancelled(&self) -> bool {
         self.token.is_cancelled()
     }
-
-    /// Whether gix's flag is currently raised.
-    pub fn flag_raised() -> bool {
-        gix::interrupt::IS_INTERRUPTED.load(atomic::Ordering::SeqCst)
-    }
 }
 
 #[cfg(feature = "networking")]

@@ -10,7 +10,7 @@ use std::{
 use url::Url;
 
 use crate::{
-    auth::Unauthenticated,
+    auth::{HTTPAuthentication, Unauthenticated},
     cancel::CancellationToken,
     context::ProjectContext,
     lock::Source,
@@ -23,6 +23,14 @@ use crate::{
 };
 
 use super::ReqwestRemoteKparDownloadedProject;
+
+impl<Policy: HTTPAuthentication> ReqwestRemoteKparDownloadedProject<Policy> {
+    /// True iff the archive has been downloaded and verified against the
+    /// expected digest and size (if present).
+    fn is_downloaded_and_verified(&self) -> bool {
+        self.downloaded_verified.initialized()
+    }
+}
 
 #[test]
 fn basic_download_request() -> Result<(), Box<dyn std::error::Error>> {

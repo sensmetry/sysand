@@ -9,9 +9,19 @@ use camino_tempfile::tempdir;
 
 use std::{assert_matches, time::Duration};
 
-use super::{LockedBlobStore, lock_path_from_dirs};
+use super::{BlobBackend, LockedBlobStore, lock_path_from_dirs};
 use crate::credential_store::test_support::InMemoryBlobBackend;
 use crate::credential_store::{CredentialRecord, CredentialScheme, CredentialStoreError};
+
+impl<B: BlobBackend> LockedBlobStore<B> {
+    /// Override the bounded lock wait.
+    #[must_use]
+    fn with_lock_timing(mut self, timeout: Duration, poll_interval: Duration) -> Self {
+        self.lock_timeout = timeout;
+        self.lock_poll_interval = poll_interval;
+        self
+    }
+}
 
 fn record(key: &str, secret: &str) -> CredentialRecord {
     CredentialRecord {

@@ -33,6 +33,7 @@ pub mod redact;
 pub mod resolve;
 pub mod solve;
 pub mod stdlib;
+#[cfg(any(feature = "test-utils", all(test, feature = "filesystem")))]
 pub mod stdlib_compare;
 pub mod style;
 pub mod symbols;

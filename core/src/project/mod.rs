@@ -365,12 +365,6 @@ impl ManifestSnapshot {
         Ok(Self::toml(resolved, TomlDocument::Editable(document)))
     }
 
-    /// A json project that is the validation of `maps`.
-    pub fn from_json_maps(maps: JsonMaps) -> Result<Self, ProjectDeserializationError> {
-        let definition = maps.validate()?;
-        Ok(Self::json(definition, maps))
-    }
-
     /// A json project that is `definition`, whose documents are what the
     /// definition writes.
     pub fn from_definition(definition: JsonDefinition) -> Self {

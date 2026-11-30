@@ -14,6 +14,14 @@ use std::assert_matches;
 #[cfg(not(feature = "networking"))]
 use std::time::Duration;
 
+#[cfg(feature = "networking")]
+impl GitInterrupt {
+    /// Whether gix's flag is currently raised.
+    fn flag_raised() -> bool {
+        gix::interrupt::IS_INTERRUPTED.load(atomic::Ordering::SeqCst)
+    }
+}
+
 fn runtime() -> Arc<tokio::runtime::Runtime> {
     Arc::new(
         tokio::runtime::Builder::new_current_thread()

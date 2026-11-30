@@ -256,15 +256,15 @@ fn a_mutable_reference_forwards_a_manifest_write() {
 // ----- a snapshot is valid -----
 
 #[test]
-fn a_snapshot_is_not_built_from_invalid_json_documents() {
-    use crate::project::{JsonMaps, ManifestSnapshot};
+fn json_documents_with_a_non_string_name_do_not_validate() {
+    use crate::project::JsonMaps;
 
     let maps = JsonMaps::new(
         serde_json::Map::from_iter([("name".to_owned(), serde_json::json!(3))]),
         serde_json::Map::new(),
     );
 
-    ManifestSnapshot::from_json_maps(maps).unwrap_err();
+    maps.validate().unwrap_err();
 }
 
 #[test]

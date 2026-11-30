@@ -120,12 +120,6 @@ impl<Policy: HTTPAuthentication> ReqwestRemoteKparDownloadedProject<Policy> {
         }
     }
 
-    /// True iff the archive has been downloaded and verified against the
-    /// expected digest and size (if present).
-    pub fn is_downloaded_and_verified(&self) -> bool {
-        self.downloaded_verified.initialized()
-    }
-
     /// Ensure the archive is on disk and verify the digest if known. The
     /// archive's metadata is returned iff the digest was not known.
     pub async fn ensure_downloaded_verified(
@@ -263,6 +257,7 @@ impl<Policy: HTTPAuthentication> ReqwestIndexKparDownloadedProject<Policy> {
 
     /// True iff the archive has been downloaded and verified against the
     /// expected digest and size (if present).
+    #[cfg(test)]
     pub fn is_downloaded_and_verified(&self) -> bool {
         self.downloaded_verified.initialized()
     }

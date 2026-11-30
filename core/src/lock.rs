@@ -978,6 +978,7 @@ impl Usage {
     }
 
     /// This should not be used where possible
+    #[cfg(any(test, feature = "test-utils"))]
     pub fn from_str_unchecked(u: &str) -> Self {
         Self(u.to_owned())
     }
