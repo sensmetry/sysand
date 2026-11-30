@@ -506,8 +506,12 @@ mod index_usage_to_add {
         constraint: Option<&str>,
     ) -> Result<IndexUsageToAdd, AddError<!>> {
         let (publisher, name) = crate::model::parse_index_usage_spelling(spelling.0, spelling.1)?;
+        let usages: Vec<_> = usages
+            .iter()
+            .map(|usage| usage.validate().unwrap())
+            .collect();
         index_usage_to_add(
-            usages,
+            &usages,
             publisher,
             name,
             constraint.map(|c| VersionReq::parse(c).unwrap()),

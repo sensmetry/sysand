@@ -100,7 +100,12 @@ pub fn command_add<Policy: HTTPAuthentication>(
             };
             // Refused, already present or settled by what is declared, before
             // anything is resolved or looked up
-            match index_usage_to_add::<!>(&current.usages(), publisher, name, version_constraint)? {
+            match index_usage_to_add::<!>(
+                &current.validated_dependencies().usages,
+                publisher,
+                name,
+                version_constraint,
+            )? {
                 IndexUsageToAdd::AlreadyPresent => UsageToAdd::AlreadyPresent,
                 IndexUsageToAdd::Ready(usage) => UsageToAdd::Ready(usage),
                 IndexUsageToAdd::New {

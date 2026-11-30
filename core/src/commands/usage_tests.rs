@@ -3,7 +3,11 @@
 
 use std::assert_matches;
 
-use super::{ConstraintChange, SetConstraintError, do_set_usage_constraint};
+use super::{ConstraintChange, SetConstraintError, UsageTarget, set_json_usage_constraint};
+use crate::{
+    model::{IndexName, IndexPublisher, InterchangeProjectInfoRaw, InterchangeProjectMetadataRaw},
+    project::{JsonDefinition, JsonEdit, JsonMaps},
+};
 
 const LIBRARY: &str = "pkg:sysand/mock/library";
 /// The project the manifest's directory usage points at.
@@ -44,6 +48,51 @@ fn doc(text: &str) -> serde_json::Value {
     serde_json::from_str(text).expect("test manifest must parse")
 }
 
+/// Set the constraint of the usage `target` names in the `.project.json`
+/// `doc`, as an edit of a json project sets it.
+fn set_constraint(
+    doc: &mut serde_json::Map<String, serde_json::Value>,
+    target: UsageTarget,
+    constraint: &semver::VersionReq,
+) -> Result<ConstraintChange, SetConstraintError> {
+    let info: InterchangeProjectInfoRaw =
+        serde_json::from_value(serde_json::Value::Object(doc.clone())).expect("`info` reads");
+    let meta = InterchangeProjectMetadataRaw::minimal("1970-01-01T00:00:00Z".to_owned());
+    let serde_json::Value::Object(meta_map) = serde_json::to_value(&meta).expect("`meta` writes")
+    else {
+        unreachable!("`meta` is an object");
+    };
+    let definition = JsonDefinition::new(info, meta).expect("a valid project");
+    let mut edit = JsonEdit::new(definition, JsonMaps::new(doc.clone(), meta_map));
+    let change = set_json_usage_constraint(&mut edit, &target, constraint)?;
+    doc.clone_from(edit.maps().info());
+    Ok(change)
+}
+
+fn set_resource(
+    doc: &mut serde_json::Map<String, serde_json::Value>,
+    resource: &str,
+    constraint: &semver::VersionReq,
+) -> Result<ConstraintChange, SetConstraintError> {
+    set_constraint(doc, UsageTarget::Resource(resource.to_owned()), constraint)
+}
+
+fn set_index(
+    doc: &mut serde_json::Map<String, serde_json::Value>,
+    publisher: &IndexPublisher,
+    name: &IndexName,
+    constraint: &semver::VersionReq,
+) -> Result<ConstraintChange, SetConstraintError> {
+    set_constraint(
+        doc,
+        UsageTarget::Index {
+            publisher: publisher.clone(),
+            name: name.clone(),
+        },
+        constraint,
+    )
+}
+
 fn render(doc: &serde_json::Value) -> String {
     let mut text = serde_json::to_string_pretty(doc).expect("render");
     text.push('\n');
@@ -72,8 +121,7 @@ fn one_line_diff<'a>(before: &'a str, after: &'a str) -> (&'a str, &'a str) {
 fn replace_touches_exactly_one_line() {
     let mut d = doc(MANIFEST);
 
-    let change =
-        do_set_usage_constraint(d.as_object_mut().unwrap(), LIBRARY, &req(TARGET)).unwrap();
+    let change = set_resource(d.as_object_mut().unwrap(), LIBRARY, &req(TARGET)).unwrap();
 
     assert_eq!(
         change,
@@ -100,8 +148,7 @@ fn the_shorthand_is_not_expanded() {
     // `pkg:sysand` usage it abbreviates.
     let mut d = doc(MANIFEST);
 
-    let change =
-        do_set_usage_constraint(d.as_object_mut().unwrap(), "mock/library", &req(TARGET)).unwrap();
+    let change = set_resource(d.as_object_mut().unwrap(), "mock/library", &req(TARGET)).unwrap();
 
     assert_eq!(change, ConstraintChange::NotFound);
     assert_eq!(render(&d), MANIFEST);
@@ -115,8 +162,7 @@ fn set_when_absent_appends_the_key() {
         "",
     ));
 
-    let change =
-        do_set_usage_constraint(d.as_object_mut().unwrap(), LIBRARY, &req("^0.11")).unwrap();
+    let change = set_resource(d.as_object_mut().unwrap(), LIBRARY, &req("^0.11")).unwrap();
 
     assert_eq!(
         change,
@@ -132,8 +178,7 @@ fn set_when_absent_appends_the_key() {
 fn null_constraint_counts_as_absent_and_keeps_its_position() {
     let mut d = doc(&MANIFEST.replace(&format!("\"{LEGACY}\""), "null"));
 
-    let change =
-        do_set_usage_constraint(d.as_object_mut().unwrap(), LIBRARY, &req(TARGET)).unwrap();
+    let change = set_resource(d.as_object_mut().unwrap(), LIBRARY, &req(TARGET)).unwrap();
 
     assert_eq!(
         change,
@@ -149,8 +194,7 @@ fn null_constraint_counts_as_absent_and_keeps_its_position() {
 fn unchanged_leaves_the_document_alone() {
     let mut d = doc(MANIFEST);
 
-    let change =
-        do_set_usage_constraint(d.as_object_mut().unwrap(), LIBRARY, &req(LEGACY)).unwrap();
+    let change = set_resource(d.as_object_mut().unwrap(), LIBRARY, &req(LEGACY)).unwrap();
 
     assert_eq!(
         change,
@@ -164,7 +208,7 @@ fn unchanged_leaves_the_document_alone() {
 #[test]
 fn not_found_without_usage_key_and_without_match() {
     let mut d = doc(r#"{"name": "n", "version": "1.0.0"}"#);
-    let change = do_set_usage_constraint(
+    let change = set_resource(
         d.as_object_mut().unwrap(),
         "pkg:sysand/acme/absent",
         &req("1"),
@@ -174,7 +218,7 @@ fn not_found_without_usage_key_and_without_match() {
     assert_eq!(d, doc(r#"{"name": "n", "version": "1.0.0"}"#));
 
     let mut d = doc(MANIFEST);
-    let change = do_set_usage_constraint(
+    let change = set_resource(
         d.as_object_mut().unwrap(),
         "pkg:sysand/acme/absent",
         &req("1"),
@@ -189,8 +233,7 @@ fn directory_usage_is_refused_rather_than_reported_missing() {
     // The directory usage is the same project the PURL names, so
     // "not declared" would be false; it just cannot carry a constraint.
     let mut d = doc(MANIFEST);
-    let err =
-        do_set_usage_constraint(d.as_object_mut().unwrap(), LOCAL_LIB, &req("1")).unwrap_err();
+    let err = set_resource(d.as_object_mut().unwrap(), LOCAL_LIB, &req("1")).unwrap_err();
 
     assert_matches!(
         err,
@@ -215,8 +258,7 @@ fn directory_usage_matches_through_the_normalized_identifier() {
     });
     let before = d.clone();
 
-    let err =
-        do_set_usage_constraint(d.as_object_mut().unwrap(), LOCAL_LIB, &req("1")).unwrap_err();
+    let err = set_resource(d.as_object_mut().unwrap(), LOCAL_LIB, &req("1")).unwrap_err();
 
     assert_matches!(
         err,
@@ -237,8 +279,7 @@ fn kpar_path_usage_is_refused_by_its_identifier() {
         "name": "local-lib",
     });
 
-    let err =
-        do_set_usage_constraint(d.as_object_mut().unwrap(), LOCAL_LIB, &req("1")).unwrap_err();
+    let err = set_resource(d.as_object_mut().unwrap(), LOCAL_LIB, &req("1")).unwrap_err();
 
     assert_matches!(
         err,
@@ -246,77 +287,6 @@ fn kpar_path_usage_is_refused_by_its_identifier() {
             kind: "a KPAR path",
             identifier: _
         }
-    );
-}
-
-#[test]
-fn a_resource_and_a_typed_usage_of_one_project_are_ambiguous() {
-    // Declared twice, once per kind. Editing either would be a guess.
-    let mut d = doc(MANIFEST);
-    d["usage"][0] = serde_json::json!({
-        "dir": "../mock-library",
-        "publisher": "mock",
-        "name": "library",
-    });
-    let before = d.clone();
-
-    let err =
-        do_set_usage_constraint(d.as_object_mut().unwrap(), LIBRARY, &req(TARGET)).unwrap_err();
-
-    assert_matches!(
-        err,
-        SetConstraintError::Ambiguous {
-            resource,
-            count: 2,
-        } if resource == LIBRARY
-    );
-    assert_eq!(d, before);
-}
-
-#[test]
-fn an_unrecognized_usage_shape_is_refused() {
-    let mut d = doc(MANIFEST);
-    d["usage"][0] = serde_json::json!({ "x-future-kind": "somewhere" });
-    let before = d.clone();
-
-    let err = do_set_usage_constraint(d.as_object_mut().unwrap(), LIBRARY, &req("1")).unwrap_err();
-
-    assert_matches!(
-        err,
-        SetConstraintError::InvalidUsage {
-            index: 0,
-            source: _
-        }
-    );
-    assert_eq!(d, before);
-}
-
-#[test]
-fn ambiguous_is_refused_before_editing() {
-    // Turn the directory usage into a second resource usage of the library.
-    let mut d = doc(MANIFEST);
-    d["usage"][0] = serde_json::json!({ "resource": LIBRARY });
-    let before = d.clone();
-
-    let err =
-        do_set_usage_constraint(d.as_object_mut().unwrap(), LIBRARY, &req(TARGET)).unwrap_err();
-
-    assert_matches!(
-        err,
-        SetConstraintError::Ambiguous {
-            resource,
-            count: 2,
-        } if resource == LIBRARY
-    );
-    assert_eq!(d, before);
-}
-
-#[test]
-fn malformed_documents_are_rejected() {
-    let mut d = doc(r#"{"usage": {"resource": "x"}}"#);
-    assert_matches!(
-        do_set_usage_constraint(d.as_object_mut().unwrap(), LIBRARY, &req("1")).unwrap_err(),
-        SetConstraintError::UsageNotAnArray
     );
 }
 
@@ -474,7 +444,6 @@ mod filesystem {
 
 mod index_usage {
     use super::*;
-    use crate::commands::usage::do_set_index_usage_constraint;
 
     fn index_publisher(publisher: &str) -> IndexPublisher {
         IndexPublisher::parse(publisher.to_owned()).unwrap()
@@ -505,7 +474,7 @@ mod index_usage {
     fn edits_the_constraint_in_place() {
         let mut d = doc(INDEX_MANIFEST);
 
-        let change = do_set_index_usage_constraint(
+        let change = set_index(
             d.as_object_mut().unwrap(),
             &index_publisher("Acme Labs"),
             &index_name("My Lib"),
@@ -533,7 +502,7 @@ mod index_usage {
     fn not_found() {
         let mut d = doc(INDEX_MANIFEST);
 
-        let change = do_set_index_usage_constraint(
+        let change = set_index(
             d.as_object_mut().unwrap(),
             &index_publisher("Acme Labs"),
             &index_name("Other"),
@@ -546,34 +515,10 @@ mod index_usage {
     }
 
     #[test]
-    fn an_unrecognized_usage_shape_is_refused() {
-        let mut d = doc(INDEX_MANIFEST);
-        d["usage"][1] = serde_json::json!({ "x-future-kind": "somewhere" });
-        let before = d.clone();
-
-        let err = do_set_index_usage_constraint(
-            d.as_object_mut().unwrap(),
-            &index_publisher("Acme Labs"),
-            &index_name("My Lib"),
-            &req("^2"),
-        )
-        .unwrap_err();
-
-        assert_matches!(
-            err,
-            SetConstraintError::InvalidUsage {
-                index: 1,
-                source: _
-            }
-        );
-        assert_eq!(d, before);
-    }
-
-    #[test]
     fn different_spelling_is_refused() {
         let mut d = doc(INDEX_MANIFEST);
 
-        let err = do_set_index_usage_constraint(
+        let err = set_index(
             d.as_object_mut().unwrap(),
             &index_publisher("acme labs"),
             &index_name("my lib"),
@@ -593,7 +538,7 @@ mod index_usage {
     fn legacy_purl_is_not_matched_by_publisher_and_name() {
         let mut d = doc(INDEX_MANIFEST);
 
-        let err = do_set_index_usage_constraint(
+        let err = set_index(
             d.as_object_mut().unwrap(),
             &index_publisher("mock"),
             &index_name("library"),
@@ -609,7 +554,7 @@ mod index_usage {
     fn purl_of_an_index_usage_points_at_publisher_and_name() {
         let mut d = doc(INDEX_MANIFEST);
 
-        let err = do_set_usage_constraint(
+        let err = set_resource(
             d.as_object_mut().unwrap(),
             "pkg:sysand/acme-labs/my-lib",
             &req("^2"),
@@ -628,7 +573,6 @@ mod index_usage {
 // The `model.toml` arm.
 
 use super::{do_set_index_usage_constraint_toml, do_set_usage_constraint_toml};
-use crate::model::{IndexName, IndexPublisher};
 
 const TOML: &str = r#"manifest-version = "1.0"
 

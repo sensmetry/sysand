@@ -13,7 +13,6 @@ use crate::{
         project::ResolvedProject,
         usage::{MemberUsage, Usage},
     },
-    model::InterchangeProjectUsage,
     project::{
         JsonDocuments, JsonEdit,
         local_src::{LocalSrcError, LocalSrcProject},
@@ -23,7 +22,8 @@ use crate::{
     env::ReadEnvironment,
     manifest::{edit::EditError, kpar_view},
     model::{
-        IndexName, IndexPublisher, InterchangeProjectUsageRaw, InterchangeProjectValidationError,
+        IndexName, IndexPublisher, InterchangeProjectUsage, InterchangeProjectUsageRaw,
+        InterchangeProjectValidationError,
     },
     project::{ProjectRead, ValidatedDependencies, utils::Identifier},
     utils::SP,
@@ -294,12 +294,10 @@ fn merge_located_usage<P: LocatedPublisher>(
 
 /// The usage that `usages` declare of the project `identifier`, if any.
 fn declared<'a>(
-    usages: &'a [InterchangeProjectUsageRaw],
+    usages: &'a [InterchangeProjectUsage],
     identifier: &Identifier,
-) -> Option<&'a InterchangeProjectUsageRaw> {
-    usages
-        .iter()
-        .find(|u| Identifier::from_unvalidated_usage(u).is_some_and(|id| id == *identifier))
+) -> Option<&'a InterchangeProjectUsage> {
+    usages.iter().find(|u| Identifier::from(*u) == *identifier)
 }
 
 /// Why a usage of the project `identifier`, of `kind` (with an article, see
@@ -309,7 +307,7 @@ fn declared<'a>(
 /// kind, or the same project declared twice, from two sources, otherwise.
 fn refusal<E>(
     identifier: Identifier,
-    existing: &InterchangeProjectUsageRaw,
+    existing: &InterchangeProjectUsage,
     kind: &'static str,
     spelling: Option<(&str, &str)>,
 ) -> AddError<E> {
@@ -357,7 +355,7 @@ pub enum IndexUsageToAdd {
 /// a project already declared takes the declared spelling, and the same
 /// refusals as [`do_add`] apply.
 pub fn index_usage_to_add<E>(
-    usages: &[InterchangeProjectUsageRaw],
+    usages: &[InterchangeProjectUsage],
     publisher: IndexPublisher,
     name: IndexName,
     version_constraint: Option<VersionReq>,
@@ -373,7 +371,7 @@ pub fn index_usage_to_add<E>(
         });
     };
     let spelling = (publisher.as_str(), name.as_str());
-    let InterchangeProjectUsageRaw::Index {
+    let InterchangeProjectUsage::Index {
         publisher: declared_publisher,
         name: declared_name,
         version_constraint: declared_constraint,
@@ -396,8 +394,8 @@ pub fn index_usage_to_add<E>(
             IndexUsageToAdd::AlreadyPresent
         }
         Some(version_constraint) => IndexUsageToAdd::Ready(InterchangeProjectUsageRaw::Index {
-            publisher: declared_publisher.clone(),
-            name: declared_name.clone(),
+            publisher: declared_publisher.as_str().to_owned(),
+            name: declared_name.as_str().to_owned(),
             version_constraint: version_constraint.to_string(),
         }),
     })
@@ -765,12 +763,11 @@ pub(crate) fn add_json<E>(
     // anything left sharing this usage's identity is either of the same
     // kind but spelled differently, or of a different kind: the same
     // project declared twice, from two sources.
-    if let Some(identifier) = Identifier::from_unvalidated_usage(usage)
-        && let Some(existing) = declared(&existing, &identifier)
-    {
+    let identifier = Identifier::from(validated);
+    if let Some(declared_usage) = declared(&definition.validated_info().usage, &identifier) {
         return Err(refusal(
             identifier,
-            existing,
+            declared_usage,
             usage.kind_with_article(),
             usage.typed_publisher_name(),
         ));
