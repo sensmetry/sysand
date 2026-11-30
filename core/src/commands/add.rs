@@ -9,8 +9,7 @@ use crate::{
     context::ManifestEdit,
     manifest::{
         common::NormalizedIdentity,
-        edit,
-        project::ResolvedProject,
+        edit::TomlEdit,
         usage::{MemberUsage, Usage},
     },
     project::{
@@ -407,7 +406,7 @@ pub fn index_usage_to_add<E>(
 /// `false` means the usage was already there and nothing was written.
 #[cfg(feature = "filesystem")]
 pub(crate) fn add_toml<E>(
-    document: &mut toml_edit::DocumentMut,
+    edit: &mut TomlEdit<'_>,
     usage: &InterchangeProjectUsage,
 ) -> Result<bool, AddError<E>> {
     use crate::commands::usage::{ConstraintChange, set_toml_index_constraint};
@@ -422,21 +421,22 @@ pub(crate) fn add_toml<E>(
             version_constraint,
             publisher: _,
             name: _,
-        } => match set_toml_index_constraint(document, &identity, version_constraint)
+        } => match set_toml_index_constraint(edit, &identity, version_constraint)
             .map_err(AddError::Edit)?
         {
             ConstraintChange::Replaced { old: _, new: _ } => return Ok(true),
             ConstraintChange::Unchanged { constraint: _ } => true,
             ConstraintChange::NotFound => false,
         },
-        _ => edit::usage_constraint(document, &identity).is_some(),
+        _ => edit.usage_constraint(&identity).is_some(),
     };
     if declared {
         log::warn!("ignoring usage `{identity}`, since it is already present");
         return Ok(false);
     }
 
-    edit::push_usage(document, &MemberUsage::Declared(usage)).map_err(AddError::Edit)?;
+    edit.push_usage(&MemberUsage::Declared(usage))
+        .map_err(AddError::Edit)?;
     Ok(true)
 }
 
@@ -480,12 +480,8 @@ impl ManifestEdit for AddUsage {
         JsonDocuments::Info
     }
 
-    fn toml(
-        self,
-        document: &mut toml_edit::DocumentMut,
-        _project: &ResolvedProject,
-    ) -> Result<bool, Self::Error> {
-        add_toml(document, &self.usage)
+    fn toml(self, edit: &mut TomlEdit<'_>) -> Result<bool, Self::Error> {
+        add_toml(edit, &self.usage)
     }
 
     fn json(
@@ -521,17 +517,14 @@ impl ManifestEdit for SettleUsage {
         JsonDocuments::Info
     }
 
-    fn toml(
-        self,
-        document: &mut toml_edit::DocumentMut,
-        _project: &ResolvedProject,
-    ) -> Result<(), Self::Error> {
+    fn toml(self, edit: &mut TomlEdit<'_>) -> Result<(), Self::Error> {
         let settled = MemberUsage::Declared(Usage::Index {
             publisher: self.publisher,
             name: self.name,
             version_constraint: self.version_constraint,
         });
-        edit::replace_usage(document, &self.placeholder_identity, &settled).map_err(AddError::Edit)
+        edit.replace_usage(&self.placeholder_identity, &settled)
+            .map_err(AddError::Edit)
     }
 
     fn json(

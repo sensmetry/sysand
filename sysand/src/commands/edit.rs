@@ -7,8 +7,7 @@ use sysand_core::{
     context::{EditError, ManifestEdit, ManifestStep, ProjectContext},
     manifest::{
         common::Maintainer,
-        edit::{self, Array, DocumentMut, ListKey, ProjectKey, Value},
-        project::ResolvedProject,
+        edit::{self, Array, DocumentMut, ListKey, ProjectKey, TomlEdit, Value},
     },
     model::{IndexName, IndexPublisher, KnownMetamodel, MetamodelFamily},
     project::{JsonDocuments, JsonEdit, local_src::LocalSrcProject},
@@ -34,13 +33,9 @@ impl ManifestEdit for EditCommand<'_> {
     type Output = ();
     type Error = EditFailed;
 
-    fn toml(
-        self,
-        document: &mut DocumentMut,
-        _project: &ResolvedProject,
-    ) -> Result<(), EditFailed> {
+    fn toml(self, edit: &mut TomlEdit<'_>) -> Result<(), EditFailed> {
         refuse_computed_fields(self.edits).map_err(EditFailed)?;
-        edit_toml(document, self.edits).map_err(EditFailed)
+        edit_toml(edit.document_mut(), self.edits).map_err(EditFailed)
     }
 
     fn json_documents(&self) -> JsonDocuments {

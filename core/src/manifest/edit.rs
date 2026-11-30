@@ -40,16 +40,18 @@ pub use toml_edit::{Array, DocumentMut, Value};
 use typed_path::Utf8UnixPathBuf;
 
 use crate::manifest::common::{
-    InheritFrom, NormalizedIdentity, OMG_PUBLISHER, PathProblem, Sources, SourcesError, URL_KEYS,
-    UrlsG, normalized_identity, path_problem,
+    InheritFrom, NormalizedIdentity, PathProblem, Sources, SourcesError, URL_KEYS, UrlsG,
+    path_problem,
 };
 use crate::manifest::inherit::{Inherited, MetaProperty};
 use crate::manifest::layout::{self, Shape};
-use crate::manifest::project::{PROJECT_KEYS, ProjectTable, Urls};
-use crate::manifest::usage::{MemberUsage, UsageRaw};
+use crate::manifest::project::{PROJECT_KEYS, ProjectTable, ResolvedProject, Urls};
+use crate::manifest::usage::{MemberUsage, Usage, UsageRaw};
 use crate::manifest::workspace_config::{GROUP_KEYS, GroupProperties, WorkspaceConfig};
+#[cfg(test)]
+use crate::manifest::{MODEL_TOML_FILE, kpar_view::resolved_of_document};
 use crate::manifest::{ModelToml, SUPPORTED_MANIFEST_VERSION};
-use crate::model::{IndexName, IndexPublisher, is_omg_stdlib_iri};
+use crate::model::IndexPublisher;
 
 /// Render a manifest as a freshly generated file.
 ///
@@ -721,132 +723,192 @@ fn entries(array: &Array) -> Vec<Utf8UnixPathBuf> {
         .collect()
 }
 
-/// Append one usage entry.
+/// A `model.toml` being edited: the document, which keeps comments and
+/// layout, and the identity of each of its `inline-usages` entries, taken
+/// from the resolved manifest the document was read as.
 ///
-/// Duplicates are compared after normalization, so an entry naming the
-/// same project under a different spelling is refused.
-///
-/// Usages written as `[[inline-usages]]` tables get one more table, after
-/// the last one and before whatever trails the file, which `toml_edit`
-/// keeps where it is. Usages written as an inline
-/// `inline-usages = [{ .. }]` array get an inline table appended, one
-/// entry per line. A manifest with no usages gets the table form.
-pub fn push_usage(doc: &mut DocumentMut, usage: &MemberUsage) -> Result<(), EditError> {
-    let wanted = usage.identity();
-    if find_usage(doc, &wanted).is_some() {
-        return Err(EditError::DuplicateUsage(wanted));
-    }
-    let entry = usage_table(UsageRaw::from(usage.clone()));
-    match usages_mut(doc) {
-        Some(UsagesMut::Tables(usages)) => usages.push(entry),
-        Some(UsagesMut::Inline(usages)) => {
-            layout::push(usages, entry.into_inline_table(), Shape::OnePerLine);
-        }
-        None => {
-            let mut usages = ArrayOfTables::new();
-            usages.push(entry);
-            doc[USAGES] = Item::ArrayOfTables(usages);
-        }
-    }
-    Ok(())
+/// The usage methods change the document and the identities together.
+/// Every other change goes through [`TomlEdit::document_mut`], which must
+/// leave `inline-usages` as it is.
+#[derive(Debug)]
+pub struct TomlEdit<'a> {
+    document: &'a mut DocumentMut,
+    project: &'a ResolvedProject,
+    /// The identity of the `inline-usages` entry at each position.
+    usages: Vec<NormalizedIdentity>,
 }
 
-/// Remove the entry that declares a project.
-///
-/// The comment introducing a `[[inline-usages]]` entry is that table's
-/// own prefix and goes with it.
-pub fn remove_usage(doc: &mut DocumentMut, wanted: &NormalizedIdentity) -> Result<(), EditError> {
-    let at = find_usage(doc, wanted).ok_or_else(|| EditError::UsageNotFound(wanted.clone()))?;
-    match usages_mut(doc).expect("the entry was just found") {
-        UsagesMut::Tables(usages) => {
-            usages.remove(at);
-        }
-        UsagesMut::Inline(usages) => layout::remove(usages, at, Shape::OnePerLine),
-    }
-    Ok(())
-}
-
-/// Replace the entry that declares a project with `usage`, where it is.
-///
-/// The comments around the entry stay with it.
-pub fn replace_usage(
-    doc: &mut DocumentMut,
-    wanted: &NormalizedIdentity,
-    usage: &MemberUsage,
-) -> Result<(), EditError> {
-    let at = find_usage(doc, wanted).ok_or_else(|| EditError::UsageNotFound(wanted.clone()))?;
-    let mut entry = usage_table(UsageRaw::from(usage.clone()));
-    match usages_mut(doc).expect("the entry was just found") {
-        UsagesMut::Tables(usages) => {
-            let slot = usages.get_mut(at).expect("the entry was just found");
-            *entry.decor_mut() = slot.decor().clone();
-            *slot = entry;
-        }
-        UsagesMut::Inline(usages) => {
-            let slot = usages
-                .get_mut(at)
-                .and_then(Value::as_inline_table_mut)
-                .expect("the entry was just found");
-            let mut inline = entry.into_inline_table();
-            *inline.decor_mut() = slot.decor().clone();
-            *slot = inline;
+impl<'a> TomlEdit<'a> {
+    /// `project` must be the resolution of `document`.
+    pub fn new(document: &'a mut DocumentMut, project: &'a ResolvedProject) -> Self {
+        let usages = project.usages.iter().map(Usage::identity).collect();
+        Self {
+            document,
+            project,
+            usages,
         }
     }
-    Ok(())
-}
 
-/// The constraint of the entry declaring `wanted`, if it is there.
-///
-/// `Some(None)` is an entry with no `version` key: a `dir`, `kpar-path`,
-/// `kpar-url` or opt-in usage. `None` is no entry at all.
-pub fn usage_constraint(doc: &DocumentMut, wanted: &NormalizedIdentity) -> Option<Option<String>> {
-    let at = find_usage(doc, wanted)?;
-    let entry = usage_entries(doc).get(at).copied().flatten()?;
-    Some(
-        entry
-            .get("version")
-            .and_then(Item::as_str)
-            .map(str::to_owned),
-    )
-}
+    pub fn document(&self) -> &DocumentMut {
+        self.document
+    }
 
-/// Set the version constraint of an index usage.
-///
-/// Only an index usage has one: a `dir`, `kpar-path` or `kpar-url` entry
-/// names its target directly, and an opt-in takes the group's entry
-/// whole. Both are refused with the same error.
-pub fn set_usage_version(
-    doc: &mut DocumentMut,
-    wanted: &NormalizedIdentity,
-    constraint: &semver::VersionReq,
-) -> Result<(), EditError> {
-    let at = find_usage(doc, wanted).ok_or_else(|| EditError::UsageNotFound(wanted.clone()))?;
-    let is_index = |entry: &dyn TableLike| {
-        !["dir", "kpar-path", "kpar-url", "git", MARKER]
-            .iter()
-            .any(|key| entry.contains_key(key))
-    };
-    let constraint = Value::from(constraint.to_string());
-    match usages_mut(doc).expect("the entry was just found") {
-        UsagesMut::Tables(usages) => {
-            let entry = usages.get_mut(at).expect("the entry was just found");
-            if !is_index(entry) {
-                return Err(EditError::NotAnIndexUsage(wanted.clone()));
+    /// The document, to change anything but `inline-usages`.
+    pub fn document_mut(&mut self) -> &mut DocumentMut {
+        self.document
+    }
+
+    /// The manifest as it was resolved before the edit.
+    pub fn project(&self) -> &'a ResolvedProject {
+        self.project
+    }
+
+    /// Where the entry declaring `wanted` is, if it is there.
+    fn find_usage(&self, wanted: &NormalizedIdentity) -> Option<usize> {
+        self.usages.iter().position(|identity| identity == wanted)
+    }
+
+    /// Append one usage entry.
+    ///
+    /// Duplicates are compared after normalization, so an entry naming the
+    /// same project under a different spelling is refused.
+    ///
+    /// Usages written as `[[inline-usages]]` tables get one more table, after
+    /// the last one and before whatever trails the file, which `toml_edit`
+    /// keeps where it is. Usages written as an inline
+    /// `inline-usages = [{ .. }]` array get an inline table appended, one
+    /// entry per line. A manifest with no usages gets the table form.
+    pub fn push_usage(&mut self, usage: &MemberUsage) -> Result<(), EditError> {
+        let wanted = usage.identity();
+        if self.find_usage(&wanted).is_some() {
+            return Err(EditError::DuplicateUsage(wanted));
+        }
+        let entry = usage_table(UsageRaw::from(usage.clone()));
+        match usages_mut(self.document) {
+            Some(UsagesMut::Tables(usages)) => usages.push(entry),
+            Some(UsagesMut::Inline(usages)) => {
+                layout::push(usages, entry.into_inline_table(), Shape::OnePerLine);
             }
-            KeyComments::read(entry, "version").onto_value(entry, "version", constraint);
-        }
-        UsagesMut::Inline(usages) => {
-            let entry = usages
-                .get_mut(at)
-                .and_then(Value::as_inline_table_mut)
-                .expect("the entry was just found");
-            if !is_index(entry) {
-                return Err(EditError::NotAnIndexUsage(wanted.clone()));
+            None => {
+                let mut usages = ArrayOfTables::new();
+                usages.push(entry);
+                self.document[USAGES] = Item::ArrayOfTables(usages);
             }
-            entry.insert("version", constraint);
         }
+        self.usages.push(wanted);
+        Ok(())
     }
-    Ok(())
+
+    /// Remove the entry that declares a project.
+    ///
+    /// The comment introducing a `[[inline-usages]]` entry is that table's
+    /// own prefix and goes with it.
+    pub fn remove_usage(&mut self, wanted: &NormalizedIdentity) -> Result<(), EditError> {
+        let at = self
+            .find_usage(wanted)
+            .ok_or_else(|| EditError::UsageNotFound(wanted.clone()))?;
+        match usages_mut(self.document).expect("the entry was just found") {
+            UsagesMut::Tables(usages) => {
+                usages.remove(at);
+            }
+            UsagesMut::Inline(usages) => layout::remove(usages, at, Shape::OnePerLine),
+        }
+        self.usages.remove(at);
+        Ok(())
+    }
+
+    /// Replace the entry that declares a project with `usage`, where it is.
+    ///
+    /// The comments around the entry stay with it.
+    pub fn replace_usage(
+        &mut self,
+        wanted: &NormalizedIdentity,
+        usage: &MemberUsage,
+    ) -> Result<(), EditError> {
+        let at = self
+            .find_usage(wanted)
+            .ok_or_else(|| EditError::UsageNotFound(wanted.clone()))?;
+        let mut entry = usage_table(UsageRaw::from(usage.clone()));
+        match usages_mut(self.document).expect("the entry was just found") {
+            UsagesMut::Tables(usages) => {
+                let slot = usages.get_mut(at).expect("the entry was just found");
+                *entry.decor_mut() = slot.decor().clone();
+                *slot = entry;
+            }
+            UsagesMut::Inline(usages) => {
+                let slot = usages
+                    .get_mut(at)
+                    .and_then(Value::as_inline_table_mut)
+                    .expect("the entry was just found");
+                let mut inline = entry.into_inline_table();
+                *inline.decor_mut() = slot.decor().clone();
+                *slot = inline;
+            }
+        }
+        self.usages[at] = usage.identity();
+        Ok(())
+    }
+
+    /// The constraint of the entry declaring `wanted`, as written, if it is
+    /// there.
+    ///
+    /// `Some(None)` is an entry with no `version` key: a `dir`, `kpar-path`,
+    /// `kpar-url` or opt-in usage. `None` is no entry at all.
+    pub fn usage_constraint(&self, wanted: &NormalizedIdentity) -> Option<Option<String>> {
+        let at = self.find_usage(wanted)?;
+        let entry = usage_entries(self.document)
+            .get(at)
+            .copied()
+            .flatten()
+            .expect("an entry is at every position of `inline-usages`");
+        Some(
+            entry
+                .get("version")
+                .and_then(Item::as_str)
+                .map(str::to_owned),
+        )
+    }
+
+    /// Set the version constraint of an index usage.
+    ///
+    /// Only an index usage has one: a `dir`, `kpar-path` or `kpar-url` entry
+    /// names its target directly, and an opt-in takes the group's entry
+    /// whole. Both are refused with the same error.
+    pub fn set_usage_version(
+        &mut self,
+        wanted: &NormalizedIdentity,
+        constraint: &semver::VersionReq,
+    ) -> Result<(), EditError> {
+        let at = self
+            .find_usage(wanted)
+            .ok_or_else(|| EditError::UsageNotFound(wanted.clone()))?;
+        let is_index = |entry: &dyn TableLike| {
+            !["dir", "kpar-path", "kpar-url", "git", MARKER]
+                .iter()
+                .any(|key| entry.contains_key(key))
+        };
+        let constraint = Value::from(constraint.to_string());
+        match usages_mut(self.document).expect("the entry was just found") {
+            UsagesMut::Tables(usages) => {
+                let entry = usages.get_mut(at).expect("the entry was just found");
+                if !is_index(entry) {
+                    return Err(EditError::NotAnIndexUsage(wanted.clone()));
+                }
+                KeyComments::read(entry, "version").onto_value(entry, "version", constraint);
+            }
+            UsagesMut::Inline(usages) => {
+                let entry = usages
+                    .get_mut(at)
+                    .and_then(Value::as_inline_table_mut)
+                    .expect("the entry was just found");
+                if !is_index(entry) {
+                    return Err(EditError::NotAnIndexUsage(wanted.clone()));
+                }
+                entry.insert("version", constraint);
+            }
+        }
+        Ok(())
+    }
 }
 
 /// Add a directory to a workspace's `members`.
@@ -915,44 +977,41 @@ fn usage_entries(doc: &DocumentMut) -> Vec<Option<&dyn TableLike>> {
     }
 }
 
-/// Where the entry declaring `wanted` is, if it is there.
-///
-/// An entry whose `publisher` or `name` is absent, of the wrong type, or
-/// not a valid identifier yields nothing: it is neither matched nor in the
-/// way of the entry that is.
-fn find_usage(doc: &DocumentMut, wanted: &NormalizedIdentity) -> Option<usize> {
-    usage_entries(doc)
-        .into_iter()
-        .position(|entry| entry.and_then(entry_identity).as_ref() == Some(wanted))
+/// A `model.toml` document together with its resolution, for tests that
+/// edit it through a [`TomlEdit`].
+#[cfg(test)]
+#[derive(Debug)]
+pub(crate) struct TomlFixture {
+    pub document: DocumentMut,
+    pub project: ResolvedProject,
 }
 
-/// A standard-library entry declares no `publisher` and resolves under
-/// `omg`, so it is reached by `(omg, <name>)` like any other identity.
-///
-/// Two spellings reach `omg`: the `kpar-url` at a standard-library IRI,
-/// and an opt-in to a group entry that is one, which carries a
-/// `workspace` marker and a `name`. The marker's value is not read here:
-/// an entry whose marker is invalid still declares that project.
-fn entry_identity(entry: &dyn TableLike) -> Option<NormalizedIdentity> {
-    let field = |key| entry.get(key).and_then(Item::as_str);
-    let name = match IndexName::parse(field("name")?) {
-        Ok(name) => name,
-        Err(err) => {
-            log::debug!("skipping an entry with an invalid `name`: {err}");
-            return None;
-        }
-    };
-    let publisher = match field("publisher") {
-        // ast-grep-ignore: dot-ok
-        Some(raw) => IndexPublisher::parse(raw).ok()?,
-        None if field("kpar-url").is_some_and(is_omg_stdlib_iri)
-            || entry.get("workspace").is_some() =>
-        {
-            OMG_PUBLISHER.clone()
-        }
-        None => return None,
-    };
-    Some(normalized_identity(&publisher, &name))
+#[cfg(test)]
+impl TomlFixture {
+    /// `text`, resolved on its own.
+    pub(crate) fn standalone(text: &str) -> Self {
+        let document: DocumentMut = text.parse().expect("the fixture is valid TOML");
+        let project = resolved_of_document(MODEL_TOML_FILE, document.as_table())
+            .expect("the fixture resolves");
+        Self { document, project }
+    }
+
+    /// `text`, resolved as the first member of `config`.
+    pub(crate) fn member(text: &str, config: &WorkspaceConfig) -> Self {
+        let document: DocumentMut = text.parse().expect("the fixture is valid TOML");
+        let project = config
+            .resolve_member_text(0, MODEL_TOML_FILE, text)
+            .expect("the fixture resolves as a member");
+        Self { document, project }
+    }
+
+    pub(crate) fn edit(&mut self) -> TomlEdit<'_> {
+        TomlEdit::new(&mut self.document, &self.project)
+    }
+
+    pub(crate) fn text(&self) -> String {
+        self.document.to_string()
+    }
 }
 
 #[cfg(test)]

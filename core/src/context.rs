@@ -17,8 +17,7 @@ use crate::{
     env::local_directory::LocalDirectoryEnvironment,
     manifest::{
         MODEL_TOML_FILE,
-        edit::{self, DocumentMut},
-        project::ResolvedProject,
+        edit::{self, DocumentMut, TomlEdit},
     },
     paths::{RelativizePathError, relativize_path},
     project::{
@@ -149,12 +148,8 @@ pub trait ManifestEdit {
     type Output;
     type Error;
 
-    /// Edit the `model.toml` `document`, whose resolved manifest is `project`.
-    fn toml(
-        self,
-        document: &mut DocumentMut,
-        project: &ResolvedProject,
-    ) -> Result<Self::Output, Self::Error>;
+    /// Edit the `model.toml`.
+    fn toml(self, edit: &mut TomlEdit<'_>) -> Result<Self::Output, Self::Error>;
 
     /// The json documents [`ManifestEdit::json`] changes, which are the
     /// ones written.
@@ -392,7 +387,7 @@ impl ProjectContext {
         match self.current.as_ref().map(ManifestSnapshot::definition) {
             Some(ProjectDefinition::Toml(resolved)) => {
                 let resolved = (**resolved).clone();
-                self.edit_manifest(|document| edit.toml(document, &resolved))
+                self.edit_manifest(|document| edit.toml(&mut TomlEdit::new(document, &resolved)))
             }
             Some(ProjectDefinition::Json(_)) => {
                 let documents = edit.json_documents();

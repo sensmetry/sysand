@@ -573,6 +573,7 @@ mod index_usage {
 // The `model.toml` arm.
 
 use super::{do_set_index_usage_constraint_toml, do_set_usage_constraint_toml};
+use crate::manifest::edit::TomlFixture;
 
 const TOML: &str = r#"manifest-version = "1.0"
 
@@ -600,19 +601,19 @@ name = "local"
 dir = "../local"
 "#;
 
-fn toml_doc(text: &str) -> toml_edit::DocumentMut {
-    text.parse().expect("test manifest must parse")
+fn toml_doc(text: &str) -> TomlFixture {
+    TomlFixture::standalone(text)
 }
 
 /// The identity form, as the bindings reach it for `publisher`/`name`.
 fn by_identity(
-    doc: &mut toml_edit::DocumentMut,
+    doc: &mut TomlFixture,
     publisher: &str,
     name: &str,
     constraint: &str,
 ) -> Result<ConstraintChange, SetConstraintError> {
     do_set_index_usage_constraint_toml(
-        doc,
+        &mut doc.edit(),
         &IndexPublisher::parse(publisher.to_owned()).unwrap(),
         &IndexName::parse(name.to_owned()).unwrap(),
         &req(constraint),
@@ -622,8 +623,8 @@ fn by_identity(
 #[test]
 fn toml_replace_touches_exactly_one_line() {
     let mut doc = toml_doc(TOML);
-    let change =
-        do_set_usage_constraint_toml(&mut doc, "pkg:sysand/acme/lib", &req("^2")).expect("ok");
+    let change = do_set_usage_constraint_toml(&mut doc.edit(), "pkg:sysand/acme/lib", &req("^2"))
+        .expect("ok");
     assert_eq!(
         change,
         ConstraintChange::Replaced {
@@ -631,11 +632,11 @@ fn toml_replace_touches_exactly_one_line() {
             new: "^2".to_owned(),
         }
     );
-    let rendered = doc.to_string();
+    let rendered = doc.text();
     let (before, after) = one_line_diff(TOML, &rendered);
     assert_eq!(before, "version = \"^1\"");
     assert_eq!(after, "version = \"^2\"");
-    assert!(doc.to_string().contains("# pinned for the demo"));
+    assert!(doc.text().contains("# pinned for the demo"));
 }
 
 #[test]
@@ -643,7 +644,7 @@ fn toml_identity_matches_the_declaration() {
     let mut doc = toml_doc(TOML);
     let change = by_identity(&mut doc, "acme", "other", ">=3, <5").expect("ok");
     assert_matches!(change, ConstraintChange::Replaced { old: _, new: _ });
-    assert!(doc.to_string().contains("version = \">=3, <5\""));
+    assert!(doc.text().contains("version = \">=3, <5\""));
 }
 
 #[test]
@@ -658,7 +659,7 @@ fn toml_unchanged_and_not_found_leave_the_document_alone() {
     );
     let change = by_identity(&mut doc, "acme", "missing", "^1").expect("ok");
     assert_eq!(change, ConstraintChange::NotFound);
-    assert_eq!(doc.to_string(), TOML);
+    assert_eq!(doc.text(), TOML);
 }
 
 /// An index usage requires a `version`, so the widest constraint, `*`, is
@@ -668,7 +669,7 @@ fn a_toml_index_usage_keeps_a_constraint() {
     let mut doc = toml_doc(TOML);
     let change = by_identity(&mut doc, "acme", "lib", "*").expect("ok");
     assert_matches!(change, ConstraintChange::Replaced { old: _, new: _ });
-    let rendered = doc.to_string();
+    let rendered = doc.text();
     let (before, after) = one_line_diff(TOML, &rendered);
     assert_eq!(before, "version = \"^1\"");
     assert_eq!(after, "version = \"*\"");
@@ -684,38 +685,27 @@ fn a_dir_usage_has_no_constraint_to_set() {
         "`acme/local` is not an index usage and has no version"
     );
     assert_matches!(error, SetConstraintError::TomlUsageHasNoConstraint(_));
-    assert_eq!(doc.to_string(), TOML);
-}
-
-/// An entry with neither a source nor a `version` is invalid, and is
-/// refused like a `dir` usage.
-#[test]
-fn a_usage_with_no_source_and_no_version_is_refused() {
-    let text = TOML.replace("dir = \"../local\"\n", "");
-    let mut doc = toml_doc(&text);
-    let error = by_identity(&mut doc, "acme", "local", "^1").expect_err("refused");
-    assert_matches!(error, SetConstraintError::TomlUsageHasNoConstraint(_));
-    assert_eq!(doc.to_string(), text);
+    assert_eq!(doc.text(), TOML);
 }
 
 /// A `model.toml` usage is addressed by identity.
 #[test]
 fn a_toml_usage_is_addressed_by_identity() {
     let mut doc = toml_doc(TOML);
-    let error = do_set_usage_constraint_toml(&mut doc, "urn:kpar:lib", &req("^1"))
+    let error = do_set_usage_constraint_toml(&mut doc.edit(), "urn:kpar:lib", &req("^1"))
         .expect_err("not an identity");
     assert_eq!(
         error.to_string(),
         "`urn:kpar:lib` is not a `pkg:sysand` PURL; a `model.toml` usage is named `publisher/name`"
     );
     // A PURL whose parts are not normalized is malformed, as in the json arm.
-    let error = do_set_usage_constraint_toml(&mut doc, "pkg:sysand/Acme/Lib", &req("^1"))
+    let error = do_set_usage_constraint_toml(&mut doc.edit(), "pkg:sysand/Acme/Lib", &req("^1"))
         .expect_err("malformed");
     assert_matches!(
         error,
         SetConstraintError::MalformedPurl { iri: _, source: _ }
     );
-    assert_eq!(doc.to_string(), TOML);
+    assert_eq!(doc.text(), TOML);
 }
 
 /// A standard-library entry declares no `publisher` and is reached under

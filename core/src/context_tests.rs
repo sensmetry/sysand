@@ -7,7 +7,7 @@ use std::assert_matches;
 use super::ProjectContext;
 #[cfg(feature = "filesystem")]
 use crate::{
-    manifest::{edit, usage},
+    manifest::edit,
     project::{local_src, utils::wrapfs},
     workspace::model_toml::Workspace,
 };
@@ -148,7 +148,11 @@ fn edit_manifest_brings_the_snapshot_up_to_date() {
 #[cfg(feature = "filesystem")]
 #[test]
 fn edit_manifest_rechecks_the_members_before_writing() {
-    use crate::context::{EditError, ManifestStep};
+    use crate::{
+        commands::add::AddUsage,
+        context::{EditError, ManifestStep},
+        model::InterchangeProjectUsageRaw,
+    };
     let dir = two_members(
         r#"[[inline-usages]]
 dir = "../lib"
@@ -159,16 +163,14 @@ name = "lib"
     let mut ctx = member_context(&dir, "lib");
     let before = std::fs::read_to_string(dir.path().join("lib/model.toml")).unwrap();
 
-    let result = ctx.edit_manifest(|document| {
-        edit::push_usage(
-            document,
-            &usage::MemberUsage::Declared(usage::Usage::SourcePath {
-                dir: "../app".into(),
-                publisher: crate::model::IndexPublisher::parse("acme").unwrap(),
-                name: crate::model::IndexName::parse("app").unwrap(),
-            }),
-        )
-    });
+    let result = ctx.edit(
+        AddUsage::new(&InterchangeProjectUsageRaw::Directory {
+            dir: "../app".to_owned(),
+            publisher: "acme".to_owned(),
+            name: "app".to_owned(),
+        })
+        .unwrap(),
+    );
     assert_matches!(result, Err(EditError::Edit(ManifestStep::Workspace(_))));
     assert_eq!(
         std::fs::read_to_string(dir.path().join("lib/model.toml")).unwrap(),
@@ -379,7 +381,6 @@ fn restore_manifest_puts_the_manifest_back() {
 fn a_json_edit_that_does_not_validate_is_not_written() {
     use crate::{
         context::{EditError, ManifestEdit, ManifestStep},
-        manifest::project::ResolvedProject,
         project::{JsonDocuments, JsonEdit, local_src::LocalSrcProject},
     };
 
@@ -392,11 +393,7 @@ fn a_json_edit_that_does_not_validate_is_not_written() {
             JsonDocuments::Meta
         }
 
-        fn toml(
-            self,
-            _document: &mut edit::DocumentMut,
-            _project: &ResolvedProject,
-        ) -> Result<(), Self::Error> {
+        fn toml(self, _edit: &mut edit::TomlEdit<'_>) -> Result<(), Self::Error> {
             Ok(())
         }
 

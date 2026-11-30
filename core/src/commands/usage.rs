@@ -8,13 +8,12 @@ use thiserror::Error;
 #[cfg(feature = "filesystem")]
 use crate::{
     context::ManifestEdit,
-    manifest::project::ResolvedProject,
     project::{JsonDocuments, local_src::LocalSrcProject},
 };
 use crate::{
     manifest::{
         common::{NormalizedIdentity, normalized_identity},
-        edit::{self, EditError},
+        edit::{EditError, TomlEdit},
     },
     model::{IndexName, IndexPublisher, InterchangeProjectUsage},
     project::{JsonEdit, utils::Identifier},
@@ -250,17 +249,13 @@ impl ManifestEdit for SetUsageConstraint {
         JsonDocuments::Info
     }
 
-    fn toml(
-        self,
-        document: &mut toml_edit::DocumentMut,
-        _project: &ResolvedProject,
-    ) -> Result<ConstraintChange, SetUsageConstraintError> {
+    fn toml(self, edit: &mut TomlEdit<'_>) -> Result<ConstraintChange, SetUsageConstraintError> {
         Ok(match &self.target {
             UsageTarget::Resource(resource) => {
-                do_set_usage_constraint_toml(document, resource, &self.constraint)
+                do_set_usage_constraint_toml(edit, resource, &self.constraint)
             }
             UsageTarget::Index { publisher, name } => {
-                do_set_index_usage_constraint_toml(document, publisher, name, &self.constraint)
+                do_set_index_usage_constraint_toml(edit, publisher, name, &self.constraint)
             }
         }?)
     }
@@ -285,7 +280,7 @@ impl ManifestEdit for SetUsageConstraint {
 /// [`do_set_index_usage_constraint_toml`]); the entry must be an index
 /// usage, the only kind with a `version`. Comments and other lines are kept.
 pub fn do_set_usage_constraint_toml(
-    doc: &mut toml_edit::DocumentMut,
+    edit: &mut TomlEdit<'_>,
     resource: &str,
     constraint: &semver::VersionReq,
 ) -> Result<ConstraintChange, SetConstraintError> {
@@ -299,7 +294,7 @@ pub fn do_set_usage_constraint_toml(
             });
         }
     };
-    set_toml_index_constraint(doc, &wanted, constraint)
+    set_toml_index_constraint(edit, &wanted, constraint)
         .map_err(SetConstraintError::TomlUsageHasNoConstraint)
 }
 
@@ -307,12 +302,12 @@ pub fn do_set_usage_constraint_toml(
 /// with the identity, which must be an index usage, the only kind with
 /// a `version`.
 pub fn do_set_index_usage_constraint_toml(
-    doc: &mut toml_edit::DocumentMut,
+    edit: &mut TomlEdit<'_>,
     publisher: &IndexPublisher,
     name: &IndexName,
     constraint: &semver::VersionReq,
 ) -> Result<ConstraintChange, SetConstraintError> {
-    set_toml_index_constraint(doc, &normalized_identity(publisher, name), constraint)
+    set_toml_index_constraint(edit, &normalized_identity(publisher, name), constraint)
         .map_err(SetConstraintError::TomlUsageHasNoConstraint)
 }
 
@@ -322,11 +317,11 @@ pub fn do_set_index_usage_constraint_toml(
 /// has no constraint to set, and is refused, as is an entry with neither a
 /// source nor a `version`.
 pub(crate) fn set_toml_index_constraint(
-    doc: &mut toml_edit::DocumentMut,
+    edit: &mut TomlEdit<'_>,
     wanted: &NormalizedIdentity,
     requirement: &semver::VersionReq,
 ) -> Result<ConstraintChange, EditError> {
-    let old = match edit::usage_constraint(doc, wanted) {
+    let old = match edit.usage_constraint(wanted) {
         None => return Ok(ConstraintChange::NotFound),
         Some(None) => return Err(EditError::NotAnIndexUsage(wanted.clone())),
         Some(Some(old)) => old,
@@ -335,7 +330,7 @@ pub(crate) fn set_toml_index_constraint(
     if old == new {
         return Ok(ConstraintChange::Unchanged { constraint: new });
     }
-    edit::set_usage_version(doc, wanted, requirement)?;
+    edit.set_usage_version(wanted, requirement)?;
     Ok(ConstraintChange::Replaced {
         old: Some(old),
         new,

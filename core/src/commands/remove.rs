@@ -7,7 +7,7 @@ use crate::model::{InterchangeProjectUsage, InterchangeProjectValidationError};
 #[cfg(feature = "filesystem")]
 use crate::{
     context::ManifestEdit,
-    manifest::project::ResolvedProject,
+    manifest::edit::TomlEdit,
     model::UsageRef,
     project::{
         JsonDocuments, JsonEdit,
@@ -46,13 +46,10 @@ pub enum RemoveError<ProjectError> {
 
 #[cfg(feature = "filesystem")]
 pub(crate) fn remove_toml<E>(
-    document: &mut toml_edit::DocumentMut,
+    edit: &mut TomlEdit<'_>,
     usage: &UsageRef<'_>,
 ) -> Result<Vec<InterchangeProjectUsage>, RemoveError<E>> {
-    use crate::manifest::{
-        common::{NormalizedIdentity, normalized_identity},
-        edit,
-    };
+    use crate::manifest::common::{NormalizedIdentity, normalized_identity};
     use crate::model::{IndexName, IndexPublisher};
 
     let not_found = || RemoveError::UsageNotFound(usage.to_string().into_boxed_str());
@@ -69,7 +66,8 @@ pub(crate) fn remove_toml<E>(
         },
     };
 
-    edit::remove_usage(document, &identity).map_err(|_not_declared| not_found())?;
+    edit.remove_usage(&identity)
+        .map_err(|_not_declared| not_found())?;
 
     // A manifest entry has no `.project.json` shape to hand back.
     Ok(vec![])
@@ -104,12 +102,8 @@ impl ManifestEdit for RemoveUsage<'_> {
         JsonDocuments::Info
     }
 
-    fn toml(
-        self,
-        document: &mut toml_edit::DocumentMut,
-        _project: &ResolvedProject,
-    ) -> Result<Self::Output, Self::Error> {
-        remove_toml(document, &self.usage)
+    fn toml(self, edit: &mut TomlEdit<'_>) -> Result<Self::Output, Self::Error> {
+        remove_toml(edit, &self.usage)
     }
 
     fn json(
@@ -215,7 +209,7 @@ pub(crate) fn remove_in_memory(
 ) -> Result<Vec<InterchangeProjectUsage>, RemoveError<std::convert::Infallible>> {
     edit_in_memory(
         project,
-        |document, _| remove_toml(document, &usage),
+        |edit| remove_toml(edit, &usage),
         |definition| remove_json(definition, &usage),
     )
 }

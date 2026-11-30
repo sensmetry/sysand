@@ -18,7 +18,7 @@ fn do_add(
     let validated = usage.validate()?;
     edit_in_memory(
         project,
-        |document, _| add_toml(document, &validated),
+        |edit| add_toml(edit, &validated),
         |definition| add_json(definition, &validated),
     )
 }

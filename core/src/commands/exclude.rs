@@ -10,7 +10,7 @@ use typed_path::Utf8UnixPathBuf;
 use crate::{
     context::ManifestEdit,
     manifest::{
-        edit::{self, DocumentMut},
+        edit::{self, DocumentMut, TomlEdit},
         project::ResolvedProject,
     },
     project::{
@@ -74,12 +74,9 @@ impl ManifestEdit for ExcludeFiles {
         JsonDocuments::Meta
     }
 
-    fn toml(
-        self,
-        document: &mut DocumentMut,
-        project: &ResolvedProject,
-    ) -> Result<Self::Output, Self::Error> {
-        exclude_toml(document, project, &self.paths)
+    fn toml(self, edit: &mut TomlEdit<'_>) -> Result<Self::Output, Self::Error> {
+        let project = edit.project();
+        exclude_toml(edit.document_mut(), project, &self.paths)
     }
 
     fn json(
@@ -162,7 +159,10 @@ pub(crate) fn exclude_in_memory<P: AsRef<typed_path::Utf8UnixPath>>(
         .collect();
     edit_in_memory(
         project,
-        |document, resolved| exclude_toml(document, resolved, &paths),
+        |edit| {
+            let project = edit.project();
+            exclude_toml(edit.document_mut(), project, &paths)
+        },
         |definition| exclude_json(definition, &paths),
     )
 }

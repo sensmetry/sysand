@@ -13,7 +13,7 @@ use crate::{
     context::ManifestEdit,
     manifest::{
         common::{self, PathKey},
-        edit::{self, DocumentMut},
+        edit::{self, DocumentMut, TomlEdit},
         project::ResolvedProject,
     },
     model::{InterchangeProjectChecksumRaw, KerMlChecksumAlg},
@@ -118,12 +118,9 @@ impl ManifestEdit for IncludeFiles {
         JsonDocuments::Meta
     }
 
-    fn toml(
-        self,
-        document: &mut DocumentMut,
-        project: &ResolvedProject,
-    ) -> Result<(), Self::Error> {
-        include_toml(document, project, self)
+    fn toml(self, edit: &mut TomlEdit<'_>) -> Result<(), Self::Error> {
+        let project = edit.project();
+        include_toml(edit.document_mut(), project, self)
     }
 
     fn json(self, project: &LocalSrcProject, definition: &mut JsonEdit) -> Result<(), Self::Error> {

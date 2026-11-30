@@ -4,7 +4,7 @@
 //! Applying a manifest edit to an in-memory project, in the format it has.
 
 use crate::{
-    manifest::{edit::DocumentMut, project::ResolvedProject},
+    manifest::edit::TomlEdit,
     project::{JsonDocuments, JsonEdit, JsonMaps, ManifestSnapshot, memory::InMemoryProject},
 };
 
@@ -20,13 +20,13 @@ fn object(value: &impl serde::Serialize) -> serde_json::Map<String, serde_json::
 /// its two documents. The result is stored only when the edit succeeds.
 pub(crate) fn edit_in_memory<T, E>(
     project: &mut InMemoryProject,
-    toml: impl FnOnce(&mut DocumentMut, &ResolvedProject) -> Result<T, E>,
+    toml: impl FnOnce(&mut TomlEdit<'_>) -> Result<T, E>,
     json: impl FnOnce(&mut JsonEdit) -> Result<T, E>,
 ) -> Result<T, E> {
     if let Some(snapshot) = &project.model_toml {
         let (resolved, stored) = snapshot.as_toml().expect("a `model.toml` project");
         let mut document = stored.clone().into_editable();
-        let value = toml(&mut document, resolved)?;
+        let value = toml(&mut TomlEdit::new(&mut document, resolved))?;
         project.model_toml = Some(
             ManifestSnapshot::standalone(document)
                 .expect("the manifest of an edited test project resolves"),

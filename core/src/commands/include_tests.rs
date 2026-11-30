@@ -30,14 +30,17 @@ fn do_include(
     if project.model_toml.is_some() {
         return edit_in_memory(
             project,
-            |document, resolved| include_toml(document, resolved, include),
+            |edit| {
+                let project = edit.project();
+                include_toml(edit.document_mut(), project, include)
+            },
             |_| unreachable!("a `model.toml` project"),
         );
     }
     let reader = project.clone();
     edit_in_memory(
         project,
-        |_, _| unreachable!("a json project"),
+        |_| unreachable!("a json project"),
         |definition| include_json(&reader, definition, include),
     )
 }

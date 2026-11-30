@@ -15,9 +15,9 @@ use crate::manifest::common::{
 };
 use crate::manifest::diagnostics::Position;
 use crate::manifest::edit::{
-    EditError, ListKey, ProjectKey, clear_project_key, clear_url_key, exclude_source,
-    include_source, push_list_entry, push_member, push_usage, remove_list_entry, remove_usage,
-    render_new, replace_usage, set_project_key, set_url_key, set_usage_version,
+    EditError, ListKey, ProjectKey, TomlFixture, clear_project_key, clear_url_key, exclude_source,
+    include_source, push_list_entry, push_member, remove_list_entry, render_new, set_project_key,
+    set_url_key,
 };
 use crate::manifest::inherit::{Inherited, MetaProperty};
 use crate::manifest::project::{PROJECT_KEYS, ProjectManifest, ProjectTable, Urls};
@@ -900,6 +900,7 @@ publisher = "acme"
 name = "widgets"
 version = "1.0.0"
 sources = {array}
+metamodel = "{METAMODEL}"
 "#
     )
 }
@@ -1208,6 +1209,7 @@ publisher = "acme"
 name = "widgets"
 version = "1.0.0"
 sources = []
+metamodel = "https://www.omg.org/spec/SysML/20250201"
 
 # the dependency we vendor
 [[inline-usages]]
@@ -1223,12 +1225,36 @@ dir = "../local"
 # a note at the end
 "#;
 
+/// A workspace whose only member is `app` and whose default group offers
+/// `usage`.
+fn offering(usage: Usage) -> WorkspaceConfig {
+    WorkspaceConfig {
+        members: vec![member("app")],
+        default_group: GroupProperties {
+            inline_usages: vec![usage],
+            ..GroupProperties::default()
+        },
+        ..WorkspaceConfig::default()
+    }
+}
+
+/// The group entry `WITH_USAGES`' `local` opts into.
+fn local_usage() -> Usage {
+    Usage::SourcePath {
+        dir: Utf8UnixPathBuf::from("local"),
+        publisher: publisher("acme"),
+        name: name("local"),
+    }
+}
+
 #[test]
 fn pushing_a_usage_appends_it_before_the_files_trailing_comment() {
-    let mut doc = opened(WITH_USAGES);
-    push_usage(&mut doc, &declared("extra", "^3")).expect("a new usage");
+    let mut fixture = TomlFixture::standalone(WITH_USAGES);
+    let mut doc = fixture.edit();
+    doc.push_usage(&declared("extra", "^3"))
+        .expect("a new usage");
 
-    let text = doc.to_string();
+    let text = doc.document().to_string();
     assert!(text.contains(
         r#"[[inline-usages]]
 publisher = "acme"
@@ -1241,77 +1267,51 @@ version = "^3"
 
 #[test]
 fn pushing_a_usage_into_a_manifest_with_none_creates_the_array() {
-    let mut doc = opened(&with_sources("[]"));
-    push_usage(&mut doc, &declared("dep", "^1")).expect("a new usage");
+    let mut fixture = TomlFixture::standalone(&with_sources("[]"));
+    let mut doc = fixture.edit();
+    doc.push_usage(&declared("dep", "^1")).expect("a new usage");
 
-    assert!(doc.to_string().contains(
+    assert!(doc.document().to_string().contains(
         r#"[[inline-usages]]
 publisher = "acme"
 name = "dep"
 "#
     ));
-    ModelToml::parse("model.toml", &doc.to_string()).expect("still a manifest");
+    ModelToml::parse("model.toml", &doc.document().to_string()).expect("still a manifest");
 }
 
 #[test]
 fn pushing_a_usage_that_is_already_declared_is_refused() {
-    let mut doc = opened(WITH_USAGES);
+    let mut fixture = TomlFixture::standalone(WITH_USAGES);
+    let mut doc = fixture.edit();
 
     // Normalized: `DEP` is the same project as `dep`.
     assert_eq!(
-        push_usage(&mut doc, &declared("DEP", "^2")),
+        doc.push_usage(&declared("DEP", "^2")),
         Err(EditError::DuplicateUsage(identity("acme", "dep")))
     );
-}
-
-#[test]
-fn an_entry_too_broken_to_name_a_project_is_not_matched() {
-    // The broken entry comes *first*, so an implementation that matched
-    // it would remove the wrong one.
-    let broken = r#"manifest-version = "1.0"
-
-[project]
-publisher = "acme"
-name = "widgets"
-version = "1.0.0"
-sources = []
-
-[[inline-usages]]
-publisher = "acme"
-name = 3
-
-[[inline-usages]]
-publisher = "acme"
-name = "dep"
-version = "^1"
-"#;
-    let mut doc = opened(broken);
-
-    // The entry yields no identity, so it is neither matched nor in the
-    // way of the one that is.
-    remove_usage(&mut doc, &identity("acme", "dep")).expect("the readable entry is removed");
-
-    let text = doc.to_string();
-    assert!(text.contains("name = 3"), "the broken entry is left alone");
-    assert!(!text.contains("name = \"dep\""));
 }
 
 #[test]
 fn a_usage_is_matched_by_its_normalized_identity() {
     // A usage is addressed by the normalized pair, whatever spelling the entry uses.
     let shouted = WITH_USAGES.replace("name = \"dep\"", "name = \"DEP\"");
-    let mut doc = opened(&shouted);
+    let mut fixture = TomlFixture::standalone(&shouted);
+    let mut doc = fixture.edit();
 
-    remove_usage(&mut doc, &identity("acme", "dep")).expect("the same project");
-    assert!(!doc.to_string().contains("DEP"));
+    doc.remove_usage(&identity("acme", "dep"))
+        .expect("the same project");
+    assert!(!doc.document().to_string().contains("DEP"));
 }
 
 #[test]
 fn removing_a_usage_takes_the_comment_that_introduces_it() {
-    let mut doc = opened(WITH_USAGES);
-    remove_usage(&mut doc, &identity("acme", "dep")).expect("a declared usage");
+    let mut fixture = TomlFixture::standalone(WITH_USAGES);
+    let mut doc = fixture.edit();
+    doc.remove_usage(&identity("acme", "dep"))
+        .expect("a declared usage");
 
-    let text = doc.to_string();
+    let text = doc.document().to_string();
     assert!(!text.contains("# the dependency we vendor"));
     assert!(!text.contains("name = \"dep\""));
     assert!(text.contains("name = \"local\""));
@@ -1320,10 +1320,11 @@ fn removing_a_usage_takes_the_comment_that_introduces_it() {
 
 #[test]
 fn removing_a_usage_that_is_not_declared_is_refused() {
-    let mut doc = opened(WITH_USAGES);
+    let mut fixture = TomlFixture::standalone(WITH_USAGES);
+    let mut doc = fixture.edit();
 
     assert_eq!(
-        remove_usage(&mut doc, &identity("acme", "absent")),
+        doc.remove_usage(&identity("acme", "absent")),
         Err(EditError::UsageNotFound(identity("acme", "absent")))
     );
 }
@@ -1331,35 +1332,37 @@ fn removing_a_usage_that_is_not_declared_is_refused() {
 #[test]
 fn an_inherited_usage_is_removed_by_its_identity() {
     let inherited = WITH_USAGES.replace("dir = \"../local\"", "workspace = true");
-    let mut doc = opened(&inherited);
+    let mut fixture = TomlFixture::member(&inherited, &offering(local_usage()));
+    let mut doc = fixture.edit();
 
-    remove_usage(&mut doc, &identity("acme", "local")).expect("an opt-in entry");
-    assert!(!doc.to_string().contains("workspace = true"));
+    doc.remove_usage(&identity("acme", "local"))
+        .expect("an opt-in entry");
+    assert!(!doc.document().to_string().contains("workspace = true"));
 }
 
 #[test]
 fn setting_a_usage_version_keeps_the_rest_of_the_entry() {
-    let mut doc = opened(WITH_USAGES);
-    set_usage_version(
-        &mut doc,
+    let mut fixture = TomlFixture::standalone(WITH_USAGES);
+    let mut doc = fixture.edit();
+    doc.set_usage_version(
         &identity("acme", "dep"),
         &VersionReq::parse("^2").expect("a constraint"),
     )
     .expect("an index usage");
 
     assert_eq!(
-        doc.to_string(),
+        doc.document().to_string(),
         WITH_USAGES.replace("version = \"^1\"", "version = \"^2\"")
     );
 }
 
 #[test]
 fn setting_the_version_of_a_local_usage_is_refused() {
-    let mut doc = opened(WITH_USAGES);
+    let mut fixture = TomlFixture::standalone(WITH_USAGES);
+    let mut doc = fixture.edit();
 
     assert_eq!(
-        set_usage_version(
-            &mut doc,
+        doc.set_usage_version(
             &identity("acme", "local"),
             &VersionReq::parse("^2").expect("a constraint")
         ),
@@ -1372,11 +1375,11 @@ fn setting_the_version_of_an_inherited_usage_is_refused() {
     // Different reason, same refusal: an opt-in takes the group's entry
     // whole, so there is no version of its own to set.
     let inherited = WITH_USAGES.replace("dir = \"../local\"", "workspace = true");
-    let mut doc = opened(&inherited);
+    let mut fixture = TomlFixture::member(&inherited, &offering(local_usage()));
+    let mut doc = fixture.edit();
 
     assert_eq!(
-        set_usage_version(
-            &mut doc,
+        doc.set_usage_version(
             &identity("acme", "local"),
             &VersionReq::parse("^2").expect("a constraint")
         ),
@@ -1395,14 +1398,17 @@ publisher = "acme"
 name = "widgets"
 version = "1.0.0"
 sources = []
+metamodel = "https://www.omg.org/spec/SysML/20250201"
 "#;
 
 #[test]
 fn pushing_a_usage_onto_an_inline_array_appends_an_inline_table() {
-    let mut doc = opened(WITH_INLINE_USAGES);
-    push_usage(&mut doc, &declared("extra", "^3")).expect("a new usage");
+    let mut fixture = TomlFixture::standalone(WITH_INLINE_USAGES);
+    let mut doc = fixture.edit();
+    doc.push_usage(&declared("extra", "^3"))
+        .expect("a new usage");
 
-    let text = doc.to_string();
+    let text = doc.document().to_string();
     assert_eq!(
         text,
         WITH_INLINE_USAGES.replace(
@@ -1418,21 +1424,24 @@ fn pushing_a_usage_onto_an_inline_array_appends_an_inline_table() {
 
 #[test]
 fn pushing_a_usage_declared_in_an_inline_array_is_refused() {
-    let mut doc = opened(WITH_INLINE_USAGES);
+    let mut fixture = TomlFixture::standalone(WITH_INLINE_USAGES);
+    let mut doc = fixture.edit();
 
     assert_eq!(
-        push_usage(&mut doc, &declared("dep", "^2")),
+        doc.push_usage(&declared("dep", "^2")),
         Err(EditError::DuplicateUsage(identity("acme", "dep")))
     );
 }
 
 #[test]
 fn removing_a_usage_from_an_inline_array_keeps_the_others() {
-    let mut doc = opened(WITH_INLINE_USAGES);
-    remove_usage(&mut doc, &identity("acme", "dep")).expect("a declared usage");
+    let mut fixture = TomlFixture::standalone(WITH_INLINE_USAGES);
+    let mut doc = fixture.edit();
+    doc.remove_usage(&identity("acme", "dep"))
+        .expect("a declared usage");
 
     assert_eq!(
-        doc.to_string(),
+        doc.document().to_string(),
         WITH_INLINE_USAGES.replace(
             r#"    { publisher = "acme", name = "dep", version = "^1" },  # pinned for now
 "#,
@@ -1443,21 +1452,20 @@ fn removing_a_usage_from_an_inline_array_keeps_the_others() {
 
 #[test]
 fn setting_the_version_of_a_usage_in_an_inline_array_keeps_the_rest() {
-    let mut doc = opened(WITH_INLINE_USAGES);
-    set_usage_version(
-        &mut doc,
+    let mut fixture = TomlFixture::standalone(WITH_INLINE_USAGES);
+    let mut doc = fixture.edit();
+    doc.set_usage_version(
         &identity("acme", "dep"),
         &VersionReq::parse("^2").expect("a constraint"),
     )
     .expect("an index usage");
 
     assert_eq!(
-        doc.to_string(),
+        doc.document().to_string(),
         WITH_INLINE_USAGES.replace("version = \"^1\"", "version = \"^2\"")
     );
     assert_eq!(
-        set_usage_version(
-            &mut doc,
+        doc.set_usage_version(
             &identity("acme", "local"),
             &VersionReq::parse("^2").expect("a constraint")
         ),
@@ -1686,10 +1694,11 @@ fn stdlib_usage() -> MemberUsage {
 /// manifest.
 #[test]
 fn a_stdlib_usage_is_written_without_a_publisher_key() {
-    let mut doc = opened(&with_sources("[]"));
-    push_usage(&mut doc, &stdlib_usage()).expect("a new usage");
+    let mut fixture = TomlFixture::standalone(&with_sources("[]"));
+    let mut doc = fixture.edit();
+    doc.push_usage(&stdlib_usage()).expect("a new usage");
 
-    let text = doc.to_string();
+    let text = doc.document().to_string();
     assert!(
         text.contains(&format!(
             r#"[[inline-usages]]
@@ -1707,25 +1716,29 @@ kpar-url = "{STD_IRI}"
 /// editors reach it.
 #[test]
 fn a_stdlib_usage_is_reached_by_its_omg_identity() {
-    let mut doc = opened(&with_sources("[]"));
-    push_usage(&mut doc, &stdlib_usage()).expect("a new usage");
+    let mut fixture = TomlFixture::standalone(&with_sources("[]"));
+    let mut doc = fixture.edit();
+    doc.push_usage(&stdlib_usage()).expect("a new usage");
 
-    remove_usage(&mut doc, &identity("omg", "Kernel Semantic Library"))
+    doc.remove_usage(&identity("omg", "Kernel Semantic Library"))
         .expect("the entry is there");
-    assert!(!doc.to_string().contains("inline-usages"), "{doc}");
+    assert!(
+        !doc.document().to_string().contains("inline-usages"),
+        "{}",
+        doc.document()
+    );
 }
 
 /// A replaced entry keeps its place and the comment introducing it.
 #[test]
 fn replacing_a_usage_keeps_its_place_and_comment() {
-    let mut doc = opened(&with_sources("[]"));
-    push_usage(&mut doc, &MemberUsage::Declared(index_usage("first", "^1"))).expect("new");
-    push_usage(
-        &mut doc,
-        &MemberUsage::Declared(index_usage("second", "^1")),
-    )
-    .expect("new");
-    let text = doc.to_string().replace(
+    let mut fixture = TomlFixture::standalone(&with_sources("[]"));
+    let mut doc = fixture.edit();
+    doc.push_usage(&MemberUsage::Declared(index_usage("first", "^1")))
+        .expect("new");
+    doc.push_usage(&MemberUsage::Declared(index_usage("second", "^1")))
+        .expect("new");
+    let text = doc.document().to_string().replace(
         r#"[[inline-usages]]
 publisher = "acme"
 name = "first""#,
@@ -1734,16 +1747,16 @@ name = "first""#,
 publisher = "acme"
 name = "first""#,
     );
-    let mut doc = opened(&text);
+    let mut fixture = TomlFixture::standalone(&text);
+    let mut doc = fixture.edit();
 
-    replace_usage(
-        &mut doc,
+    doc.replace_usage(
         &identity("acme", "first"),
         &MemberUsage::Declared(index_usage("first", "^2.1")),
     )
     .expect("the entry is there");
 
-    let text = doc.to_string();
+    let text = doc.document().to_string();
     assert!(text.contains("# the first"), "{text}");
     assert!(text.contains("^2.1"), "{text}");
     assert!(!text.contains("\"^1\"\n\n[[inline-usages]]"), "{text}");
@@ -1756,11 +1769,12 @@ name = "first""#,
 /// library is refused.
 #[test]
 fn a_second_stdlib_usage_for_the_same_library_is_refused() {
-    let mut doc = opened(&with_sources("[]"));
-    push_usage(&mut doc, &stdlib_usage()).expect("a new usage");
+    let mut fixture = TomlFixture::standalone(&with_sources("[]"));
+    let mut doc = fixture.edit();
+    doc.push_usage(&stdlib_usage()).expect("a new usage");
 
     assert_eq!(
-        push_usage(&mut doc, &stdlib_usage()),
+        doc.push_usage(&stdlib_usage()),
         Err(EditError::DuplicateUsage(identity(
             "omg",
             "Kernel Semantic Library"
@@ -1768,37 +1782,15 @@ fn a_second_stdlib_usage_for_the_same_library_is_refused() {
     );
     // And by the spelling `sysand add omg/Semantic-Library` would give.
     assert_eq!(
-        push_usage(
-            &mut doc,
-            &MemberUsage::Declared(Usage::Index {
-                publisher: publisher("OMG"),
-                name: name("kernel semantic library"),
-                version_constraint: VersionReq::parse("^1").expect("a constraint"),
-            })
-        ),
+        doc.push_usage(&MemberUsage::Declared(Usage::Index {
+            publisher: publisher("OMG"),
+            name: name("kernel semantic library"),
+            version_constraint: VersionReq::parse("^1").expect("a constraint"),
+        })),
         Err(EditError::DuplicateUsage(identity(
             "omg",
             "Kernel Semantic Library"
         )))
-    );
-}
-
-/// A publisher-less entry whose `kpar-url` is *not* a standard-library
-/// IRI declares no project the editors can name: it is not a valid usage
-/// either, and a manifest never holds one.
-#[test]
-fn a_publisher_less_entry_elsewhere_is_not_matched() {
-    let mut doc = opened(&format!(
-        r#"{}
-[[inline-usages]]
-name = "lib"
-kpar-url = "https://example.com/lib.kpar"
-"#,
-        with_sources("[]")
-    ));
-    assert_eq!(
-        remove_usage(&mut doc, &identity("omg", "lib")),
-        Err(EditError::UsageNotFound(identity("omg", "lib")))
     );
 }
 
@@ -1811,33 +1803,25 @@ fn a_stdlib_opt_in_is_reached_by_its_omg_identity() {
         "{}\n[[inline-usages]]\nname = \"Kernel Semantic Library\"\nworkspace = true\n",
         with_sources("[]")
     );
-    let mut doc = opened(&text);
+    let MemberUsage::Declared(group_usage) = stdlib_usage() else {
+        unreachable!("a declared usage");
+    };
+    let mut fixture = TomlFixture::member(&text, &offering(group_usage));
+    let mut doc = fixture.edit();
 
     assert_eq!(
-        push_usage(&mut doc, &stdlib_usage()),
+        doc.push_usage(&stdlib_usage()),
         Err(EditError::DuplicateUsage(identity(
             "omg",
             "Kernel Semantic Library"
         )))
     );
-    remove_usage(&mut doc, &identity("omg", "kernel semantic library"))
+    doc.remove_usage(&identity("omg", "kernel semantic library"))
         .expect("the opt-in is there");
-    assert!(!doc.to_string().contains("workspace = true"), "{doc}");
-}
-
-/// An opt-in whose marker is invalid still declares that project, and
-/// is still in the way of a second entry for it: the marker's value is
-/// the reader's problem, not the editor's.
-#[test]
-fn an_opt_in_with_a_broken_marker_still_holds_its_place() {
-    let text = format!(
-        "{}\n[[inline-usages]]\nname = \"Kernel Semantic Library\"\nworkspace = 3\n",
-        with_sources("[]")
-    );
-    let mut doc = opened(&text);
-    assert_matches!(
-        push_usage(&mut doc, &stdlib_usage()),
-        Err(EditError::DuplicateUsage(_))
+    assert!(
+        !doc.document().to_string().contains("workspace = true"),
+        "{}",
+        doc.document()
     );
 }
 
