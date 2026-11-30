@@ -255,8 +255,10 @@ pub enum Command {
         /// Method to compress the files in the KPAR
         #[arg(long, default_value_t, value_enum)]
         compression: KparCompressionMethodCli,
-        /// Allow usages that name a local path: a `model.toml` `dir` or
-        /// `kpar-path` usage, or a `file://` URL.
+        /// Keep usages that name a local path as written: a `dir` or
+        /// `kpar-path` usage, or a `file://` URL. Without it, a `dir` or
+        /// `kpar-path` usage is written as an index usage of the version
+        /// its target has, and a `file://` URL is refused.
         /// Warning: using this makes the project not portable. A `file://`
         /// URL always contains an absolute path, and a relative `dir` or
         /// `kpar-path` only resolves from a checkout laid out as yours is.

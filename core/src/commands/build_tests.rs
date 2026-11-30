@@ -314,8 +314,60 @@ version = "^1"
     Ok(())
 }
 
-/// The gate: a json project with a typed local usage builds under
-/// `--allow-path-usage`, and the toml refusals must not reach it.
+/// Without the flag, a json project's typed local usage becomes the
+/// target's index usage, as a `model.toml` one does.
+#[test]
+fn a_json_typed_local_usage_becomes_an_index_usage() -> Result<(), Box<dyn std::error::Error>> {
+    let dir = tempdir()?;
+    std::fs::write(
+        dir.path().join(".project.json"),
+        br#"{"name": "widgets", "publisher": "acme", "version": "1.0.0",
+             "usage": [{"dir": "dep", "publisher": "acme", "name": "dep"}]}"#,
+    )?;
+    std::fs::write(
+        dir.path().join(".meta.json"),
+        br#"{"created": "2001-02-03T04:05:06Z", "index": {}, "checksum": {}}"#,
+    )?;
+    std::fs::create_dir(dir.path().join("dep"))?;
+    std::fs::write(
+        dir.path().join("dep/.project.json"),
+        br#"{"name": "dep", "publisher": "acme", "version": "1.4.0", "usage": []}"#,
+    )?;
+    std::fs::write(
+        dir.path().join("dep/.meta.json"),
+        br#"{"created": "2001-02-03T04:05:06Z", "index": {}, "checksum": {}}"#,
+    )?;
+    let (info, _) = built(&dir, false)?;
+    assert_eq!(
+        index_usage(&info.usage[0]),
+        ("acme".to_owned(), "dep".to_owned(), "^1.4.0".to_owned())
+    );
+    Ok(())
+}
+
+/// Without the flag, a json project's typed local usage whose target is
+/// missing fails the build.
+#[test]
+fn a_json_typed_local_usage_without_a_target_fails() -> Result<(), Box<dyn std::error::Error>> {
+    let dir = tempdir()?;
+    std::fs::write(
+        dir.path().join(".project.json"),
+        br#"{"name": "widgets", "publisher": "acme", "version": "1.0.0",
+             "usage": [{"kparPath": "dep.kpar", "publisher": "acme", "name": "dep"}]}"#,
+    )?;
+    std::fs::write(
+        dir.path().join(".meta.json"),
+        br#"{"created": "2001-02-03T04:05:06Z", "index": {}, "checksum": {}}"#,
+    )?;
+    assert_matches!(
+        built(&dir, false),
+        Err(KParBuildError::LocalTargetMissing { usage: _, path: _ })
+    );
+    Ok(())
+}
+
+/// A json project with a typed local usage builds under
+/// `--allow-path-usage` without reading the target.
 #[test]
 fn a_json_project_with_a_typed_local_usage_builds_under_the_flag()
 -> Result<(), Box<dyn std::error::Error>> {
@@ -614,7 +666,7 @@ dir = "dep"
     let text = error.to_string();
     assert_matches!(
         error,
-        KParBuildError::TomlTargetSpelling {
+        KParBuildError::LocalTargetSpelling {
             usage: _,
             path: _,
             declared: _
@@ -631,7 +683,7 @@ fn a_missing_target_defines_no_project() -> Result<(), Box<dyn std::error::Error
     let error = built(&dir, false).expect_err("there is no `dep`");
     assert_matches!(
         error,
-        KParBuildError::TomlTargetMissing { usage: _, path: _ }
+        KParBuildError::LocalTargetMissing { usage: _, path: _ }
     );
     let text = error.to_string();
     assert!(text.contains("acme/dep"), "{text}");
@@ -646,12 +698,12 @@ fn an_empty_target_defines_no_project() -> Result<(), Box<dyn std::error::Error>
     let error = built(&dir, false).expect_err("`dep` holds no manifest");
     assert_matches!(
         error,
-        KParBuildError::TomlTargetMissing { usage: _, path: _ }
+        KParBuildError::LocalTargetMissing { usage: _, path: _ }
     );
     Ok(())
 }
 
-/// A target that is there and does not read is not `TomlTargetMissing`,
+/// A target that is there and does not read is not `LocalTargetMissing`,
 /// and cannot travel in
 /// `ProjectRead`, which carries the error type of the project being
 /// *built*.
@@ -663,7 +715,7 @@ fn a_target_that_does_not_read_is_its_own_error() -> Result<(), Box<dyn std::err
     let error = built(&dir, false).expect_err("`dep` holds both manifests");
     assert_matches!(
         error,
-        KParBuildError::TomlTargetRead {
+        KParBuildError::LocalTargetRead {
             usage: _,
             path: _,
             source: _
@@ -833,7 +885,7 @@ kpar-path = "dep"
     let error = built(&dir, false).expect_err("a directory is not an archive");
     assert_matches!(
         error,
-        KParBuildError::TomlTargetMissing { usage: _, path: _ },
+        KParBuildError::LocalTargetMissing { usage: _, path: _ },
         "{error}"
     );
 
@@ -842,7 +894,7 @@ kpar-path = "dep"
     let error = built(&other, false).expect_err("a file is not a project directory");
     assert_matches!(
         error,
-        KParBuildError::TomlTargetMissing { usage: _, path: _ },
+        KParBuildError::LocalTargetMissing { usage: _, path: _ },
         "{error}"
     );
     Ok(())

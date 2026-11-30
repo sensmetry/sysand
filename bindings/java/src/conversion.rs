@@ -948,13 +948,13 @@ pub(crate) fn handle_build_error(env: &mut Env<'_>, error: &KParBuildError<Local
         }
         KParBuildError::Unlisted(_)
         | KParBuildError::KeepIndexOnRoot
-        | KParBuildError::TomlTargetMissing { usage: _, path: _ }
-        | KParBuildError::TomlTargetSpelling {
+        | KParBuildError::LocalTargetMissing { usage: _, path: _ }
+        | KParBuildError::LocalTargetSpelling {
             usage: _,
             path: _,
             declared: _,
         }
-        | KParBuildError::TomlTargetRead {
+        | KParBuildError::LocalTargetRead {
             usage: _,
             path: _,
             source: _,

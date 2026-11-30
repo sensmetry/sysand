@@ -18,11 +18,11 @@ use crate::{
     manifest::{
         kpar_view::{self, ViewError},
         project::UnlistedFiles,
-        usage::Usage,
     },
     model::{
-        InterchangeProjectChecksumRaw, InterchangeProjectMetadataRaw, InterchangeProjectUsageRaw,
-        InterchangeProjectValidationError, KerMlChecksumAlg, ProjectName, ProjectPublisher,
+        InterchangeProjectChecksumRaw, InterchangeProjectMetadataRaw, InterchangeProjectUsage,
+        InterchangeProjectUsageRaw, InterchangeProjectValidationError, KerMlChecksumAlg,
+        ProjectName, ProjectPublisher,
     },
     project::{
         ProjectDefinition, ProjectOrIOError, ProjectRead,
@@ -158,14 +158,14 @@ pub enum KParBuildError<ProjectReadError: ErrorBound> {
     /// project, which includes a project with no root at all (an in-memory
     /// project).
     #[error("usage `{usage}` targets `{path}`, which defines no project")]
-    TomlTargetMissing { usage: String, path: String },
+    LocalTargetMissing { usage: String, path: String },
     /// A project satisfies a usage only if it declares the pair the usage spells.
     #[error(
         "usage `{usage}` targets `{path}`, which declares `{declared}`;\n\
         {SP:>8} a usage spells publisher and name as the target declares them",
         SP = ' '
     )]
-    TomlTargetSpelling {
+    LocalTargetSpelling {
         usage: String,
         path: String,
         declared: String,
@@ -174,11 +174,11 @@ pub enum KParBuildError<ProjectReadError: ErrorBound> {
     /// its `model.toml` does not parse, its `.project.json` has no
     /// `version`, its archive is not a zip.
     #[error("usage `{usage}` targets `{path}`, which could not be read")]
-    TomlTargetRead {
+    LocalTargetRead {
         usage: String,
         path: String,
         #[source]
-        source: Box<TomlTargetReadError>,
+        source: Box<LocalTargetReadError>,
     },
     /// A member inheriting a group usage whose path is relative to the
     /// workspace root.
@@ -203,7 +203,7 @@ pub enum KParBuildError<ProjectReadError: ErrorBound> {
 
 /// Why the target of a local usage could not be read.
 #[derive(Error, Debug)]
-pub enum TomlTargetReadError {
+pub enum LocalTargetReadError {
     #[error(transparent)]
     Kpar(#[from] LocalKParError),
     #[error(transparent)]
@@ -395,38 +395,56 @@ fn do_build_kpar_inner<P: AsRef<Utf8Path>, Pr: ProjectRead>(
         source: e,
     })?;
 
-    // Archive rules the KPAR view leaves out. Only for a `model.toml`
-    // project: a json `.project.json` may legally carry a
-    // `pkg:sysand/omg/...` resource, and a json project with a typed path
-    // usage builds under `--allow-path-usage`.
-    if let Some(manifest) = manifest {
-        // The typed usages know each usage's kind and target.
+    // A typed path usage names its project, so it is written into the
+    // archive as the target's portable usage.
+    if !allow_path_usage {
         let root = project.project_root();
-        for (declared, raw) in manifest.usages.iter().zip(info.usage.iter_mut()) {
-            match declared {
-                Usage::SourcePath {
+        for (validated, raw) in info_valid.usage.iter().zip(info.usage.iter_mut()) {
+            match validated {
+                InterchangeProjectUsage::Directory {
                     dir,
-                    publisher: _,
-                    name: _,
-                } if !allow_path_usage => {
-                    *raw = local_target_usage(root, declared, dir.as_str(), false, workspace)?;
+                    publisher,
+                    name,
+                } => {
+                    *raw =
+                        local_target_usage(root, publisher, name, dir.as_str(), false, workspace)?;
                 }
-                Usage::KparPath {
+                InterchangeProjectUsage::KparPath {
                     kpar_path,
+                    publisher,
+                    name,
+                } => {
+                    *raw = local_target_usage(
+                        root,
+                        publisher,
+                        name,
+                        kpar_path.as_str(),
+                        true,
+                        workspace,
+                    )?;
+                }
+                InterchangeProjectUsage::Resource {
+                    resource: _,
+                    version_constraint: _,
+                }
+                | InterchangeProjectUsage::RemoteKpar {
+                    kpar_url: _,
                     publisher: _,
                     name: _,
-                } if !allow_path_usage => {
-                    *raw = local_target_usage(root, declared, kpar_path.as_str(), true, workspace)?;
                 }
-                _ => {}
+                | InterchangeProjectUsage::Index {
+                    publisher: _,
+                    name: _,
+                    version_constraint: _,
+                } => {}
             }
         }
+    }
 
-        // A project carrying `stdlib` has no publisher, so a locally built
-        // standard-library KPAR matches the published one.
-        if manifest.stdlib.is_some() {
-            info.publisher = None;
-        }
+    // A project carrying `stdlib` has no publisher, so a locally built
+    // standard-library KPAR matches the published one.
+    if manifest.is_some_and(|manifest| manifest.stdlib.is_some()) {
+        info.publisher = None;
     }
 
     if let Some(path_usage) = info.usage.iter().find_map(|x| {
@@ -698,39 +716,38 @@ type TargetWorkspace<'a> = Option<&'a model_toml::Workspace>;
 /// time. Building never resolves usages, so it needs neither network nor index.
 fn local_target_usage<E: ErrorBound>(
     root: Option<&Utf8Path>,
-    usage: &Usage,
+    publisher: &ProjectPublisher,
+    name: &ProjectName,
     relative: &str,
     is_kpar: bool,
     workspace: TargetWorkspace<'_>,
 ) -> Result<InterchangeProjectUsageRaw, KParBuildError<E>> {
-    let missing = || KParBuildError::TomlTargetMissing {
-        usage: usage.to_string(),
+    let usage = || format!("{}/{}", publisher.as_str(), name.as_str());
+    let missing = || KParBuildError::LocalTargetMissing {
+        usage: usage(),
         path: relative.to_owned(),
     };
-    // A `model.toml` usage is satisfied by a target that declares the pair
-    // as the usage spells it. A build reads its targets itself, so this is
-    // checked here as well as in the resolver.
+    // A typed usage is satisfied by a target that declares the pair as the
+    // usage spells it. A build reads its targets itself, so this is checked
+    // here as well as in the resolver.
     let spelled = |declared_publisher: Option<&str>, declared_name: &str| {
         // A built standard-library archive declares no publisher. The name
         // is still compared; whether a publisher-less target may be used at
         // all is for the resolver to decide.
-        let publisher_agrees = match (declared_publisher, usage.publisher()) {
-            (Some(declared), Some(spelled)) => declared == spelled.as_str(),
-            // Either side declaring none compares on the name alone.
-            _ => true,
-        };
-        if publisher_agrees && declared_name == usage.name().as_str() {
+        let publisher_agrees =
+            declared_publisher.is_none_or(|declared| declared == publisher.as_str());
+        if publisher_agrees && declared_name == name.as_str() {
             Ok(())
         } else {
-            Err(KParBuildError::TomlTargetSpelling {
-                usage: usage.to_string(),
+            Err(KParBuildError::LocalTargetSpelling {
+                usage: usage(),
                 path: relative.to_owned(),
                 declared: pair(declared_publisher, declared_name),
             })
         }
     };
-    let unreadable = |source: TomlTargetReadError| KParBuildError::TomlTargetRead {
-        usage: usage.to_string(),
+    let unreadable = |source: LocalTargetReadError| KParBuildError::LocalTargetRead {
+        usage: usage(),
         path: relative.to_owned(),
         source: Box::new(source),
     };
@@ -743,7 +760,7 @@ fn local_target_usage<E: ErrorBound>(
 
     // Stat `target` before joining anything onto it: for a file (every kpar
     // target, or a `dir` entry naming a file) that gives `ENOTDIR`, an IO
-    // error where `TomlTargetMissing` belongs.
+    // error where `LocalTargetMissing` belongs.
     match fs::metadata(&target) {
         Ok(metadata) if metadata.is_dir() != is_kpar => {}
         Ok(_) | Err(_) => return Err(missing()),
@@ -796,12 +813,9 @@ fn local_target_usage<E: ErrorBound>(
         }
     };
 
-    let Some(publisher) = usage.publisher() else {
-        unreachable!("a local usage names its publisher");
-    };
     Ok(InterchangeProjectUsageRaw::Index {
         publisher: publisher.as_str().to_owned(),
-        name: usage.name().as_str().to_owned(),
+        name: name.as_str().to_owned(),
         version_constraint: caret(&version),
     })
 }

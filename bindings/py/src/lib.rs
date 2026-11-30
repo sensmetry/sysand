@@ -1218,13 +1218,13 @@ fn do_build_py(
                 | KParBuildError::Symbols(_)
                 | KParBuildError::MissingInfo
                 | KParBuildError::MissingInfoMeta
-                | KParBuildError::TomlTargetMissing { usage: _, path: _ }
-                | KParBuildError::TomlTargetSpelling {
+                | KParBuildError::LocalTargetMissing { usage: _, path: _ }
+                | KParBuildError::LocalTargetSpelling {
                     usage: _,
                     path: _,
                     declared: _,
                 }
-                | KParBuildError::TomlTargetRead {
+                | KParBuildError::LocalTargetRead {
                     usage: _,
                     path: _,
                     source: _,
