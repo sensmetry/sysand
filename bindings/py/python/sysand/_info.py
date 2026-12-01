@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+import typing
 from pathlib import Path
 
 from . import _sysand_core as sysand_rs
@@ -28,34 +29,72 @@ def info_path(
     return sysand_rs.do_info_py_path(str(project_dir))  # type: ignore
 
 
+@typing.overload
 def info(
     *,
     iri: str,
     resolution: Resolution | None = None,
     auth: AuthPolicy | None = None,
-) -> tuple[InterchangeProjectInfo, InterchangeProjectMetadata]:
-    """Fetch the best-matching version's ``.project.json`` and ``.meta.json``
-    for ``iri``.
+) -> tuple[InterchangeProjectInfo, InterchangeProjectMetadata]: ...
 
-    Resolution follows the CLI's ``sysand info --iri``, from the current
-    directory: the projects the configuration overrides, local files, the
-    ``.sysand`` environment of the enclosing workspace or project, remote
-    URLs, then the indexes. ``resolution`` defaults to :class:`Resolution`
-    ``()``: configuration files plus the default index. Pass
-    ``Resolution(use_index=False)`` to consult no index. ``auth`` defaults to
-    :meth:`AuthPolicy.none`.
+
+@typing.overload
+def info(
+    *,
+    publisher: str,
+    name: str,
+    resolution: Resolution | None = None,
+    auth: AuthPolicy | None = None,
+) -> tuple[InterchangeProjectInfo, InterchangeProjectMetadata]: ...
+
+
+def info(
+    *,
+    iri: str | None = None,
+    publisher: str | None = None,
+    name: str | None = None,
+    resolution: Resolution | None = None,
+    auth: AuthPolicy | None = None,
+) -> tuple[InterchangeProjectInfo, InterchangeProjectMetadata]:
+    """Fetch the ``.project.json`` and ``.meta.json`` of the highest version
+    of a project.
+
+    The project is named one of two ways, and exactly one of them must be
+    given:
+
+    ``publisher`` and ``name``
+        The project with that publisher and name, resolved as an index
+        usage, as ``sysand info <publisher>/<name>`` does. Spell both
+        exactly as the project does, or fully normalized
+        (``acme-labs``/``my-lib``).
+
+    ``iri``
+        The project the IRI identifies, as ``sysand info --iri`` does.
+
+    Resolution starts from the current directory: the projects the
+    configuration overrides, local files, the ``.sysand`` environment of the
+    enclosing workspace or project, remote URLs, then the indexes.
+    ``resolution`` defaults to :class:`Resolution` ``()``: configuration
+    files plus the default index. Pass ``Resolution(use_index=False)`` to
+    consult no index. ``auth`` defaults to :meth:`AuthPolicy.none`.
 
     Args:
         iri: The project's IRI.
+        publisher: The project's publisher, given together with ``name``.
+        name: The project's name, given together with ``publisher``.
         resolution: Where to look for the project. Defaults to
             :class:`Resolution` ``()``.
         auth: How to authenticate to indexes.
 
     Returns:
-        The best-matching version's information and metadata.
+        The highest version's information and metadata.
 
     Raises:
-        NotFoundError: no source knows ``iri``.
+        TypeError: neither form was given, both were, or only one of
+            ``publisher`` and ``name`` was.
+        ValueError: ``iri`` is not an IRI, or ``publisher`` or ``name`` is not
+            spelled as an index usage can spell it.
+        NotFoundError: no source knows the project.
         AuthError: an index refused the request (HTTP 401/403).
         IndexProtocolError: an index answered with something malformed.
         ResolutionError: any other resolution failure.
@@ -64,6 +103,8 @@ def info(
         resolution = Resolution()
     return sysand_rs.do_info_py(  # type: ignore
         iri,
+        publisher,
+        name,
         resolution._spec(),
         auth._spec() if auth is not None else None,
     )

@@ -18,7 +18,7 @@ use thiserror::Error;
 mod install;
 pub use install::{EnvInstallError, EnvInstallProjectError, do_env_install_project};
 #[cfg(feature = "filesystem")]
-pub use install::{EnvInstallPathError, do_env_install_path, do_env_install_path_parse};
+pub use install::{EnvInstallPathError, do_env_install_path};
 
 mod uninstall;
 pub use uninstall::do_env_uninstall;

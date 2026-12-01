@@ -36,8 +36,7 @@ use sysand_core::{
     cancel::{Cancellable, CancellationToken},
     commands::{
         env::{
-            EnvError, EnvInstallError, EnvInstallPathError, do_env_install_path_parse,
-            do_env_local_dir,
+            EnvError, EnvInstallError, EnvInstallPathError, do_env_install_path, do_env_local_dir,
         },
         init::{GivenProject, ProjectKind},
         lock::{LockError, LockProjectError},
@@ -68,7 +67,7 @@ use sysand_core::{
     exclude::ExcludeFiles,
     include::IncludeFiles,
     index_location::IndexSource,
-    info::{InfoError, InfoProjectError, do_info, do_info_project},
+    info::{InfoError, InfoProjectError, do_info_project, do_info_usage},
     init::InitError,
     lock::{
         CURRENT_LOCK_VERSION, Lockfile, LockfileError, ParseError as LockParseError,
@@ -94,7 +93,7 @@ use sysand_core::{
     root::do_root,
     solve::pubgrub::SolveConflict,
     sources::{
-        Dependencies, SourcesEnvError, do_sources_env_parse, do_sources_local_src_definition,
+        Dependencies, SourcesEnvError, do_sources_env, do_sources_local_src_definition,
         do_sources_local_src_project_no_deps, resolve_dependencies,
     },
     usage::{ConstraintChange, SetUsageConstraint, UsageTarget},
@@ -626,51 +625,83 @@ fn parse_iri(iri: String) -> PyResult<Iri<String>> {
         .map_err(|(e, input)| PyValueError::new_err(format!("invalid IRI `{input}`: {e}")))
 }
 
+/// The project an `info` or `versions` call names: the project `iri`
+/// identifies, or the index usage of `publisher`/`name`, which any version
+/// satisfies. Raises `TypeError` unless exactly one of `iri` and `publisher`
+/// with `name` is given, and `ValueError` when the one given is not valid
+fn lookup_resolution(
+    function: &str,
+    iri: Option<String>,
+    publisher: Option<String>,
+    name: Option<String>,
+) -> PyResult<ResolutionInfo> {
+    Ok(match NamedRaw::select(function, iri, publisher, name)? {
+        NamedRaw::Iri(iri) => ResolutionInfo::iri(parse_iri(iri)?),
+        NamedRaw::PublisherName { publisher, name } => {
+            let (publisher, name) = parse_index_usage_spelling(&publisher, &name)
+                .map_err(|e| PyValueError::new_err(format_err(e)))?;
+            ResolutionInfo::new(
+                InterchangeProjectUsage::Index {
+                    publisher,
+                    name,
+                    version_constraint: semver::VersionReq::STAR,
+                },
+                None,
+            )
+        }
+    })
+}
+
 #[pyfunction(name = "do_info_py")]
 #[pyo3(
-    signature = (uri, resolution, auth),
+    signature = (iri, publisher, name, resolution, auth),
 )]
 fn do_info_py(
     py: Python,
-    uri: String,
+    iri: Option<String>,
+    publisher: Option<String>,
+    name: Option<String>,
     resolution: ResolutionSpec,
     auth: Option<AuthSpec>,
 ) -> PyResult<(InterchangeProjectInfoRaw, InterchangeProjectMetadataRaw)> {
     common_init();
 
+    let resolve = lookup_resolution("info", iri, publisher, name)?;
     py.detach(|| {
         let auth = auth.unwrap_or_default();
         let (resolver, auth_policy) = cli_resolver_for(&resolution, &auth)?;
-        let uri = parse_iri(uri)?;
-        do_info(&uri, &resolver)
+        do_info_usage(resolve, &resolver)
             .map_err(|e| info_error_to_pyerr(e, &auth, &auth_policy))?
+            .0
             .into_json_documents()
             .map_err(|e| PyRuntimeError::new_err(format_err(e)))
     })
 }
 
-/// `(iri, versions highest first, ignored non-semver strings)`.
+/// `(identifier, versions highest first, ignored non-semver strings)`.
 #[pyfunction(name = "do_versions_py")]
 #[pyo3(
-    signature = (iri, resolution, auth),
+    signature = (iri, publisher, name, resolution, auth),
 )]
 fn do_versions_py(
     py: Python,
-    iri: String,
+    iri: Option<String>,
+    publisher: Option<String>,
+    name: Option<String>,
     resolution: ResolutionSpec,
     auth: Option<AuthSpec>,
 ) -> PyResult<(String, Vec<String>, Vec<String>)> {
     common_init();
 
+    let resolve = lookup_resolution("versions", iri, publisher, name)?;
     py.detach(|| {
         let auth = auth.unwrap_or_default();
         let (resolver, auth_policy) = cli_resolver_for(&resolution, &auth)?;
-        let iri = parse_iri(iri)?;
-        let iri_text = iri.to_string();
-        let listing = do_versions(ResolutionInfo::iri(iri), &resolver)
+        let identifier = resolve.id().into_string();
+        let listing = do_versions(resolve, &resolver)
             .map_err(|e| info_error_to_pyerr(e, &auth, &auth_policy))?;
         Ok((
-            iri_text,
+            identifier,
             listing.versions.iter().map(Version::to_string).collect(),
             listing.ignored,
         ))
@@ -681,17 +712,40 @@ fn do_versions_py(
 #[derive(FromPyObject)]
 #[pyo3(from_item_all)]
 struct ProvidedSpec {
-    iri: String,
+    #[pyo3(default)]
+    iri: Option<String>,
     info: InterchangeProjectInfoRaw,
     meta: InterchangeProjectMetadataRaw,
+}
+
+impl ProvidedSpec {
+    /// The identifier of `iri`, or else of the publisher and name in `info`.
+    /// Raises `ValueError` when the one used is not valid
+    fn identifier(&self) -> PyResult<Identifier> {
+        if let Some(iri) = &self.iri {
+            return Ok(Identifier::from_iri_owned(parse_iri(iri.clone())?));
+        }
+        let Some(publisher) = &self.info.publisher else {
+            return Err(PyValueError::new_err(format!(
+                "provided project `{}` declares no publisher; give it an `iri`",
+                self.info.name
+            )));
+        };
+        let (publisher, name) = Named::project_spelling(
+            publisher.clone(),
+            self.info.name.clone(),
+            PyValueError::new_err,
+        )?;
+        Ok(Identifier::from_project(&publisher, &name))
+    }
 }
 
 fn provided_projects(specs: Vec<ProvidedSpec>) -> PyResult<ProvidedProjects> {
     let mut provided = ProvidedProjects::default();
     for spec in specs {
-        let iri = parse_iri(spec.iri)?;
+        let identifier = spec.identifier()?;
         provided
-            .entry(Identifier::from_iri_owned(iri))
+            .entry(identifier)
             .or_default()
             .push(InMemoryProject::from_info_meta(spec.info, spec.meta));
     }
@@ -1267,11 +1321,13 @@ fn collect_dependency_sources<
 
 #[pyfunction(name = "do_sources_env_py")]
 #[pyo3(
-    signature = (env_path, iri, version, include_own, dependencies),
+    signature = (env_path, iri, publisher, name, version, include_own, dependencies),
 )]
 pub fn do_sources_env_py(
     env_path: String,
-    iri: String,
+    iri: Option<String>,
+    publisher: Option<String>,
+    name: Option<String>,
     version: Option<String>,
     include_own: bool,
     dependencies: String,
@@ -1281,36 +1337,48 @@ pub fn do_sources_env_py(
     let dependencies = Dependencies::try_from(dependencies.as_str())
         .map_err(|e| PyValueError::new_err(format_err(e)))?;
 
+    let project = Named::installed("sources", iri, publisher, name)?;
+    let version = version
+        .map(|vr| {
+            semver::VersionReq::parse(&vr).map_err(|e| {
+                PyValueError::new_err(format!("invalid version constraint `{vr}`: {e}"))
+            })
+        })
+        .transpose()?;
+
     let env = LocalDirectoryEnvironment::read(&env_path).map_err(env_read_to_pyerr)?;
 
-    let sources =
-        do_sources_env_parse(env, iri, version, !include_own, dependencies).map_err(|err| {
-            let e = format_err(&err);
-            match err {
-                SourcesEnvError::IriParse(..) | SourcesEnvError::VersionReqParse(..) => {
-                    PyValueError::new_err(e)
-                }
-                SourcesEnvError::NotFound {
-                    project: _,
-                    version: _,
-                } => PyNotFoundError::new_err(e),
-                // The installed project (or its dependencies) cannot be read,
-                // is malformed, or is missing from the env: the env is broken
-                // or out of date
-                SourcesEnvError::EnvRead(_)
-                | SourcesEnvError::ProjectRead(_)
-                | SourcesEnvError::MissingInfo(_)
-                | SourcesEnvError::InvalidMetadata {
-                    project: _,
-                    source: _,
-                }
-                | SourcesEnvError::Sources(_)
-                | SourcesEnvError::Dependencies {
-                    project: _,
-                    source: _,
-                } => PyEnvError::new_err(e),
+    let sources = do_sources_env(
+        env,
+        project.usage_ref(),
+        version.as_ref(),
+        !include_own,
+        dependencies,
+    )
+    .map_err(|err| {
+        let e = format_err(&err);
+        match err {
+            SourcesEnvError::NotFound {
+                project: _,
+                version: _,
+            } => PyNotFoundError::new_err(e),
+            // The installed project (or its dependencies) cannot be read,
+            // is malformed, or is missing from the env: the env is broken
+            // or out of date
+            SourcesEnvError::EnvRead(_)
+            | SourcesEnvError::ProjectRead(_)
+            | SourcesEnvError::MissingInfo(_)
+            | SourcesEnvError::InvalidMetadata {
+                project: _,
+                source: _,
             }
-        })?;
+            | SourcesEnvError::Sources(_)
+            | SourcesEnvError::Dependencies {
+                project: _,
+                source: _,
+            } => PyEnvError::new_err(e),
+        }
+    })?;
 
     Ok(sources.into_iter().map(Utf8PathBuf::into_string).collect())
 }
@@ -1411,7 +1479,7 @@ impl NamedIndex {
                     // Not even a project spelling is reported as that, which
                     // says what is wrong with it
                     Err(error) => {
-                        Named::project_spelling(publisher, name)?;
+                        Named::project_spelling(publisher, name, ProjectError::new_err)?;
                         return Err(ProjectError::new_err(format_err(error)));
                     }
                 };
@@ -1467,20 +1535,58 @@ impl Named {
         match NamedRaw::select(function, iri, publisher, name)? {
             NamedRaw::Iri(iri) => Ok(Self::Iri(validate_iri(iri)?)),
             NamedRaw::PublisherName { publisher, name } => {
-                let (publisher, name) = Self::project_spelling(publisher, name)?;
+                let (publisher, name) =
+                    Self::project_spelling(publisher, name, ProjectError::new_err)?;
                 Ok(Self::PublisherName { publisher, name })
             }
         }
     }
 
-    /// `publisher`/`name` as the spelling of a project of any kind
+    /// For the environment functions: the project `iri` identifies, or the
+    /// one spelled `publisher`/`name`, as `sysand env sources` takes them.
+    /// Raises `TypeError` unless `function` (the Python function, for the
+    /// message) was given exactly one of `iri` and `publisher` with `name`,
+    /// and `ValueError` when the one given is not valid
+    fn installed(
+        function: &str,
+        iri: Option<String>,
+        publisher: Option<String>,
+        name: Option<String>,
+    ) -> PyResult<Self> {
+        match NamedRaw::select(function, iri, publisher, name)? {
+            NamedRaw::Iri(iri) => Ok(Self::Iri(parse_iri(iri)?)),
+            NamedRaw::PublisherName { publisher, name } => {
+                let (publisher, name) =
+                    Self::project_spelling(publisher, name, PyValueError::new_err)?;
+                Ok(Self::PublisherName { publisher, name })
+            }
+        }
+    }
+
+    fn usage_ref(&self) -> UsageRef<'_> {
+        match self {
+            Self::Iri(iri) => UsageRef::Resource(iri.borrow()),
+            Self::PublisherName { publisher, name } => UsageRef::Typed(publisher, name),
+        }
+    }
+
+    /// The identifier the project is installed under
+    fn identifier(&self) -> Identifier {
+        match self {
+            Self::Iri(iri) => Identifier::from_iri(&iri.borrow()),
+            Self::PublisherName { publisher, name } => Identifier::from_project(publisher, name),
+        }
+    }
+
+    /// `publisher`/`name` as the spelling of a project of any kind; an
+    /// invalid one is raised as the exception `error` makes of the message
     fn project_spelling(
         publisher: String,
         name: String,
+        error: impl Fn(String) -> PyErr,
     ) -> PyResult<(ProjectPublisher, ProjectName)> {
-        let invalid = |(value, e): (String, ProjectFieldError)| {
-            ProjectError::new_err(format!("`{value}` is invalid: {e}"))
-        };
+        let invalid =
+            |(value, e): (String, ProjectFieldError)| error(format!("`{value}` is invalid: {e}"));
         Ok((
             ProjectPublisher::parse(publisher).map_err(invalid)?,
             ProjectName::parse(name).map_err(invalid)?,
@@ -1859,47 +1965,55 @@ fn do_exclude_py(path: String, src_path: String) -> PyResult<()> {
 
 #[pyfunction(name = "do_env_install_path_py")]
 #[pyo3(
-    signature = (env_path, iri, location),
+    signature = (env_path, iri, publisher, name, location),
 )]
-fn do_env_install_path_py(env_path: String, iri: String, location: String) -> PyResult<()> {
+fn do_env_install_path_py(
+    env_path: String,
+    iri: Option<String>,
+    publisher: Option<String>,
+    name: Option<String>,
+    location: String,
+) -> PyResult<()> {
     common_init();
 
+    let identifier = Named::installed("install_path", iri, publisher, name)?.identifier();
     let mut env = LocalDirectoryEnvironment::read(env_path).map_err(env_read_to_pyerr)?;
 
     // Like the env sync, replace an installation of the same version
-    do_env_install_path_parse(iri, Utf8Path::new(&location), &mut env, true, true).map_err(|err| {
-        let e = format_err(&err);
-        match err {
-            EnvInstallPathError::IriParse(..) => PyValueError::new_err(e),
-            // The project at `location` is missing, unreadable or malformed
-            EnvInstallPathError::Io(_)
-            | EnvInstallPathError::NotFound(_)
-            | EnvInstallPathError::MissingInfo(_)
-            | EnvInstallPathError::ProjectRead(_)
-            | EnvInstallPathError::Workspace(_)
-            | EnvInstallPathError::Installation(
-                EnvInstallError::ProjectRead(_)
-                | EnvInstallError::Installation(PutProjectError::Callback(
-                    CloneError::ProjectRead(_)
-                    | CloneError::IncompleteSource(_)
-                    | CloneError::TomlProject(_),
-                )),
-            ) => ProjectError::new_err(e),
-            EnvInstallPathError::TomlProject(_) => ProjectError::new_err(e),
-            EnvInstallPathError::Installation(
-                EnvInstallError::AlreadyInstalled(_)
-                | EnvInstallError::AlreadyInstalledVersion(..)
-                | EnvInstallError::AlreadyInstalledUnknownVersion(_)
-                | EnvInstallError::EnvRead(_)
-                | EnvInstallError::MissingSpec
-                | EnvInstallError::Installation(
-                    PutProjectError::Write(_)
-                    | PutProjectError::IriParse(..)
-                    | PutProjectError::Callback(CloneError::EnvWrite(_) | CloneError::Io(_)),
-                ),
-            ) => PyEnvError::new_err(e),
-        }
-    })
+    do_env_install_path(&identifier, Utf8Path::new(&location), &mut env, true, true).map_err(
+        |err| {
+            let e = format_err(&err);
+            match err {
+                // The project at `location` is missing, unreadable or malformed
+                EnvInstallPathError::Io(_)
+                | EnvInstallPathError::NotFound(_)
+                | EnvInstallPathError::MissingInfo(_)
+                | EnvInstallPathError::ProjectRead(_)
+                | EnvInstallPathError::Workspace(_)
+                | EnvInstallPathError::Installation(
+                    EnvInstallError::ProjectRead(_)
+                    | EnvInstallError::Installation(PutProjectError::Callback(
+                        CloneError::ProjectRead(_)
+                        | CloneError::IncompleteSource(_)
+                        | CloneError::TomlProject(_),
+                    )),
+                ) => ProjectError::new_err(e),
+                EnvInstallPathError::TomlProject(_) => ProjectError::new_err(e),
+                EnvInstallPathError::Installation(
+                    EnvInstallError::AlreadyInstalled(_)
+                    | EnvInstallError::AlreadyInstalledVersion(..)
+                    | EnvInstallError::AlreadyInstalledUnknownVersion(_)
+                    | EnvInstallError::EnvRead(_)
+                    | EnvInstallError::MissingSpec
+                    | EnvInstallError::Installation(
+                        PutProjectError::Write(_)
+                        | PutProjectError::IriParse(..)
+                        | PutProjectError::Callback(CloneError::EnvWrite(_) | CloneError::Io(_)),
+                    ),
+                ) => PyEnvError::new_err(e),
+            }
+        },
+    )
 }
 
 #[pymodule(name = "_sysand_core")]

@@ -29,8 +29,6 @@ use crate::{
     project::local_src::{LocalSrcError, LocalSrcProject, PathError},
 };
 #[cfg(feature = "filesystem")]
-use fluent_uri::Iri;
-#[cfg(feature = "filesystem")]
 use semver::{Version, VersionReq};
 
 /// Selects which dependency sources a sources enumeration should yield. Whether
@@ -259,10 +257,6 @@ pub fn resolve_dependencies<Env: ReadEnvironment + Debug + 'static>(
 #[cfg(feature = "filesystem")]
 #[derive(Error, Debug)]
 pub enum SourcesEnvError {
-    #[error("invalid IRI `{0}`")]
-    IriParse(Box<str>, #[source] fluent_uri::ParseError),
-    #[error("invalid version constraint `{0}`")]
-    VersionReqParse(Box<str>, #[source] semver::Error),
     #[error(transparent)]
     EnvRead(#[from] LocalReadError),
     #[error(transparent)]
@@ -380,30 +374,6 @@ pub fn do_sources_env(
     }
 
     Ok(result)
-}
-
-/// Same as [`do_sources_env`], but takes an unparsed IRI and version constraint
-#[cfg(feature = "filesystem")]
-pub fn do_sources_env_parse(
-    env: LocalDirectoryEnvironment,
-    iri: String,
-    version: Option<String>,
-    no_own: bool,
-    dependencies: Dependencies,
-) -> Result<Vec<Utf8PathBuf>, SourcesEnvError> {
-    let iri = Iri::parse(iri).map_err(|(e, iri)| SourcesEnvError::IriParse(iri.into(), e))?;
-    let version = version
-        .map(|vr| {
-            VersionReq::parse(&vr).map_err(|e| SourcesEnvError::VersionReqParse(vr.into(), e))
-        })
-        .transpose()?;
-    do_sources_env(
-        env,
-        UsageRef::Resource(iri.borrow()),
-        version.as_ref(),
-        no_own,
-        dependencies,
-    )
 }
 
 #[cfg(feature = "filesystem")]

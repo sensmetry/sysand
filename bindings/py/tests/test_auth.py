@@ -7,7 +7,7 @@
 from __future__ import annotations
 
 import pytest
-from mockindex import MockIndex
+from mockindex import LIBRARY, MockIndex
 
 import sysand
 
@@ -93,6 +93,26 @@ def test_info_through_resolution(mock_index: MockIndex) -> None:
     info, _meta = sysand.info(iri=IRI, resolution=resolution(mock_index))
     assert info["name"] == "auth_probe"
     assert info["version"] == "1.1.0"
+
+
+def test_info_by_publisher_and_name(mock_index: MockIndex) -> None:
+    mock_index.publish(LIBRARY, "1.0.0")
+    mock_index.publish(LIBRARY, "1.1.0")
+
+    info, _meta = sysand.info(
+        publisher="Mock", name="Library", resolution=resolution(mock_index)
+    )
+    assert info["name"] == "library"
+    assert info["version"] == "1.1.0"
+
+
+def test_info_takes_one_form(mock_index: MockIndex) -> None:
+    res = resolution(mock_index)
+    for named in [{}, {"name": "library"}, {"iri": IRI, "publisher": "mock"}]:
+        with pytest.raises(TypeError, match="info()"):
+            sysand.info(resolution=res, **named)  # type: ignore[call-overload]
+    with pytest.raises(ValueError, match="Foo & Bar"):
+        sysand.info(publisher="Foo & Bar", name="library", resolution=res)
 
 
 def test_info_not_found(mock_index: MockIndex) -> None:

@@ -191,12 +191,13 @@ def test_lock_not_in_project(tmp_path: Path, mock_index: MockIndex) -> None:
     assert "not inside a project" in str(excinfo.value)
 
 
+@pytest.mark.parametrize("keyed_by_iri", [True, False])
 def test_lock_provided_project_is_not_fetched(
-    tmp_path: Path, mock_index: MockIndex
+    tmp_path: Path, mock_index: MockIndex, keyed_by_iri: bool
 ) -> None:
     root = project_with(tmp_path, [usage(DEP, ">=1.0.0")])
+    # Without `iri`, the project is provided under its own publisher and name
     provided: sysand.ProvidedProject = {
-        "iri": DEP,
         "info": {
             "name": "dep",
             "publisher": "mock",
@@ -217,6 +218,8 @@ def test_lock_provided_project_is_not_fetched(
             "checksum": None,
         },
     }
+    if keyed_by_iri:
+        provided["iri"] = DEP
 
     result = sysand.lock(
         path=root, resolution=resolution(mock_index), provided=[provided], write=False
@@ -226,6 +229,41 @@ def test_lock_provided_project_is_not_fetched(
     assert dep["version"] == "1.2.0"
     assert dep["sources"] == [], "a provided project has nothing to install"
     assert mock_index.requests("*/versions.json") == []
+
+
+def test_lock_provided_project_needs_a_publisher_or_iri(
+    tmp_path: Path, mock_index: MockIndex
+) -> None:
+    root = project_with(tmp_path, [usage(DEP, ">=1.0.0")])
+    provided: sysand.ProvidedProject = {
+        "info": {
+            "name": "dep",
+            "publisher": None,
+            "description": None,
+            "version": "1.2.0",
+            "license": None,
+            "maintainer": [],
+            "website": None,
+            "topic": [],
+            "usage": [],
+        },
+        "meta": {
+            "index": {},
+            "created": "2026-01-01T00:00:00Z",
+            "metamodel": None,
+            "includes_derived": None,
+            "includes_implied": None,
+            "checksum": None,
+        },
+    }
+
+    with pytest.raises(ValueError, match="declares no publisher; give it an `iri`"):
+        sysand.lock(
+            path=root,
+            resolution=resolution(mock_index),
+            provided=[provided],
+            write=False,
+        )
 
 
 def test_lock_auth(tmp_path: Path, mock_index: MockIndex) -> None:

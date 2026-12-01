@@ -51,6 +51,38 @@ def test_versions_of_a_purl(mock_index: MockIndex) -> None:
     assert listing["versions"] == ["0.10.3"]
 
 
+def test_versions_by_publisher_and_name(mock_index: MockIndex) -> None:
+    mock_index.publish(LIBRARY, "0.10.3")
+    mock_index.publish(LIBRARY, "0.11.0")
+
+    listing = sysand.versions(
+        publisher="mock", name="library", resolution=resolution(mock_index)
+    )
+
+    assert listing == {
+        "iri": LIBRARY,
+        "versions": ["0.11.0", "0.10.3"],
+        "ignored": [],
+    }
+
+
+def test_versions_takes_one_form(mock_index: MockIndex) -> None:
+    res = resolution(mock_index)
+    for named in [
+        {},
+        {"publisher": "mock"},
+        {"iri": LIBRARY, "publisher": "mock", "name": "library"},
+    ]:
+        with pytest.raises(TypeError, match="versions()"):
+            sysand.versions(resolution=res, **named)  # type: ignore[call-overload]
+    # Only spellings an index can route are accepted
+    with pytest.raises(ValueError, match="Foo & Bar"):
+        sysand.versions(publisher="Foo & Bar", name="library", resolution=res)
+    with pytest.raises(ValueError, match="invalid IRI `mock/library`"):
+        sysand.versions(iri="mock/library", resolution=res)
+    assert mock_index.requests("*/versions.json") == []
+
+
 def test_versions_not_found(mock_index: MockIndex) -> None:
     mock_index.publish(IRI, "1.0.0")
 

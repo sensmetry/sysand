@@ -144,6 +144,8 @@ class VersionListing(typing.TypedDict):
     """Result of :func:`sysand.versions`."""
 
     iri: str
+    """The identifier looked up: the IRI given, or the ``pkg:sysand`` PURL of
+    the publisher and name given."""
     versions: list[str]
     """Distinct semver versions, highest first. Over an index these are the
     *available* versions: yanked and removed entries are never listed."""
@@ -313,11 +315,19 @@ __all__ = [
 ]
 
 
-class ProvidedProject(typing.TypedDict):
-    """A project satisfied by the host itself, so it is never installed.
-    Accepted by :func:`sysand.lock` and :func:`sysand.sync` (``provided=``);
-    this is how the standard libraries are treated."""
-
-    iri: str
+class _ProvidedProjectManifest(typing.TypedDict):
     info: InterchangeProjectInfo
     meta: InterchangeProjectMetadata
+
+
+class ProvidedProject(_ProvidedProjectManifest, total=False):
+    """A project satisfied by the host itself, so it is never installed.
+    Accepted by :func:`sysand.lock` and :func:`sysand.sync` (``provided=``);
+    this is how the standard libraries are treated.
+
+    The project satisfies the usages of the publisher and name in its
+    ``info``, in any spelling that normalizes to them. With ``iri`` it
+    satisfies the usages of that IRI instead, which a project without a
+    publisher needs."""
+
+    iri: str

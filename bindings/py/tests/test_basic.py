@@ -1070,6 +1070,66 @@ def test_env_sources_is_exported(tmp_path: Path) -> None:
     assert "sources" in sysand.env.__all__
 
 
+def test_env_functions_take_publisher_and_name(tmp_path: Path) -> None:
+    _root, env_dir = _project_with_dir_usage(tmp_path)
+    [dir_dep] = [
+        p for p in sysand.env.projects(env_path=env_dir) if p["name"] == "dir-dep"
+    ]
+
+    # The directory usage `acme`/`dir-dep` is installed under its PURL, so
+    # any spelling that normalizes to it finds it.
+    for publisher, name in [("acme", "dir-dep"), ("ACME", "Dir Dep")]:
+        [source] = sysand.env.sources(env_path=env_dir, publisher=publisher, name=name)
+        assert os.path.samefile(
+            source, env_dir.parent / dir_dep["path"] / "dir-dep.sysml"
+        )
+
+    sysand.env.install_path(
+        env_path=env_dir,
+        publisher="Acme Labs",
+        name="Kpar Dep",
+        location=tmp_path / "kpar-dep",
+    )
+    [installed] = [
+        p
+        for p in sysand.env.projects(env_path=env_dir)
+        if "pkg:sysand/acme-labs/kpar-dep" in p["identifiers"]
+    ]
+    assert installed["name"] == "kpar-dep"
+    [source] = sysand.env.sources(
+        env_path=env_dir, publisher="acme-labs", name="kpar-dep"
+    )
+    assert os.path.samefile(source, env_dir / installed["path"] / "kpar-dep.sysml")
+
+
+def test_env_functions_take_one_form(tmp_path: Path) -> None:
+    _root, env_dir = _project_with_dir_usage(tmp_path)
+    before = sysand.env.projects(env_path=env_dir)
+
+    for named in [
+        {},
+        {"publisher": "acme"},
+        {"name": "dir-dep"},
+        {"iri": "urn:kpar:dep", "publisher": "acme", "name": "dir-dep"},
+    ]:
+        with pytest.raises(TypeError, match="sources()"):
+            sysand.env.sources(env_path=env_dir, **named)  # type: ignore[call-overload]
+        with pytest.raises(TypeError, match="install_path()"):
+            sysand.env.install_path(  # type: ignore[call-overload]
+                env_path=env_dir, location=tmp_path / "kpar-dep", **named
+            )
+    with pytest.raises(ValueError, match="is invalid"):
+        sysand.env.sources(env_path=env_dir, publisher="", name="dir-dep")
+    with pytest.raises(ValueError, match="is invalid"):
+        sysand.env.install_path(
+            env_path=env_dir,
+            publisher="acme",
+            name="",
+            location=tmp_path / "kpar-dep",
+        )
+    assert sysand.env.projects(env_path=env_dir) == before
+
+
 def test_env_functions_reject_non_iri(tmp_path: Path) -> None:
     _root, env_dir = _project_with_dir_usage(tmp_path)
     before = sysand.env.projects(env_path=env_dir)

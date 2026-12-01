@@ -3,8 +3,6 @@
 
 #[cfg(feature = "filesystem")]
 use camino::{Utf8Path, Utf8PathBuf};
-#[cfg(feature = "filesystem")]
-use fluent_uri::Iri;
 use thiserror::Error;
 
 use crate::{
@@ -168,8 +166,6 @@ pub fn do_env_install_project<S: AsRef<str>, P: ProjectRead, E: WriteEnvironment
 #[cfg(feature = "filesystem")]
 #[derive(Error, Debug)]
 pub enum EnvInstallPathError<InstallError> {
-    #[error("invalid IRI `{0}`")]
-    IriParse(Box<str>, #[source] fluent_uri::ParseError),
     #[error(transparent)]
     Io(#[from] Box<FsIoError>),
     #[error("unable to find project at `{0}`")]
@@ -236,23 +232,4 @@ pub fn do_env_install_path<E: WriteEnvironment>(
         allow_multiple,
     )
     .map_err(EnvInstallPathError::Installation)
-}
-
-/// Same as [`do_env_install_path`], but takes an unparsed IRI
-#[cfg(feature = "filesystem")]
-pub fn do_env_install_path_parse<E: WriteEnvironment>(
-    iri: String,
-    location: &Utf8Path,
-    env: &mut E,
-    allow_overwrite: bool,
-    allow_multiple: bool,
-) -> Result<(), EnvInstallPathError<EnvInstallProjectError<E, FileResolverProject>>> {
-    let iri = Iri::parse(iri).map_err(|(e, iri)| EnvInstallPathError::IriParse(iri.into(), e))?;
-    do_env_install_path(
-        &Identifier::from_iri_owned(iri),
-        location,
-        env,
-        allow_overwrite,
-        allow_multiple,
-    )
 }

@@ -3,12 +3,14 @@
 
 from __future__ import annotations
 
+import typing
 from pathlib import Path
 
 from .. import _sysand_core as sysand_rs
 from .._model import Dependencies
 
 
+@typing.overload
 def sources(
     *,
     env_path: str | Path,
@@ -16,8 +18,43 @@ def sources(
     version: str | None = None,
     include_own: bool = True,
     dependencies: Dependencies = Dependencies.DEPS,
+) -> list[Path]: ...
+
+
+@typing.overload
+def sources(
+    *,
+    env_path: str | Path,
+    publisher: str,
+    name: str,
+    version: str | None = None,
+    include_own: bool = True,
+    dependencies: Dependencies = Dependencies.DEPS,
+) -> list[Path]: ...
+
+
+def sources(
+    *,
+    env_path: str | Path,
+    iri: str | None = None,
+    publisher: str | None = None,
+    name: str | None = None,
+    version: str | None = None,
+    include_own: bool = True,
+    dependencies: Dependencies = Dependencies.DEPS,
 ) -> list[Path]:
     """List the source files of an (already installed) project in an environment.
+
+    The project is named one of two ways, and exactly one of them must be
+    given, as ``sysand env sources`` takes them:
+
+    ``publisher`` and ``name``
+        The project installed under that publisher and name. Spell both
+        exactly as the project does, or normalized: lowercase, with each
+        run of spaces and punctuation replaced by ``-``.
+
+    ``iri``
+        The project installed under that IRI.
 
     By default, as with ``sysand env sources``, the project's own sources are
     listed, followed by those of its dependencies other than the standard
@@ -27,7 +64,11 @@ def sources(
 
     Args:
         env_path: Path to the environment in which the project is installed.
-        iri: IRI of the installed project to list sources for.
+        iri: IRI of the installed project.
+        publisher: Publisher of the installed project, given together with
+            ``name``.
+        name: Name of the installed project, given together with
+            ``publisher``.
         version: Version constraint selecting which installed project to use.
             Defaults to the first matching candidate.
         include_own: Include the project's own sources.
@@ -39,8 +80,10 @@ def sources(
         The source file paths as a list of :class:`~pathlib.Path`.
 
     Raises:
-        ValueError: ``iri`` is not an IRI (``publisher/name`` is not one), or
-            ``version`` is not a semver requirement.
+        TypeError: neither form was given, both were, or only one of
+            ``publisher`` and ``name`` was.
+        ValueError: ``iri`` is not an IRI, ``publisher`` or ``name`` is not
+            valid, or ``version`` is not a semver requirement.
         NotFoundError: no installed version of the project (matching
             ``version``) is in the environment.
         EnvError: the environment is missing, unreadable or malformed, or
@@ -48,7 +91,13 @@ def sources(
             may need a :func:`~sysand.sync`).
     """
     return sysand_rs.do_sources_env_py(  # type: ignore
-        str(env_path), iri, version, include_own, dependencies.name
+        str(env_path),
+        iri,
+        publisher,
+        name,
+        version,
+        include_own,
+        dependencies.name,
     )
 
 
