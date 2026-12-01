@@ -3,7 +3,6 @@
 
 //! List every version a resolver can offer for a project.
 
-use fluent_uri::Iri;
 use semver::Version;
 
 use crate::{
@@ -16,8 +15,6 @@ use crate::{
 /// The versions a resolver offers for one project.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct VersionListing {
-    /// The IRI that was looked up.
-    pub iri: String,
     /// Distinct semver-valid versions, highest first. Over an index these
     /// are the available versions: yanked and removed entries are not listed.
     pub versions: Vec<Version>,
@@ -27,10 +24,11 @@ pub struct VersionListing {
     pub ignored: Vec<String>,
 }
 
-/// List the versions of `iri` known to `resolver`.
+/// List the versions of the project `resolve` names known to `resolver`.
 ///
-/// Resolves like [`crate::info::do_info`], but collects every candidate's
-/// version.
+/// Resolves like [`crate::info::do_info_usage`], but collects every
+/// candidate's version. The version constraint of the usage, if any, is not
+/// applied.
 ///
 /// Candidates that fail to load, or report no version, are skipped. If every
 /// candidate was skipped the result is [`InfoError::NoReadableProject`],
@@ -40,10 +38,9 @@ pub struct VersionListing {
     reason = "the error type carries the full diagnostic, so it is large by design"
 )]
 pub fn do_versions<R: ResolveRead>(
-    iri: &Iri<String>,
+    resolve: ResolutionInfo,
     resolver: &R,
 ) -> Result<VersionListing, InfoError<R::Error>> {
-    let resolve = ResolutionInfo::iri(iri.to_owned());
     let outcome = resolver.resolve_read(&resolve)?;
 
     let resolved = match outcome.into_result() {
@@ -85,7 +82,6 @@ pub fn do_versions<R: ResolveRead>(
     versions.dedup();
 
     Ok(VersionListing {
-        iri: iri.to_string(),
         versions,
         ignored: Vec::new(),
     })

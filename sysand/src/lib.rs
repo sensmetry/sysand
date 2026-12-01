@@ -1200,12 +1200,12 @@ fn run_cli_with(
             runtime,
         ),
         Command::Versions {
-            iri,
+            locator,
             resolution_opts,
         } => {
             let index_urls = resolution_opts.index_urls(&config);
             commands::versions::command_versions(
-                iri,
+                locator,
                 &config,
                 client()?,
                 index_urls,
@@ -1523,7 +1523,7 @@ fn command_traits(command: &Command) -> CommandTraits<'_> {
             ..Needs::acting(selector.selector(), false)
         }),
         Command::Versions {
-            iri: _,
+            locator: _,
             resolution_opts: _,
         } => T::new()
             .reading_configuration()

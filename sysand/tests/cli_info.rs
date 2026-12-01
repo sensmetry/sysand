@@ -2982,11 +2982,49 @@ sources = [{ src_path = "local-dep" }]
 
     let out = run_sysand_in(
         &cwd,
-        ["versions", "urn:kpar:local-dep"],
+        ["versions", "--iri", "urn:kpar:local-dep"],
         Some(config_path.as_str()),
     )?;
 
     out.assert().success().stdout("1.0.0\n");
+
+    Ok(())
+}
+
+/// `versions <publisher>/<name>` resolves the project as an index usage, in
+/// any spelling that normalizes to it
+#[test]
+fn versions_positional_is_index_identifier() -> Result<(), Box<dyn Error>> {
+    let mut server = mockito::Server::new();
+    let _config_mock = mock_index_config_absent(&mut server, 1);
+    let _mocks = mock_index_project(
+        &mut server,
+        "/acme/widget",
+        "widget",
+        &["3.0.0-beta.1", "2.0.0"],
+    );
+
+    let (_, _, out) = run_sysand(
+        ["versions", "ACME/Widget", "--default-index", &server.url()],
+        None,
+    )?;
+
+    out.assert().success().stdout("3.0.0-beta.1\n2.0.0\n");
+
+    Ok(())
+}
+
+/// The positional argument is a `<publisher>/<name>` identifier, never an IRI
+#[test]
+fn versions_positional_refuses_an_iri() -> Result<(), Box<dyn Error>> {
+    let (_, _, out) = run_sysand(["versions", "urn:kpar:widget", "--no-index"], None)?;
+
+    out.assert()
+        .failure()
+        .stderr(predicate::str::contains(
+            "identifier is not of the form `<publisher>/<name>`",
+        ))
+        .stderr(predicate::str::contains("to use an IRI, use `--iri`"));
 
     Ok(())
 }

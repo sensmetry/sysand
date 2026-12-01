@@ -1,22 +1,22 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 // SPDX-FileCopyrightText: © 2026 Sysand contributors <opensource@sensmetry.com>
 
-//! `sysand versions <iri>`: the versions a source offers, highest first.
+//! `sysand versions`: the versions a source offers, highest first.
 
 use std::sync::Arc;
 
 use anyhow::Result;
-use fluent_uri::Iri;
 use sysand_core::{
     auth::HTTPAuthentication, commands::versions::do_versions, config::Config,
-    context::ProjectContext, index_location::IndexSource,
+    context::ProjectContext, index_location::IndexSource, model::InterchangeProjectUsage,
+    resolve::ResolutionInfo,
 };
 
-use crate::{commands::info::usage_resolver, get_overrides};
+use crate::{cli::VersionsProjectLocatorArgs, commands::info::usage_resolver, get_overrides};
 
 /// A relative override path resolves against `ctx.config_root`.
 pub fn command_versions<Policy: HTTPAuthentication>(
-    iri: Iri<String>,
+    locator: VersionsProjectLocatorArgs,
     config: &Config,
     client: reqwest_middleware::ClientWithMiddleware,
     index_urls: Option<Vec<IndexSource>>,
@@ -34,12 +34,31 @@ pub fn command_versions<Policy: HTTPAuthentication>(
         auth_policy,
         ctx.cancellation,
     );
-    let listing = do_versions(&iri, &resolver)?;
+    let usage = match locator {
+        VersionsProjectLocatorArgs {
+            identifier: Some((publisher, name)),
+            iri: None,
+        } => InterchangeProjectUsage::Index {
+            publisher,
+            name,
+            version_constraint: semver::VersionReq::STAR,
+        },
+        VersionsProjectLocatorArgs {
+            identifier: None,
+            iri: Some(resource),
+        } => InterchangeProjectUsage::Resource {
+            resource,
+            version_constraint: None,
+        },
+        VersionsProjectLocatorArgs {
+            identifier: _,
+            iri: _,
+        } => unreachable!("clap requires exactly one of the identifier and `--iri`"),
+    };
+    let resolve = ResolutionInfo::new(usage, None);
+    let listing = do_versions(resolve.clone(), &resolver)?;
     for ignored in &listing.ignored {
-        log::warn!(
-            "ignoring non-semver version `{ignored}` of `{}`",
-            listing.iri
-        );
+        log::warn!("ignoring non-semver version `{ignored}` of {resolve}");
     }
     for version in &listing.versions {
         println!("{version}");

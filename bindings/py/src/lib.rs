@@ -88,8 +88,8 @@ use sysand_core::{
     redact::{HttpFailure, RedactedUrl},
     remove::{RemoveError, RemoveUsage},
     resolve::{
-        ResolveRead, combined::CombinedResolverError, net_utils::create_reqwest_client_with,
-        priority::PriorityError, standard::StandardResolver,
+        ResolutionInfo, ResolveRead, combined::CombinedResolverError,
+        net_utils::create_reqwest_client_with, priority::PriorityError, standard::StandardResolver,
     },
     root::do_root,
     solve::pubgrub::SolveConflict,
@@ -666,10 +666,11 @@ fn do_versions_py(
         let auth = auth.unwrap_or_default();
         let (resolver, auth_policy) = cli_resolver_for(&resolution, &auth)?;
         let iri = parse_iri(iri)?;
-        let listing = do_versions(&iri, &resolver)
+        let iri_text = iri.to_string();
+        let listing = do_versions(ResolutionInfo::iri(iri), &resolver)
             .map_err(|e| info_error_to_pyerr(e, &auth, &auth_policy))?;
         Ok((
-            listing.iri,
+            iri_text,
             listing.versions.iter().map(Version::to_string).collect(),
             listing.ignored,
         ))

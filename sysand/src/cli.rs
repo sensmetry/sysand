@@ -416,8 +416,8 @@ pub enum Command {
     /// List the versions of a project an index (or another source) offers,
     /// highest first
     Versions {
-        /// Project IRI, e.g. `pkg:sysand/<publisher>/<name>`
-        iri: Iri<String>,
+        #[clap(flatten)]
+        locator: VersionsProjectLocatorArgs,
         #[command(flatten)]
         resolution_opts: ResolutionOptions,
     },
@@ -641,6 +641,33 @@ pub struct InfoProjectLocatorArgs {
             "if you wanted to use a path, use `--dir` or `--kpar-path` instead"
         ),
         verbatim_doc_comment
+    )]
+    pub iri: Option<Iri<String>>,
+}
+
+/// Selects the project to list the versions of
+#[derive(clap::Args, Debug, Clone)]
+#[group(required = true, multiple = false)]
+pub struct VersionsProjectLocatorArgs {
+    /// Project identifier of the form `<publisher>/<name>`. `<publisher>`
+    /// and `<name>` can either exactly match those of the project, or use
+    /// lowercase letters only and replace spaces with `-`.
+    /// The project is resolved as an index usage
+    #[clap(
+        default_value = None,
+        value_name = "IDENTIFIER",
+        value_parser = with_tip(parse_index_identifier, "to use an IRI, use `--iri`"),
+        verbatim_doc_comment
+    )]
+    pub identifier: Option<(IndexPublisher, IndexName)>,
+    /// IRI/URI/URL identifying the project
+    #[arg(
+        long,
+        default_value = None,
+        value_parser = with_tip(
+            Iri::from_str,
+            "for a project `<publisher>/<name>`, pass it without `--iri`"
+        )
     )]
     pub iri: Option<Iri<String>>,
 }

@@ -5,14 +5,20 @@ use std::{assert_matches, collections::HashMap};
 
 use fluent_uri::Iri;
 use indexmap::IndexMap;
-use semver::Version;
+use semver::{Version, VersionReq};
 
 use super::{VersionListing, do_versions};
 use crate::{
     info::InfoError,
-    model::{InterchangeProjectInfoRaw, InterchangeProjectMetadataRaw},
+    model::{
+        IndexName, IndexPublisher, InterchangeProjectInfoRaw, InterchangeProjectMetadataRaw,
+        InterchangeProjectUsage,
+    },
     project::{memory::InMemoryProject, utils::Identifier},
-    resolve::memory::{AcceptAll, MemoryResolver},
+    resolve::{
+        ResolutionInfo,
+        memory::{AcceptAll, MemoryResolver},
+    },
 };
 
 const IRI: &str = "urn:kpar:listed";
@@ -51,8 +57,8 @@ fn resolver(candidates: Vec<InMemoryProject>) -> MemoryResolver<AcceptAll, InMem
     MemoryResolver::from_iter([(Identifier::from_iri_unchecked_str(IRI), candidates)])
 }
 
-fn iri() -> Iri<String> {
-    Iri::parse(IRI).unwrap().into()
+fn iri() -> ResolutionInfo {
+    ResolutionInfo::iri(Iri::parse(IRI).unwrap().into())
 }
 
 fn v(s: &str) -> Version {
@@ -63,12 +69,11 @@ fn v(s: &str) -> Version {
 fn lists_distinct_semver_versions_highest_first() {
     let resolver = resolver(vec![project("0.10.3"), project("1.2.3"), project("0.10.3")]);
 
-    let listing = do_versions(&iri(), &resolver).unwrap();
+    let listing = do_versions(iri(), &resolver).unwrap();
 
     assert_eq!(
         listing,
         VersionListing {
-            iri: IRI.to_owned(),
             versions: vec![v("1.2.3"), v("0.10.3")],
             ignored: vec![],
         }
@@ -79,7 +84,7 @@ fn lists_distinct_semver_versions_highest_first() {
 fn only_non_semver_versions_is_unreadable() {
     let resolver = resolver(vec![project("nightly"), project("latest")]);
 
-    let error = do_versions(&iri(), &resolver).unwrap_err();
+    let error = do_versions(iri(), &resolver).unwrap_err();
 
     assert_matches!(error, InfoError::NoReadableProject { usage: _, reasons } if reasons.len() == 2);
 }
@@ -88,7 +93,7 @@ fn only_non_semver_versions_is_unreadable() {
 fn candidates_without_a_version_are_skipped() {
     let resolver = resolver(vec![InMemoryProject::default(), project("1.0.0")]);
 
-    let listing = do_versions(&iri(), &resolver).unwrap();
+    let listing = do_versions(iri(), &resolver).unwrap();
 
     assert_eq!(listing.versions, vec![v("1.0.0")]);
     assert_eq!(listing.ignored, Vec::<String>::new());
@@ -100,7 +105,7 @@ fn nothing_usable_is_no_readable_project() {
     let resolver = resolver(vec![InMemoryProject::default()]);
 
     assert_matches!(
-        do_versions(&iri(), &resolver).unwrap_err(),
+        do_versions(iri(), &resolver).unwrap_err(),
         InfoError::NoReadableProject { usage: _, reasons }
             if reasons == ["a project was found that declares no version"]
     );
@@ -112,10 +117,32 @@ fn unknown_iri_is_not_found() {
     let other: Iri<String> = Iri::parse("urn:kpar:other").unwrap().into();
 
     assert_matches!(
-        do_versions(&other, &resolver).unwrap_err(),
+        do_versions(ResolutionInfo::iri(other), &resolver).unwrap_err(),
         InfoError::NotFound {
             usage: _,
             reason: _
         }
     );
+}
+
+#[test]
+fn index_usage_lists_the_versions_of_its_project() {
+    let publisher = IndexPublisher::parse("acme").unwrap();
+    let name = IndexName::parse("listed").unwrap();
+    let resolver = MemoryResolver::<AcceptAll, InMemoryProject>::from_iter([(
+        Identifier::from_index(&publisher, &name),
+        vec![project("1.0.0"), project("2.0.0")],
+    )]);
+    let resolve = ResolutionInfo::new(
+        InterchangeProjectUsage::Index {
+            publisher,
+            name,
+            version_constraint: VersionReq::parse("=1.0.0").unwrap(),
+        },
+        None,
+    );
+
+    let listing = do_versions(resolve, &resolver).unwrap();
+
+    assert_eq!(listing.versions, vec![v("2.0.0"), v("1.0.0")]);
 }
