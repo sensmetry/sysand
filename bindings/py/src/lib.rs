@@ -73,13 +73,15 @@ use sysand_core::{
         CURRENT_LOCK_VERSION, Lockfile, LockfileError, ParseError as LockParseError,
         Project as LockedProject, VersionError,
     },
+    manifest::MODEL_TOML_FILE,
     model::{
         IndexName, IndexPublisher, InterchangeProjectChecksumRaw, InterchangeProjectInfoRaw,
         InterchangeProjectMetadataRaw, InterchangeProjectUsage, InterchangeProjectUsageRaw,
-        InterchangeProjectValidationError, ProjectFieldError, ProjectName, ProjectPublisher,
-        UsageRef, parse_index_usage_spelling,
+        InterchangeProjectValidationError, PROJECT_JSON_FILE, ProjectFieldError, ProjectName,
+        ProjectPublisher, UsageRef, parse_index_usage_spelling,
     },
     project::{
+        ProjectDefinition,
         local_src::{LocalSrcError, LocalSrcProject},
         memory::InMemoryProject,
         utils::{Identifier, wrapfs},
@@ -1832,11 +1834,10 @@ use py_errors::{
 ///
 /// Every failure raises `ProjectError` (`wrote` stays `False`: nothing is
 /// written unless the edit succeeds), as for add and remove. A missing
-/// usage is *not* an error here: `found` is `False` and the Python side
-/// decides.
+/// usage is an error only with `must_exist`; otherwise `found` is `False`.
 #[pyfunction(name = "do_set_usage_constraint_py")]
 #[pyo3(
-    signature = (path, iri, publisher, name, version_constraint),
+    signature = (path, iri, publisher, name, version_constraint, must_exist),
 )]
 fn do_set_usage_constraint_py(
     path: String,
@@ -1844,6 +1845,7 @@ fn do_set_usage_constraint_py(
     publisher: Option<String>,
     name: Option<String>,
     version_constraint: String,
+    must_exist: bool,
 ) -> PyResult<(bool, bool, Option<String>, Option<String>)> {
     common_init();
 
@@ -1866,6 +1868,20 @@ fn do_set_usage_constraint_py(
         Ok(ConstraintChange::Replaced { old, new }) => Ok((true, true, old, Some(new))),
         Ok(ConstraintChange::Unchanged { constraint }) => {
             Ok((true, false, Some(constraint.clone()), Some(constraint)))
+        }
+        Ok(ConstraintChange::NotFound) if must_exist => {
+            let manifest = match ctx.current_definition() {
+                Some(ProjectDefinition::Toml(_)) => MODEL_TOML_FILE,
+                Some(ProjectDefinition::Json(_)) | None => PROJECT_JSON_FILE,
+            };
+            let usage = match &named {
+                NamedIndex::Iri(iri) => iri.as_str().to_owned(),
+                NamedIndex::PublisherName { publisher, name } => format!("{publisher}/{name}"),
+            };
+            Err(ProjectError::new_err(format!(
+                "usage `{usage}` is not declared in `{}`",
+                Utf8Path::new(&path).join(manifest)
+            )))
         }
         Ok(ConstraintChange::NotFound) => Ok((false, false, None, None)),
         Err(e) => Err(ProjectError::new_err(format_err(e))),

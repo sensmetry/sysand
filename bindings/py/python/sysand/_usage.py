@@ -7,7 +7,6 @@ import typing
 from pathlib import Path
 
 from . import _sysand_core as sysand_rs
-from ._errors import ProjectError
 from ._model import UsageConstraintChange
 
 
@@ -94,7 +93,7 @@ def set_usage_constraint(
             'set_usage_constraint() cannot clear a constraint; pass "*" to accept any version'
         )
     found, changed, old, new = sysand_rs.do_set_usage_constraint_py(
-        str(project_dir), iri, publisher, name, version_constraint
+        str(project_dir), iri, publisher, name, version_constraint, must_exist
     )
     change = UsageConstraintChange(
         found=found,
@@ -102,16 +101,6 @@ def set_usage_constraint(
         old_version_constraint=old,
         new_version_constraint=new,
     )
-    if must_exist and not found:
-        manifest = (
-            "model.toml"
-            if (Path(project_dir) / "model.toml").is_file()
-            else ".project.json"
-        )
-        raise ProjectError(
-            f"usage `{iri if iri is not None else f'{publisher}/{name}'}` is not declared in `{Path(project_dir) / manifest}`",
-            wrote=False,
-        )
     return change
 
 

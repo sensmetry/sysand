@@ -15,14 +15,19 @@ def include(
     compute_checksum: bool = False,
     index_symbols: bool = True,
 ) -> None:
-    """Include a source file in the ``.meta.json`` of the project in
-    ``project_dir``.
+    """Include a source file in the project in ``project_dir``.
 
-    Including a file that is already included updates its metadata, which is
-    not updated automatically when the file changes.
-
+    A json project records the file in its ``.meta.json``, with its
+    top-level symbols (with ``index_symbols``) and its checksum (with
+    ``compute_checksum``). Including a file that is already included updates
+    that metadata, which is not updated automatically when the file changes.
     The file's language is chosen by its extension, so with ``index_symbols``
     a file that is neither ``.sysml`` nor ``.kerml`` is refused.
+
+    A ``model.toml`` project appends the path to its ``sources``. Its symbols
+    and checksums are computed when the KPAR is built, so
+    ``compute_checksum=True`` and ``index_symbols=False`` are refused for it.
+    A Syside-metamodel project lists no ``sources`` and is refused.
 
     Args:
         project_dir: The project directory, the one holding its manifest. A

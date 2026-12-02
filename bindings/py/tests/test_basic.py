@@ -465,7 +465,8 @@ def test_set_usage_constraint_not_found(tmp_path: Path) -> None:
         )
     assert excinfo.value.wrote is False
     assert isinstance(excinfo.value, RuntimeError)
-    assert "usage `acme/absent` is not declared" in str(excinfo.value)
+    assert "usage `acme/absent` is not declared in" in str(excinfo.value)
+    assert str(excinfo.value).endswith(".project.json`")
 
     change = sysand.set_usage_constraint(
         project_dir=tmp_path,

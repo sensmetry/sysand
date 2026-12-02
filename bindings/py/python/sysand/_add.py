@@ -80,17 +80,18 @@ def add(
 
     Then, if ``lock``, the project's dependencies are locked into
     ``sysand-lock.toml`` and, if ``sync`` too, installed into its
-    environment. If either fails, ``.project.json`` is restored.
+    environment. If either fails, the manifest is restored.
     ``resolution`` defaults to :class:`Resolution` ``()`` (the CLI's
     semantics); ``auth`` defaults to :meth:`AuthPolicy.none`.
 
     Args:
-        project_dir: The project directory, the one holding ``.project.json``.
+        project_dir: The project directory, the one holding its manifest
+            (``model.toml`` or ``.project.json``).
         iri: The dependency's IRI.
         publisher: The dependency's publisher, given together with ``name``.
         name: The dependency's name, given together with ``publisher``.
         version_constraint: A semver requirement such as ``">=1.0.0"``.
-        lock: Lock after editing ``.project.json``; when ``False``, only
+        lock: Lock after editing the manifest; when ``False``, only
             edit it, and do not sync either.
         sync: Install the locked projects into the environment.
         prune: When syncing, remove projects the lockfile no longer lists.
@@ -98,7 +99,7 @@ def add(
         auth: How to authenticate to indexes.
 
     Returns:
-        ``True`` when ``.project.json`` changed: the usage was added, or the
+        ``True`` when the manifest changed: the usage was added, or the
         version constraint of the existing usage was replaced by
         ``version_constraint``, as ``cargo add`` does. ``False`` when the
         usage was already declared with that constraint.
