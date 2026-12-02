@@ -466,16 +466,7 @@ pub fn get_project_version<R: ResolveRead>(
                     log::debug!("skipping candidate project with missing info");
                     continue;
                 };
-                let candidate_version = match Version::parse(&definition.version()) {
-                    Ok(v) => v,
-                    Err(e) => {
-                        log::warn!(
-                            "skipping candidate project with invalid SemVer version {}: {e}",
-                            definition.version()
-                        );
-                        continue;
-                    }
-                };
+                let candidate_version = definition.semantic_version();
                 if let Some(vc) = &version_constraint
                     && !vc.matches(&candidate_version)
                 {

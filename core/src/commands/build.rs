@@ -261,34 +261,12 @@ pub fn default_kpar_path_of(
 ///
 /// The publisher and name are normalized, and `_` occurs in no normalized
 /// publisher or name and no semantic version, so distinct projects get
-/// distinct names. A part that is invalid, which the build refuses, has
-/// every character other than an alphanumeric, `-` or `.` replaced by `-`,
-/// so the name still is a single file name.
+/// distinct names.
 fn kpar_file_name_of(definition: &ProjectDefinition) -> String {
-    let sanitized = |raw: &str| -> String {
-        raw.chars()
-            .map(|c| {
-                if c.is_alphanumeric() || c == '-' || c == '.' {
-                    c
-                } else {
-                    '-'
-                }
-            })
-            .collect()
-    };
-    let name = ProjectName::parse(definition.name().to_owned())
-        .map_or_else(|(raw, _)| sanitized(&raw), ProjectName::into_normalized);
-    let version = definition.version();
-    let version = semver::Version::parse(&version)
-        .map_or_else(|_| sanitized(&version), |version| version.to_string());
-    match definition.publisher() {
-        Some(publisher) => {
-            let publisher = ProjectPublisher::parse(publisher.to_owned()).map_or_else(
-                |(raw, _)| sanitized(&raw),
-                ProjectPublisher::into_normalized,
-            );
-            format!("{publisher}_{name}_{version}.kpar")
-        }
+    let name = definition.validated_name().into_normalized();
+    let version = definition.semantic_version();
+    match definition.validated_publisher() {
+        Some(publisher) => format!("{}_{name}_{version}.kpar", publisher.into_normalized()),
         None => format!("{name}_{version}.kpar"),
     }
 }

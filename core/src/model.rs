@@ -2689,6 +2689,25 @@ index_field!(
     IdentifierKind::Name
 );
 
+/// A project's publisher as an index spells it, when it is an index
+/// spelling.
+impl TryFrom<&ProjectPublisher> for IndexPublisher {
+    type Error = IdentifierError;
+
+    fn try_from(value: &ProjectPublisher) -> Result<Self, Self::Error> {
+        Self::parse(value.as_str())
+    }
+}
+
+/// A project's name as an index spells it, when it is an index spelling.
+impl TryFrom<&ProjectName> for IndexName {
+    type Error = IdentifierError;
+
+    fn try_from(value: &ProjectName) -> Result<Self, Self::Error> {
+        Self::parse(value.as_str())
+    }
+}
+
 impl From<IndexPublisher> for ProjectPublisher {
     fn from(value: IndexPublisher) -> Self {
         Self {

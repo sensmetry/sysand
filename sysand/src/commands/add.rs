@@ -628,12 +628,12 @@ fn settle_from_lock(
         // `identifier`.
         let locked_publisher = locked
             .publisher
-            .clone()
+            .as_ref()
             .expect("BUG: the respelled usage locked to a project with no publisher");
         (
-            IndexPublisher::parse(locked_publisher)
+            IndexPublisher::try_from(locked_publisher)
                 .expect("BUG: the respelled usage locked to a publisher it cannot spell"),
-            IndexName::parse(locked.name.clone())
+            IndexName::try_from(&locked.name)
                 .expect("BUG: the respelled usage locked to a name it cannot spell"),
         )
     } else {

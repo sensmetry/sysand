@@ -93,11 +93,10 @@ pub fn usage_of_validated(
         problem,
     };
     let publisher = |publisher: &ProjectPublisher| {
-        IndexPublisher::parse(publisher.as_str())
-            .map_err(|e| invalid(format!("`{}`: {e}", e.value)))
+        IndexPublisher::try_from(publisher).map_err(|e| invalid(format!("`{}`: {e}", e.value)))
     };
     let name = |name: &ProjectName| {
-        IndexName::parse(name.as_str()).map_err(|e| invalid(format!("`{}`: {e}", e.value)))
+        IndexName::try_from(name).map_err(|e| invalid(format!("`{}`: {e}", e.value)))
     };
 
     match validated {

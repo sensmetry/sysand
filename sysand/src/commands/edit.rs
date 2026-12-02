@@ -360,11 +360,11 @@ fn edit_meta(edits: &EditArgs, meta: &mut Map<String, Json>) {
 
 fn edit_toml(document: &mut DocumentMut, edits: &EditArgs) -> Result<()> {
     if let Some(name) = &edits.name {
-        IndexName::parse(name.as_str()).map_err(|e| anyhow::anyhow!("`{}`: {e}", e.value))?;
+        let name = IndexName::try_from(name).map_err(|e| anyhow::anyhow!("`{}`: {e}", e.value))?;
         edit::set_project_key(document, ProjectKey::Name, name.as_str().into())?;
     }
     if let Some(publisher) = &edits.publisher {
-        IndexPublisher::parse(publisher.as_str())
+        let publisher = IndexPublisher::try_from(publisher)
             .map_err(|e| anyhow::anyhow!("`{}`: {e}", e.value))?;
         edit::set_project_key(document, ProjectKey::Publisher, publisher.as_str().into())?;
     }

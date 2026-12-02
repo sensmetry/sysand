@@ -30,7 +30,7 @@ use crate::{
     project::utils::is_urn_sysand,
 };
 #[cfg(feature = "filesystem")]
-use semver::{Version, VersionReq};
+use semver::VersionReq;
 
 /// Selects which dependency sources a sources enumeration should yield. Whether
 /// the project's own sources are listed is controlled separately.
@@ -325,16 +325,10 @@ pub fn do_sources_env(
             let Some(candidate) = candidates.next() else {
                 break None;
             };
-            // Projects with non-semver versions cannot match the constraint
-            if let Some(definition) = candidate.get_project()? {
-                match Version::parse(&definition.version()) {
-                    Ok(v) if vr.matches(&v) => break Some((candidate, Some(definition))),
-                    Ok(_) => {}
-                    Err(e) => log::debug!(
-                        "ignoring env project `{}` because it has invalid semver version:\n{e}",
-                        definition.name()
-                    ),
-                }
+            if let Some(definition) = candidate.get_project()?
+                && vr.matches(&definition.semantic_version())
+            {
+                break Some((candidate, Some(definition)));
             }
         },
     };

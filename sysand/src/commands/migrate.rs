@@ -309,7 +309,7 @@ fn finish_identity(
 
     // `model.toml` requires a publisher, and the target's own is the only
     // source for it.
-    let Some(publisher) = definition.publisher() else {
+    let Some(publisher) = definition.validated_publisher() else {
         return Err(format!(
             "usage target `{target}` declares no `publisher`, which `model.toml` requires;\n\
              {SP:>8} add one to the target before migrating this project",
@@ -317,9 +317,9 @@ fn finish_identity(
         ));
     };
     Ok((
-        IndexPublisher::parse(publisher.to_owned())
+        IndexPublisher::try_from(&publisher)
             .map_err(|e| format!("usage target `{target}`: {e}"))?,
-        IndexName::parse(definition.name().to_owned())
+        IndexName::try_from(&definition.validated_name())
             .map_err(|e| format!("usage target `{target}`: {e}"))?,
         is_kpar,
     ))
@@ -378,14 +378,15 @@ fn resolve_remote_target<Policy: HTTPAuthentication>(
         .get_project()
         .map_err(|e| format!("cannot read the target of `{resource}`: {e}"))?
         .ok_or_else(|| format!("`{resource}` resolves to nothing that declares a project"))?;
-    let Some(publisher) = definition.publisher().map(ToOwned::to_owned) else {
+    let Some(publisher) = definition.validated_publisher() else {
         return Err(format!(
             "usage target `{resource}` declares no `publisher`, which `model.toml` requires"
         ));
     };
-    let publisher = IndexPublisher::parse(publisher).map_err(|e| format!("`{resource}`: {e}"))?;
-    let name =
-        IndexName::parse(definition.name().to_owned()).map_err(|e| format!("`{resource}`: {e}"))?;
+    let publisher =
+        IndexPublisher::try_from(&publisher).map_err(|e| format!("`{resource}`: {e}"))?;
+    let name = IndexName::try_from(&definition.validated_name())
+        .map_err(|e| format!("`{resource}`: {e}"))?;
 
     if matches!(target, Target::Index(_)) {
         return Ok(Usage::Index {
