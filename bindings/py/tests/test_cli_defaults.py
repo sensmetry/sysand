@@ -50,7 +50,7 @@ def test_info_and_versions_default_to_the_configured_indexes(
     inside.mkdir()
     monkeypatch.chdir(inside)
 
-    info, _meta = sysand.info(iri=IRI)
+    info = sysand.info(iri=IRI)["kpar_info"]
     assert info["version"] == "1.1.0"
     assert sysand.versions(iri=IRI)["versions"] == ["1.1.0", "1.0.0"]
 
@@ -70,7 +70,7 @@ def test_info_and_versions_apply_configured_overrides(
     )
     monkeypatch.chdir(root)
 
-    info, _meta = sysand.info(iri="urn:kpar:over", resolution=NO_INDEX)
+    info = sysand.info(iri="urn:kpar:over", resolution=NO_INDEX)["kpar_info"]
     assert info["name"] == "over"
     assert sysand.versions(iri="urn:kpar:over", resolution=NO_INDEX)["versions"] == [
         "1.0.0"
@@ -94,7 +94,7 @@ def test_info_reads_the_project_environment(
     )
 
     monkeypatch.chdir(root)
-    info, _meta = sysand.info(iri="urn:kpar:installed", resolution=NO_INDEX)
+    info = sysand.info(iri="urn:kpar:installed", resolution=NO_INDEX)["kpar_info"]
     assert info["name"] == "installed"
 
     # Outside the project its environment is not consulted.

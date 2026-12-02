@@ -8,25 +8,31 @@ from pathlib import Path
 
 from . import _sysand_core as sysand_rs
 from ._auth import AuthPolicy, Resolution
-from ._model import InterchangeProjectInfo, InterchangeProjectMetadata
+from ._model import ProjectManifest
 
 
 def info_path(
     *,
     project_dir: str | Path = ".",
-) -> tuple[InterchangeProjectInfo, InterchangeProjectMetadata]:
-    """Read the ``.project.json`` and ``.meta.json`` of the project in
-    ``project_dir``.
+) -> ProjectManifest:
+    """Read the manifest of the project in ``project_dir``.
 
     Args:
-        project_dir: The project directory, the one holding ``.project.json``
-            and ``.meta.json``. Defaults to the current directory. It is not
-            searched upwards; see :func:`root` for that.
+        project_dir: The project directory, the one holding its manifest.
+            Defaults to the current directory. It is not searched upwards;
+            see :func:`root` for that.
 
     Returns:
-        The project's information and metadata.
+        The project's manifest. For a json project, ``kpar_info`` and
+        ``kpar_meta`` are populated.
+
+    Raises:
+        NotImplementedError: the project is a ``model.toml`` project, which
+            is not supported yet.
+        RuntimeError: the project is missing or malformed.
     """
-    return sysand_rs.do_info_py_path(str(project_dir))  # type: ignore
+    kpar_info, kpar_meta = sysand_rs.do_info_py_path(str(project_dir))
+    return ProjectManifest(kpar_info=kpar_info, kpar_meta=kpar_meta)
 
 
 @typing.overload
@@ -36,7 +42,7 @@ def info(
     iri: str,
     resolution: Resolution | None = None,
     auth: AuthPolicy | None = None,
-) -> tuple[InterchangeProjectInfo, InterchangeProjectMetadata]: ...
+) -> ProjectManifest: ...
 
 
 @typing.overload
@@ -47,7 +53,7 @@ def info(
     name: str,
     resolution: Resolution | None = None,
     auth: AuthPolicy | None = None,
-) -> tuple[InterchangeProjectInfo, InterchangeProjectMetadata]: ...
+) -> ProjectManifest: ...
 
 
 def info(
@@ -58,9 +64,8 @@ def info(
     name: str | None = None,
     resolution: Resolution | None = None,
     auth: AuthPolicy | None = None,
-) -> tuple[InterchangeProjectInfo, InterchangeProjectMetadata]:
-    """Fetch the ``.project.json`` and ``.meta.json`` of the highest version
-    of a project.
+) -> ProjectManifest:
+    """Fetch the manifest of the highest version of a project.
 
     The project is named one of two ways, and exactly one of them must be
     given:
@@ -91,9 +96,12 @@ def info(
         auth: How to authenticate to indexes.
 
     Returns:
-        The highest version's information and metadata.
+        The highest version's manifest. For a json project, ``kpar_info``
+        and ``kpar_meta`` are populated.
 
     Raises:
+        NotImplementedError: the project is a ``model.toml`` project, which
+            is not supported yet.
         TypeError: neither form was given, both were, or only one of
             ``publisher`` and ``name`` was.
         ValueError: ``iri`` is not an IRI, or ``publisher`` or ``name`` is not
@@ -105,7 +113,7 @@ def info(
     """
     if resolution is None:
         resolution = Resolution()
-    return sysand_rs.do_info_py(  # type: ignore
+    kpar_info, kpar_meta = sysand_rs.do_info_py(
         str(path),
         iri,
         publisher,
@@ -113,6 +121,7 @@ def info(
         resolution._spec(),
         auth._spec() if auth is not None else None,
     )
+    return ProjectManifest(kpar_info=kpar_info, kpar_meta=kpar_meta)
 
 
 __all__ = [

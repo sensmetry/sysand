@@ -92,7 +92,9 @@ def test_info_through_resolution(tmp_path: Path, mock_index: MockIndex) -> None:
     mock_index.publish(IRI, "1.0.0")
     mock_index.publish(IRI, "1.1.0")
 
-    info, _meta = sysand.info(path=tmp_path, iri=IRI, resolution=resolution(mock_index))
+    info = sysand.info(path=tmp_path, iri=IRI, resolution=resolution(mock_index))[
+        "kpar_info"
+    ]
     assert info["name"] == "auth_probe"
     assert info["version"] == "1.1.0"
 
@@ -101,12 +103,12 @@ def test_info_by_publisher_and_name(tmp_path: Path, mock_index: MockIndex) -> No
     mock_index.publish(LIBRARY, "1.0.0")
     mock_index.publish(LIBRARY, "1.1.0")
 
-    info, _meta = sysand.info(
+    info = sysand.info(
         path=tmp_path,
         publisher="Mock",
         name="Library",
         resolution=resolution(mock_index),
-    )
+    )["kpar_info"]
     assert info["name"] == "library"
     assert info["version"] == "1.1.0"
 
@@ -174,12 +176,12 @@ def test_info_auth_matrix(
             ),
         )
 
-    info, _meta = sysand.info(
+    info = sysand.info(
         path=tmp_path,
         iri=IRI,
         resolution=res,
         auth=sysand.AuthPolicy.bearer(url_glob=glob, token="s3cret"),
-    )
+    )["kpar_info"]
     assert info["version"] == "1.0.0"
     # An unauthenticated first attempt followed by the bearer retry.
     assert "/sysand-index-config.json" in mock_index.requests()
@@ -192,7 +194,9 @@ def test_info_auth_matrix(
         sysand.AuthPolicy.from_env(keyring=False),
         sysand.AuthPolicy.from_env(),
     ):
-        info, _meta = sysand.info(path=tmp_path, iri=IRI, resolution=res, auth=policy)
+        info = sysand.info(path=tmp_path, iri=IRI, resolution=res, auth=policy)[
+            "kpar_info"
+        ]
         assert info["version"] == "1.0.0"
 
     # A wrong env token: the error names the variable, never the token.

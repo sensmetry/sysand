@@ -667,7 +667,7 @@ def test_usages_read_back_by_how_they_are_found(tmp_path: Path) -> None:
         lock=False,
     )
 
-    info, _ = sysand.info_path(project_dir=tmp_path)
+    info = sysand.info_path(project_dir=tmp_path)["kpar_info"]
 
     assert info["usage"] == [
         {"publisher": "acme-labs", "name": "by.index", "version_constraint": "*"},
@@ -704,7 +704,7 @@ def test_remove_by_publisher_and_name_removes_a_directory_usage(
     removed = sysand.remove(project_dir=root, publisher="acme-labs", name="my.project")
 
     assert len(removed) == 1
-    info, _ = sysand.info_path(project_dir=root)
+    info = sysand.info_path(project_dir=root)["kpar_info"]
     assert info["usage"] == []
 
 
@@ -724,7 +724,7 @@ def test_remove_by_publisher_and_name_needs_no_index_usage_spelling(
     removed = sysand.remove(project_dir=root, publisher="ab", name="my.project")
 
     assert len(removed) == 1
-    info, _ = sysand.info_path(project_dir=root)
+    info = sysand.info_path(project_dir=root)["kpar_info"]
     assert info["usage"] == []
 
 
@@ -782,7 +782,7 @@ def test_add_refuses_a_project_already_declared_as_another_kind(
     assert "already declared as a directory usage" in message
     assert "remove it before adding it as an index usage" in message
 
-    info, _ = sysand.info_path(project_dir=root)
+    info = sysand.info_path(project_dir=root)["kpar_info"]
     assert len(info["usage"]) == 1
 
 
@@ -799,7 +799,7 @@ def test_publisher_and_name_are_kept_as_spelled(tmp_path: Path) -> None:
         lock=False,
     )
     assert '"publisher": "Acme Labs"' in manifest.read_text()
-    info, _ = sysand.info_path(project_dir=tmp_path)
+    info = sysand.info_path(project_dir=tmp_path)["kpar_info"]
     assert info["usage"] == [
         {"publisher": "Acme Labs", "name": "My.Project", "version_constraint": "*"}
     ]
@@ -1261,10 +1261,11 @@ def test_basic_info(tmp_path: Path, caplog: pytest.LogCaptureFixture) -> None:
     with tempfile.TemporaryDirectory() as tmpdirname:
         write_json_project(Path(tmpdirname), "acme", "test-basic-info", "1.2.3")
 
-        info_meta = sysand.info_path(project_dir=tmpdirname)
-        assert info_meta is not None
-
-        info, meta = info_meta
+        manifest = sysand.info_path(project_dir=tmpdirname)
+        assert set(manifest) == set(sysand.ProjectManifest.__annotations__)
+        info = manifest["kpar_info"]
+        meta = manifest["kpar_meta"]
+        assert meta is not None
 
         assert info == {
             "name": "test-basic-info",
@@ -1281,8 +1282,8 @@ def test_basic_info(tmp_path: Path, caplog: pytest.LogCaptureFixture) -> None:
 
         file_uri = Path(tmpdirname).resolve().as_uri()
 
-        info_meta2 = sysand.info(path=tmp_path, iri=file_uri, resolution=NO_INDEX)
-        assert info_meta2 == info_meta
+        resolved = sysand.info(path=tmp_path, iri=file_uri, resolution=NO_INDEX)
+        assert resolved == manifest
 
 
 def test_info_refuses_a_model_toml_project(tmp_path: Path) -> None:
@@ -1295,8 +1296,10 @@ def test_info_refuses_a_model_toml_project(tmp_path: Path) -> None:
         kind=sysand.ProjectKind.MODEL_TOML,
     )
 
-    with pytest.raises(RuntimeError, match="is a `model.toml` project"):
+    with pytest.raises(NotImplementedError, match="is a `model.toml` project"):
         sysand.info_path(project_dir=tmp_path)
+    with pytest.raises(NotImplementedError, match="is a `model.toml` project"):
+        sysand.info(path=tmp_path, iri=tmp_path.resolve().as_uri(), resolution=NO_INDEX)
 
 
 def test_http_info(
@@ -1313,9 +1316,11 @@ def test_http_info(
         {"index": {}, "created": "2000-01-01T00:00:00.123456789Z"}
     )
 
-    info, meta = sysand.info(
+    manifest = sysand.info(
         path=tmp_path, iri=httpserver.url_for(""), resolution=NO_INDEX
     )
+    info = manifest["kpar_info"]
+    meta = manifest["kpar_meta"]
 
     assert info == {
         "name": "test_http_info",
@@ -1348,11 +1353,13 @@ def test_index_info(
     # the discovery root).
     mock_index.publish("urn:kpar:test_index_info", "1.2.3")
 
-    info, meta = sysand.info(
+    manifest = sysand.info(
         path=tmp_path,
         iri="urn:kpar:test_index_info",
         resolution=sysand.Resolution(default_index=[mock_index.url], use_config=False),
     )
+    info = manifest["kpar_info"]
+    meta = manifest["kpar_meta"]
 
     assert info["name"] == "test_index_info"
     assert info["version"] == "1.2.3"

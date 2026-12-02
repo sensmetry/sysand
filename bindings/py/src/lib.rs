@@ -7,8 +7,8 @@ use camino::{Utf8Path, Utf8PathBuf};
 use fluent_uri::Iri;
 use pyo3::{
     exceptions::{
-        PyFileExistsError, PyFileNotFoundError, PyIOError, PyRuntimeError, PyTypeError,
-        PyValueError,
+        PyFileExistsError, PyFileNotFoundError, PyIOError, PyNotImplementedError, PyRuntimeError,
+        PyTypeError, PyValueError,
     },
     prelude::*,
     types::PyDict,
@@ -348,7 +348,7 @@ fn do_info_py_path(
     match do_info_project(project) {
         Ok(definition) => definition
             .into_json_documents()
-            .map_err(|e| PyRuntimeError::new_err(format_err(e))),
+            .map_err(|e| PyNotImplementedError::new_err(format_err(e))),
         Err(e @ (InfoProjectError::MissingProject | InfoProjectError::InvalidProject(..))) => {
             Err(PyRuntimeError::new_err(format_err(e)))
         }
@@ -676,7 +676,7 @@ fn do_info_py(
             .map_err(|e| info_error_to_pyerr(e, &auth, &auth_policy))?
             .0
             .into_json_documents()
-            .map_err(|e| PyRuntimeError::new_err(format_err(e)))
+            .map_err(|e| PyNotImplementedError::new_err(format_err(e)))
     })
 }
 

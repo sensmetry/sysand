@@ -315,6 +315,20 @@ __all__ = [
 ]
 
 
+class ProjectManifest(typing.TypedDict):
+    """Result of :func:`sysand.info` and :func:`sysand.info_path`: a
+    project's manifest, in the fields for the kind of project it is.
+
+    For a json project, ``kpar_info`` and ``kpar_meta`` hold its
+    ``.project.json`` and ``.meta.json``. ``model.toml`` projects are not
+    supported yet: the call raises :class:`NotImplementedError` for them."""
+
+    kpar_info: InterchangeProjectInfo | None
+    """The ``.project.json`` of a json project."""
+    kpar_meta: InterchangeProjectMetadata | None
+    """The ``.meta.json`` of a json project."""
+
+
 class _ProvidedProjectManifest(typing.TypedDict):
     info: InterchangeProjectInfo
     meta: InterchangeProjectMetadata
