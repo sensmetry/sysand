@@ -104,7 +104,7 @@ pub struct TypedUsageMismatchError {
     pub usage_publisher: String,
     pub usage_name: String,
     pub declared_by: DeclaredBy,
-    pub version: String,
+    pub version: semver::Version,
     pub publisher: Option<String>,
     pub name: String,
     /// The usage is an index usage, and the entry the index serves for it
@@ -325,7 +325,7 @@ fn lock_projects<
         lock.projects.push(Project {
             name: definition.validated_name(),
             publisher: definition.validated_publisher(),
-            version: definition.version(),
+            version: definition.semantic_version(),
             exports,
             identifiers: identifiers.unwrap_or_default(),
             sources,
@@ -467,7 +467,7 @@ fn lock_extend<
                 project_label: identifier.to_string(),
                 field: IncompleteField::Info,
             })?;
-        let version = definition.version();
+        let version = definition.semantic_version();
         let ValidatedDependencies {
             name: typed_name,
             publisher: typed_publisher,
@@ -663,7 +663,7 @@ impl TypedSpelling {
 /// are checked as any other.
 fn check_typed_usages(
     typed_usages: Vec<(TypedSpelling, DeclaredBy)>,
-    solved: &HashMap<Identifier, (Option<ProjectPublisher>, ProjectName, String)>,
+    solved: &HashMap<Identifier, (Option<ProjectPublisher>, ProjectName, semver::Version)>,
     respelled: Option<&Identifier>,
 ) -> Result<(), Box<TypedUsageMismatchError>> {
     for (usage, declared_by) in typed_usages {

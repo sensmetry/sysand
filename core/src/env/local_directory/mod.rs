@@ -10,6 +10,7 @@ use std::{
 
 use camino::{Utf8Path, Utf8PathBuf};
 use fluent_uri::Iri;
+use semver::Version;
 use thiserror::Error;
 use typed_path::Utf8UnixPathBuf;
 
@@ -302,7 +303,7 @@ impl LocalDirectoryEnvironment {
     fn not_installed(identifier: &str, project: &EnvProject) -> Option<LocalWriteError> {
         (project.editable || project.workspace).then(|| LocalWriteError::RemoveNotInstalled {
             identifier: identifier.into(),
-            version: project.version.as_str().into(),
+            version: project.version.to_string().into(),
             kind: if project.workspace {
                 "a workspace"
             } else {
@@ -410,7 +411,7 @@ impl ReadEnvironment for LocalDirectoryEnvironment {
         }))
     }
 
-    type VersionIter = Vec<Result<String, LocalReadError>>;
+    type VersionIter = Vec<Result<Version, LocalReadError>>;
 
     fn versions<S: AsRef<str>>(&self, uri: S) -> Result<Self::VersionIter, Self::ReadError> {
         let identifier = uri.as_ref();
@@ -423,12 +424,12 @@ impl ReadEnvironment for LocalDirectoryEnvironment {
 
     type InterchangeProjectRead = LocalSrcProject;
 
-    fn get_project<S: AsRef<str>, T: AsRef<str>>(
+    fn get_project<S: AsRef<str>>(
         &self,
         uri: S,
-        version: T,
+        version: &Version,
     ) -> Result<Self::InterchangeProjectRead, Self::ReadError> {
-        if let Some(project) = self.metadata.find_project_version(&uri, &version) {
+        if let Some(project) = self.metadata.find_project_version(&uri, version) {
             self.get_project_storage(project)
         } else {
             Err(LocalReadError::ProjectNotFound(uri.as_ref().into()))
@@ -536,10 +537,10 @@ impl WriteEnvironment for LocalDirectoryEnvironment {
     // TODO: support multiple identifiers. This will allow aliases and identifying
     // projects by their publisher/name, even if they were retrieved under a
     // different identifier.
-    fn put_project<S: AsRef<str>, T: AsRef<str>, F, CE>(
+    fn put_project<S: AsRef<str>, F, CE>(
         &mut self,
         uri: S,
-        version: T,
+        version: &Version,
         checksum: Option<ProjectChecksum>,
         write_project: F,
     ) -> Result<Self::InterchangeProjectMut, PutProjectError<Self::WriteError, CE>>
@@ -547,7 +548,6 @@ impl WriteEnvironment for LocalDirectoryEnvironment {
         F: FnOnce(&mut Self::InterchangeProjectMut) -> Result<(), CE>,
     {
         let identifier = uri.as_ref();
-        let version = version.as_ref();
         self.note_unlocked_write("put_project");
 
         let project_temp = camino_tempfile::tempdir()
@@ -561,7 +561,7 @@ impl WriteEnvironment for LocalDirectoryEnvironment {
                 return Err(PutProjectError::Write(
                     LocalWriteError::OverwriteNotInstalled {
                         identifier: identifier.into(),
-                        version: version.into(),
+                        version: version.to_string().into(),
                         kind: if existing.workspace {
                             "a workspace"
                         } else {
@@ -587,7 +587,7 @@ impl WriteEnvironment for LocalDirectoryEnvironment {
 
             existing.publisher = definition.validated_publisher();
             existing.name = definition.validated_name();
-            existing.version = definition.version();
+            existing.version = definition.semantic_version();
             existing.usages = definition
                 .usage_identifiers()
                 .into_iter()
@@ -601,7 +601,7 @@ impl WriteEnvironment for LocalDirectoryEnvironment {
             // TODO: take iri as arg
             let iri = Iri::parse(identifier)
                 .map_err(|e| PutProjectError::IriParse(identifier.to_owned(), e))?;
-            let path = self.compute_project_path(iri, version);
+            let path = self.compute_project_path(iri, version.to_string());
             let absolute_project_path = self.root_path().join(path.as_str());
 
             // Tolerate missing `lib/`
@@ -629,13 +629,12 @@ impl WriteEnvironment for LocalDirectoryEnvironment {
         Ok(tentative_project)
     }
 
-    fn del_project_version<S: AsRef<str>, T: AsRef<str>>(
+    fn del_project_version<S: AsRef<str>>(
         &mut self,
         uri: S,
-        version: T,
+        version: &Version,
     ) -> Result<(), Self::WriteError> {
         let identifier = uri.as_ref();
-        let version = version.as_ref();
         self.note_unlocked_write("del_project_version");
         if let Some((idx, project)) = self.metadata.find_project_version_idx(identifier, version) {
             if let Some(error) = Self::not_installed(identifier, project) {
@@ -660,14 +659,14 @@ impl WriteEnvironment for LocalDirectoryEnvironment {
         Ok(())
     }
 
-    fn is_installed<S: AsRef<str>, T: AsRef<str>>(
+    fn is_installed<S: AsRef<str>>(
         &self,
         uri: S,
-        version: T,
+        version: &Version,
     ) -> Result<bool, Self::WriteError> {
         Ok(self
             .metadata
-            .find_project_version_idx(uri.as_ref(), version.as_ref())
+            .find_project_version_idx(uri.as_ref(), version)
             .is_some_and(|(_, project)| Self::holds_copy(project)))
     }
 
@@ -712,10 +711,10 @@ impl WriteEnvironment for LocalDirectoryEnvironment {
         Ok(())
     }
 
-    fn has_version_verified<S: AsRef<str>, V: AsRef<str>>(
+    fn has_version_verified<S: AsRef<str>>(
         &self,
         uri: S,
-        version: V,
+        version: &Version,
         checksum: &ProjectChecksum,
     ) -> Result<ProjectChecksumResult, Self::ReadError> {
         if let Some(p) = self.metadata.find_project_version(uri, version) {

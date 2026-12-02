@@ -150,7 +150,7 @@ version = \"0.2\"
             )?;
             let checksum = source_project.checksum_canonical_variant()?;
 
-            env.put_project(uri, version_str, Some(checksum), |p| {
+            env.put_project(uri, &version_str.parse().unwrap(), Some(checksum), |p| {
                 clone_project(&source_project, p, true).map(|_| ())
             })?;
         }
@@ -165,18 +165,23 @@ version = \"0.2\"
         let mut env = make_two_version_env(&cwd, uri)?;
 
         // Both versions are present
-        let mut versions: Vec<String> = env.versions(uri)?.into_iter().collect::<Result<_, _>>()?;
+        let mut versions: Vec<semver::Version> =
+            env.versions(uri)?.into_iter().collect::<Result<_, _>>()?;
         versions.sort();
-        assert_eq!(versions, vec!["1.0.0", "2.0.0"]);
+        assert_eq!(
+            versions,
+            vec![semver::Version::new(1, 0, 0), semver::Version::new(2, 0, 0)]
+        );
 
-        env.del_project_version(uri, "1.0.0")?;
+        env.del_project_version(uri, &"1.0.0".parse().unwrap())?;
 
         // Only 2.0.0 remains in metadata
-        let versions: Vec<String> = env.versions(uri)?.into_iter().collect::<Result<_, _>>()?;
-        assert_eq!(versions, vec!["2.0.0"]);
+        let versions: Vec<semver::Version> =
+            env.versions(uri)?.into_iter().collect::<Result<_, _>>()?;
+        assert_eq!(versions, vec![semver::Version::new(2, 0, 0)]);
 
-        env.get_project(uri, "1.0.0").unwrap_err();
-        env.get_project(uri, "2.0.0").unwrap();
+        env.get_project(uri, &"1.0.0".parse().unwrap()).unwrap_err();
+        env.get_project(uri, &"2.0.0".parse().unwrap()).unwrap();
 
         // URI still listed
         let uris: Vec<String> = env.uris()?.into_iter().collect::<Result<_, _>>()?;
@@ -192,8 +197,9 @@ version = \"0.2\"
 
         // Persisted to disk: re-reading gives same result
         let env2 = LocalDirectoryEnvironment::read(cwd.path().join(".sysand"))?;
-        let versions: Vec<String> = env2.versions(uri)?.into_iter().collect::<Result<_, _>>()?;
-        assert_eq!(versions, vec!["2.0.0"]);
+        let versions: Vec<semver::Version> =
+            env2.versions(uri)?.into_iter().collect::<Result<_, _>>()?;
+        assert_eq!(versions, vec![semver::Version::new(2, 0, 0)]);
 
         Ok(())
     }
@@ -242,7 +248,7 @@ version = \"0.2\"
                 true,
             )?;
             let checksum = other_project.checksum_canonical_variant()?;
-            env.put_project(other_uri, "1.0.0", Some(checksum), |p| {
+            env.put_project(other_uri, &"1.0.0".parse().unwrap(), Some(checksum), |p| {
                 clone_project(&other_project, p, true).map(|_| ())
             })?;
         }
@@ -250,8 +256,9 @@ version = \"0.2\"
         env.del_uri(uri)?;
 
         // No versions for the deleted URI
-        let versions: Vec<String> = env.versions(uri)?.into_iter().collect::<Result<_, _>>()?;
-        assert_eq!(versions, Vec::<String>::new());
+        let versions: Vec<semver::Version> =
+            env.versions(uri)?.into_iter().collect::<Result<_, _>>()?;
+        assert_eq!(versions, Vec::<semver::Version>::new());
 
         // URI is gone from the listing
         let uris: Vec<String> = env.uris()?.into_iter().collect::<Result<_, _>>()?;
@@ -259,7 +266,8 @@ version = \"0.2\"
 
         // The other URI is unaffected
         assert!(uris.contains(&other_uri.to_owned()));
-        env.get_project(other_uri, "1.0.0").unwrap();
+        env.get_project(other_uri, &"1.0.0".parse().unwrap())
+            .unwrap();
 
         // Both project dirs are fully removed
         let v1_dir = cwd.path().join(".sysand/lib/sysand_test.multi_1.0.0");
@@ -269,8 +277,9 @@ version = \"0.2\"
 
         // Persisted to disk: re-reading gives same result
         let env2 = LocalDirectoryEnvironment::read(cwd.path().join(".sysand"))?;
-        let versions: Vec<String> = env2.versions(uri)?.into_iter().collect::<Result<_, _>>()?;
-        assert_eq!(versions, Vec::<String>::new());
+        let versions: Vec<semver::Version> =
+            env2.versions(uri)?.into_iter().collect::<Result<_, _>>()?;
+        assert_eq!(versions, Vec::<semver::Version>::new());
 
         Ok(())
     }
@@ -281,18 +290,24 @@ version = \"0.2\"
         let uri = "urn:sysand_test:multi";
         let mut env = make_two_version_env(&cwd, uri)?;
 
-        let err = env.del_project_version(uri, "9.9.9").unwrap_err();
+        let err = env
+            .del_project_version(uri, &"9.9.9".parse().unwrap())
+            .unwrap_err();
         assert_matches!(&err, LocalWriteError::ProjectNotFound(id) if id == uri);
 
         let err = env
-            .del_project_version("urn:sysand_test:unknown", "1.0.0")
+            .del_project_version("urn:sysand_test:unknown", &"1.0.0".parse().unwrap())
             .unwrap_err();
         assert_matches!(&err, LocalWriteError::ProjectNotFound(id) if id == "urn:sysand_test:unknown");
 
         // Neither version was affected by the failed removals
-        let mut versions: Vec<String> = env.versions(uri)?.into_iter().collect::<Result<_, _>>()?;
+        let mut versions: Vec<semver::Version> =
+            env.versions(uri)?.into_iter().collect::<Result<_, _>>()?;
         versions.sort();
-        assert_eq!(versions, vec!["1.0.0", "2.0.0"]);
+        assert_eq!(
+            versions,
+            vec![semver::Version::new(1, 0, 0), semver::Version::new(2, 0, 0)]
+        );
 
         Ok(())
     }
@@ -307,9 +322,13 @@ version = \"0.2\"
         assert_matches!(&err, LocalWriteError::ProjectNotFound(id) if id == "urn:sysand_test:unknown");
 
         // Existing project is unaffected by the failed removal
-        let mut versions: Vec<String> = env.versions(uri)?.into_iter().collect::<Result<_, _>>()?;
+        let mut versions: Vec<semver::Version> =
+            env.versions(uri)?.into_iter().collect::<Result<_, _>>()?;
         versions.sort();
-        assert_eq!(versions, vec!["1.0.0", "2.0.0"]);
+        assert_eq!(
+            versions,
+            vec![semver::Version::new(1, 0, 0), semver::Version::new(2, 0, 0)]
+        );
 
         Ok(())
     }
@@ -360,11 +379,15 @@ version = \"0.2\"
         source_project.write_source(source_path, &mut Cursor::new(source_code), true)?;
         let checksum = source_project.checksum_canonical_variant()?;
 
-        directory_environment.put_project(iri.as_str(), "1.2.3", Some(checksum), |p| {
-            clone_project(&source_project, p, true).map(|_| ())
-        })?;
+        directory_environment.put_project(
+            iri.as_str(),
+            &"1.2.3".parse().unwrap(),
+            Some(checksum),
+            |p| clone_project(&source_project, p, true).map(|_| ()),
+        )?;
 
-        let target_project = directory_environment.get_project(iri.as_str(), "1.2.3")?;
+        let target_project =
+            directory_environment.get_project(iri.as_str(), &"1.2.3".parse().unwrap())?;
         let (read_info, read_meta) = target_project
             .get_project()?
             .and_then(sysand_core::project::ProjectDefinition::into_json)
@@ -385,8 +408,8 @@ version = \"0.2\"
             directory_environment
                 .versions(iri.as_str())?
                 .into_iter()
-                .collect::<Result<Vec<String>, _>>()?,
-            &["1.2.3"]
+                .collect::<Result<Vec<semver::Version>, _>>()?,
+            &[semver::Version::new(1, 2, 3)]
         );
         assert_eq!(
             directory_environment

@@ -32,8 +32,6 @@ pub fn do_info_project<P: ProjectRead>(
 
 #[derive(Error, Debug)]
 pub enum InfoError<Error: ErrorBound> {
-    #[error("none of the following found versions are valid semantic versions {}", .0.join(", "))]
-    NoSemanticVersionsFound(Vec<String>),
     /// Every project the usage resolved to was skipped; `reasons` says why,
     /// one line per project.
     #[error(
@@ -107,7 +105,6 @@ pub fn do_info_usage<R: ResolveRead>(
             assert!(it.peek().is_some());
 
             let mut best: Option<(Version, ProjectDefinition, R::ProjectStorage)> = None;
-            let mut non_semantic_versions: Vec<String> = Vec::new();
             let mut skipped = Skipped::default();
 
             for alt in it {
@@ -120,21 +117,12 @@ pub fn do_info_usage<R: ResolveRead>(
                 };
                 match do_info_project(&candidate_project) {
                     Ok(definition) => {
-                        let version = definition.version();
-                        best = match (Version::parse(&version), &best) {
-                            (Ok(cur_version), Some((best_version, _, _)))
-                                if &cur_version > best_version =>
-                            {
-                                Some((cur_version, definition, candidate_project))
-                            }
-                            (Ok(_), Some(_)) => best,
-                            (Ok(cur_version), None) => {
-                                Some((cur_version, definition, candidate_project))
-                            }
-                            (Err(_), _) => {
-                                non_semantic_versions.push(version);
-                                best
-                            }
+                        let version = definition.semantic_version();
+                        if best
+                            .as_ref()
+                            .is_none_or(|(best_version, _, _)| version > *best_version)
+                        {
+                            best = Some((version, definition, candidate_project));
                         }
                     }
                     Err(err) => skipped.unreadable.push(format_err(err)),
@@ -143,16 +131,9 @@ pub fn do_info_usage<R: ResolveRead>(
             match best {
                 Some((_, definition, project)) => {
                     skipped.log();
-                    if !non_semantic_versions.is_empty() {
-                        log::warn!(
-                            "the following versions were skipped as they are not semantic versions {}",
-                            non_semantic_versions.join(", ")
-                        );
-                    }
                     Ok((definition, project))
                 }
-                None if non_semantic_versions.is_empty() => Err(skipped.into_error(resolve)),
-                None => Err(InfoError::NoSemanticVersionsFound(non_semantic_versions)),
+                None => Err(skipped.into_error(resolve)),
             }
         }
         Err(failure) => Err(InfoError::unresolved(resolve, failure)),

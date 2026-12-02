@@ -8,7 +8,7 @@ use anyhow::{Result, anyhow, bail};
 use camino::Utf8PathBuf;
 use fluent_uri::Iri;
 
-use semver::VersionReq;
+use semver::{Version, VersionReq};
 use sysand_core::{
     auth::HTTPAuthentication,
     commands::{
@@ -105,7 +105,7 @@ pub fn command_env_install<Policy: HTTPAuthentication>(
         }
         env::do_env_install_project(
             id,
-            &version.to_string(),
+            &version,
             &storage,
             definition,
             Some(storage.checksum_canonical_variant()?),
@@ -164,7 +164,7 @@ pub fn command_env_install<Policy: HTTPAuthentication>(
 // TODO: Collect common arguments
 pub fn command_env_install_path<Policy: HTTPAuthentication>(
     iri: Iri<String>,
-    version: Option<String>,
+    version: Option<Version>,
     path: Utf8PathBuf,
     install_opts: InstallOptions,
     resolution_opts: ResolutionOptions,
@@ -225,7 +225,7 @@ pub fn command_env_install_path<Policy: HTTPAuthentication>(
             manifest.name.as_str()
         );
     }
-    let project_version = definition.version();
+    let project_version = definition.semantic_version();
     if let Some(version) = version
         && version != project_version
     {
@@ -287,12 +287,12 @@ pub fn command_env_install_path<Policy: HTTPAuthentication>(
     Ok(())
 }
 
-pub fn command_env_uninstall<S: AsRef<str>, V: AsRef<str>>(
+pub fn command_env_uninstall<S: AsRef<str>>(
     iri: S,
-    version: Option<V>,
+    version: Option<&Version>,
     mut env: LocalDirectoryEnvironment,
 ) -> Result<()> {
-    env::do_env_uninstall(&iri, version.as_ref(), &mut env)?;
+    env::do_env_uninstall(&iri, version, &mut env)?;
     env.write()?;
 
     Ok(())
@@ -304,7 +304,10 @@ pub fn command_env_list(env: Option<LocalDirectoryEnvironment>) -> Result<()> {
     };
 
     for (uri, version) in env::do_env_list(&env)? {
-        println!("`{uri}` {}", version.unwrap_or_default());
+        match version {
+            Some(version) => println!("`{uri}` {version}"),
+            None => println!("`{uri}` "),
+        }
     }
     Ok(())
 }

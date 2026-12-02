@@ -717,7 +717,7 @@ fn sync_kpar_path_usage_transitive() -> Result<(), Box<dyn std::error::Error>> {
         .iter()
         .find(|p| p.name.as_str() == "widget")
         .unwrap_or_else(|| panic!("`widget` missing from lockfile: {projects:#?}"));
-    assert_eq!(widget.version, "1.0.0");
+    assert_eq!(widget.version, "1.0.0".parse::<semver::Version>().unwrap());
     let [Source::Editable { editable }] = widget.sources.as_slice() else {
         panic!("expected a single editable source for `widget`, got: {widget:#?}");
     };
@@ -727,7 +727,7 @@ fn sync_kpar_path_usage_transitive() -> Result<(), Box<dyn std::error::Error>> {
         .iter()
         .find(|p| p.name.as_str() == "gadget")
         .unwrap_or_else(|| panic!("`gadget` missing from lockfile: {projects:#?}"));
-    assert_eq!(gadget.version, "2.0.0");
+    assert_eq!(gadget.version, "2.0.0".parse::<semver::Version>().unwrap());
     let [
         Source::LocalKpar {
             kpar_path,
@@ -751,7 +751,7 @@ fn sync_kpar_path_usage_transitive() -> Result<(), Box<dyn std::error::Error>> {
         assert!(
             env_projects
                 .iter()
-                .any(|p| p.name.as_str() == name && p.version == version),
+                .any(|p| p.name.as_str() == name && p.version.to_string() == version),
             "`{name}` {version} missing from synced env: {env_projects:#?}"
         );
     }
@@ -1205,7 +1205,7 @@ sources = [{ editable = "." }]
         .assert()
         .failure()
         .stderr(predicate::str::contains(
-            "project `app` has invalid semantic version `2023-11` in lockfile",
+            "invalid semantic version `2023-11`",
         ));
     Ok(())
 }

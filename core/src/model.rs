@@ -2689,6 +2689,19 @@ index_field!(
     IdentifierKind::Name
 );
 
+/// `^<version>`: the versions compatible with `version`.
+pub fn caret_requirement(version: &semver::Version) -> semver::VersionReq {
+    semver::VersionReq {
+        comparators: vec![semver::Comparator {
+            op: semver::Op::Caret,
+            major: version.major,
+            minor: Some(version.minor),
+            patch: Some(version.patch),
+            pre: version.pre.clone(),
+        }],
+    }
+}
+
 /// A project's publisher as an index spells it, when it is an index
 /// spelling.
 impl TryFrom<&ProjectPublisher> for IndexPublisher {

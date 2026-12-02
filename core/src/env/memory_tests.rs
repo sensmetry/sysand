@@ -51,10 +51,10 @@ fn sysml() -> String {
 fn write_environment() {
     let uri1 = "urn:kpar:first".to_owned();
     let uri2 = "urn:kpar:second".to_owned();
-    let version = "0.0.1".to_owned();
-    let project1 = json_project("First", &version);
+    let version = semver::Version::new(0, 0, 1);
+    let project1 = json_project("First", &version.to_string());
     let c1 = project1.checksum_canonical_variant().unwrap();
-    let project2 = json_project("Second", &version);
+    let project2 = json_project("Second", &version.to_string());
     let c2 = project2.checksum_canonical_variant().unwrap();
     let mut env = new_env();
 
@@ -96,7 +96,7 @@ fn write_environment() {
             .and_then(ProjectDefinition::into_json)
     );
 
-    env.del_project_version(&uri1, version).unwrap();
+    env.del_project_version(&uri1, &version).unwrap();
 
     assert_eq!(env.projects.len(), 1);
     assert!(!env.projects.contains_key(&uri1));
@@ -110,8 +110,8 @@ fn write_environment() {
 #[test]
 fn read_environment() {
     let iri = "urn:kpar:first".to_owned();
-    let version = "0.0.1".to_owned();
-    let project = do_init_memory("First", "acme", &version, None, sysml()).unwrap();
+    let version = semver::Version::new(0, 0, 1);
+    let project = do_init_memory("First", "acme", version.to_string(), None, sysml()).unwrap();
     let env = MemoryStorageEnvironment {
         projects: HashMap::from([(
             iri.clone(),
@@ -136,18 +136,20 @@ fn read_environment() {
             .collect::<Vec<_>>()
     );
 
-    let get_project = env.get_project(iri, version).unwrap();
+    let get_project = env.get_project(iri, &version).unwrap();
     assert_eq!(name_and_version(&project), name_and_version(&get_project));
 }
 
 #[test]
 fn from() {
-    let version1 = "0.0.1".to_owned();
-    let version2 = "0.1.0".to_owned();
-    let version3 = "0.0.1".to_owned();
-    let project1 = do_init_memory("First 0.0.1", "acme", &version1, None, sysml()).unwrap();
-    let project2 = do_init_memory("First 0.1.0", "acme", &version2, None, sysml()).unwrap();
-    let project3 = do_init_memory("Second", "acme", &version3, None, sysml()).unwrap();
+    let version1 = semver::Version::new(0, 0, 1);
+    let version2 = semver::Version::new(0, 1, 0);
+    let version3 = semver::Version::new(0, 0, 1);
+    let project1 =
+        do_init_memory("First 0.0.1", "acme", version1.to_string(), None, sysml()).unwrap();
+    let project2 =
+        do_init_memory("First 0.1.0", "acme", version2.to_string(), None, sysml()).unwrap();
+    let project3 = do_init_memory("Second", "acme", version3.to_string(), None, sysml()).unwrap();
     let env = MemoryStorageEnvironment::<InMemoryProject>::from([
         ("urn:kpar:first".into(), version1.clone(), project1.clone()),
         ("urn:kpar:first".into(), version2.clone(), project2.clone()),
@@ -156,15 +158,15 @@ fn from() {
 
     assert_eq!(
         name_and_version(&project1),
-        name_and_version(&env.get_project("urn:kpar:first", version1).unwrap())
+        name_and_version(&env.get_project("urn:kpar:first", &version1).unwrap())
     );
     assert_eq!(
         name_and_version(&project2),
-        name_and_version(&env.get_project("urn:kpar:first", version2).unwrap())
+        name_and_version(&env.get_project("urn:kpar:first", &version2).unwrap())
     );
     assert_eq!(
         name_and_version(&project3),
-        name_and_version(&env.get_project("urn:kpar:second", version3).unwrap())
+        name_and_version(&env.get_project("urn:kpar:second", &version3).unwrap())
     );
     assert_eq!(env.projects.len(), 2);
     assert_eq!(env.projects["urn:kpar:first"].len(), 2);
@@ -184,15 +186,24 @@ fn try_from() {
 
     assert_eq!(
         name_and_version(&project1),
-        name_and_version(&env.get_project("urn:kpar:first", "0.0.1").unwrap())
+        name_and_version(
+            &env.get_project("urn:kpar:first", &"0.0.1".parse().unwrap())
+                .unwrap()
+        )
     );
     assert_eq!(
         name_and_version(&project2),
-        name_and_version(&env.get_project("urn:kpar:first", "0.1.0").unwrap())
+        name_and_version(
+            &env.get_project("urn:kpar:first", &"0.1.0".parse().unwrap())
+                .unwrap()
+        )
     );
     assert_eq!(
         name_and_version(&project3),
-        name_and_version(&env.get_project("urn:kpar:second", "0.0.1").unwrap())
+        name_and_version(
+            &env.get_project("urn:kpar:second", &"0.0.1".parse().unwrap())
+                .unwrap()
+        )
     );
     assert_eq!(env.projects.len(), 2);
     assert_eq!(env.projects["urn:kpar:first"].len(), 2);

@@ -48,7 +48,7 @@ fn lock_export_conflict() {
             Project {
                 name: ProjectName::parse("test1".to_owned()).unwrap(),
                 publisher: None,
-                version: String::new(),
+                version: semver::Version::new(0, 0, 0),
                 exports: exports.clone(),
                 identifiers: vec!["test1".into()],
                 sources: vec![],
@@ -57,7 +57,7 @@ fn lock_export_conflict() {
             Project {
                 name: ProjectName::parse("test2".to_owned()).unwrap(),
                 publisher: None,
-                version: String::new(),
+                version: semver::Version::new(0, 0, 0),
                 exports,
                 identifiers: vec!["test2".into()],
                 sources: vec![],
@@ -1185,7 +1185,7 @@ metamodel = "https://www.omg.org/spec/SysML/20250201"
         "version = \"9.9.9\"\n",
     );
     let lock = lock_workspace(&dir).map_err(|e| e.to_string())?;
-    assert_eq!(lock.projects[0].version, "9.9.9");
+    assert_eq!(lock.projects[0].version, semver::Version::new(9, 9, 9));
     Ok(())
 }
 
@@ -1859,7 +1859,7 @@ fn a_syside_kpar_is_a_usable_kpar_path_target() -> Result<(), Box<dyn std::error
         .find(|p| p.name.as_str() == "dep")
         .expect("the archive is in the lockfile");
     assert_eq!(dep.exports, ["A".to_owned(), "B".to_owned()]);
-    assert_eq!(dep.version.clone(), "1.0.0");
+    assert_eq!(dep.version, semver::Version::new(1, 0, 0));
     Ok(())
 }
 
@@ -1886,7 +1886,7 @@ fn a_respelled_usage_locks_only_to_the_project_it_names() {
             (
                 publisher.map(|p| ProjectPublisher::parse(p.to_owned()).unwrap()),
                 ProjectName::parse(name.to_owned()).unwrap(),
-                "1.0.0".to_owned(),
+                semver::Version::new(1, 0, 0),
             ),
         )])
     };

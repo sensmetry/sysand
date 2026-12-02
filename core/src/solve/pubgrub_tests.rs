@@ -176,7 +176,12 @@ fn simple_resolver_environment(
                         x.to_string(),
                         projs
                             .iter()
-                            .map(|proj| (proj.info.clone().unwrap().version, proj.clone()))
+                            .map(|proj| {
+                                (
+                                    proj.info.clone().unwrap().version.parse().unwrap(),
+                                    proj.clone(),
+                                )
+                            })
                             .collect(),
                     )
                 })

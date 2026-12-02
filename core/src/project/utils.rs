@@ -82,6 +82,30 @@ where
     Ok(Utf8UnixPathBuf::from(string))
 }
 
+/// A semantic version, from its string form.
+pub fn deserialize_version<'de, D>(deserializer: D) -> Result<semver::Version, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    let string = String::deserialize(deserializer)?;
+    semver::Version::parse(&string)
+        .map_err(|e| serde::de::Error::custom(format!("invalid semantic version `{string}`: {e}")))
+}
+
+/// A semantic version as a Python `str`, for `into_py_with`.
+#[cfg(feature = "python")]
+#[expect(
+    clippy::owned_cow,
+    reason = "the `Cow<'_, Version>` signature is dictated by `into_py_with`"
+)]
+pub fn version_to_py<'py>(
+    version: std::borrow::Cow<'_, semver::Version>,
+    py: pyo3::Python<'py>,
+) -> pyo3::PyResult<pyo3::Bound<'py, pyo3::PyAny>> {
+    use pyo3::IntoPyObjectExt as _;
+    version.to_string().into_bound_py_any(py)
+}
+
 /// The errors arising from filesystem I/O.
 /// The variants defined here include relevant context where possible.
 #[derive(Error, Debug)]

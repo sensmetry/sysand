@@ -53,7 +53,14 @@ fn install(
     let mut env = MemoryStorageEnvironment::default();
     let definition = storage.get_project().unwrap().unwrap();
     let result = do_env_install_project(
-        identifier, "1.0.0", storage, definition, None, &mut env, false, false,
+        identifier,
+        &"1.0.0".parse().unwrap(),
+        storage,
+        definition,
+        None,
+        &mut env,
+        false,
+        false,
     );
     if let Err(e) = &result {
         assert_matches!(

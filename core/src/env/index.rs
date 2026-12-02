@@ -328,7 +328,7 @@ impl<Policy: HTTPAuthentication> ReadEnvironmentAsync for IndexEnvironmentAsync<
         super::has_by_scan_async(self, uri.as_ref()).await
     }
 
-    type VersionStream = ResultStream<String>;
+    type VersionStream = ResultStream<Version>;
 
     async fn versions_async<S: AsRef<str>>(
         &self,
@@ -347,7 +347,7 @@ impl<Policy: HTTPAuthentication> ReadEnvironmentAsync for IndexEnvironmentAsync<
         };
         // Retired entries (`yanked` / `removed`) are not offered to new
         // resolutions.
-        let versions: Vec<Result<String, IndexEnvironmentError>> = vs
+        let versions: Vec<Result<Version, IndexEnvironmentError>> = vs
             .iter()
             .filter(|e| {
                 if e.status == VersionStatus::Available {
@@ -363,19 +363,18 @@ impl<Policy: HTTPAuthentication> ReadEnvironmentAsync for IndexEnvironmentAsync<
                     false
                 }
             })
-            .map(|e| Ok(e.version.to_string()))
+            .map(|e| Ok(e.version.clone()))
             .collect();
         Ok(futures::stream::iter(versions))
     }
 
     type InterchangeProjectRead = IndexEntryProject<Policy>;
 
-    async fn get_project_async<S: AsRef<str>, T: AsRef<str>>(
+    async fn get_project_async<S: AsRef<str>>(
         &self,
         uri: S,
-        version: T,
+        version: &Version,
     ) -> Result<Self::InterchangeProjectRead, Self::ReadError> {
-        let version = version.as_ref();
         // Only versions listed in `versions.json` are fetched.
         let endpoints = self.endpoints().await?;
         let versions_url = endpoints.versions_url(uri.as_ref())?;
@@ -389,25 +388,13 @@ impl<Policy: HTTPAuthentication> ReadEnvironmentAsync for IndexEnvironmentAsync<
                 url: versions_url.clone().into(),
                 iri: uri.as_ref().to_owned(),
             })?;
-        // Invalid SemVer input is `VersionNotInIndex`: validated entries
-        // are always SemVer.
-        let requested = Version::parse(version).map_err(|e| {
-            log::debug!(
-                "index: failed to parse version `{version}`:\n{e};\n\
-                treating as not present in index"
-            );
-            IndexEnvironmentError::VersionNotInIndex {
-                url: versions_url.clone().into(),
-                version: version.to_owned(),
-            }
-        })?;
         let advertised = versions
             .iter()
-            .find(|e| e.version == requested)
+            .find(|e| e.version == *version)
             .cloned()
             .ok_or_else(|| IndexEnvironmentError::VersionNotInIndex {
                 url: versions_url.clone().into(),
-                version: version.to_owned(),
+                version: version.to_string(),
             })?;
 
         // A `removed` entry's per-version files are absent, so refuse before

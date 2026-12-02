@@ -406,7 +406,7 @@ mod spell_index_usage {
                 Identifier::from_spelling("acme-labs", "my-lib").into_string(),
                 versions
                     .into_iter()
-                    .map(|(version, project)| (version.to_owned(), project))
+                    .map(|(version, project)| (version.parse().unwrap(), project))
                     .collect(),
             )]),
         }
@@ -457,7 +457,7 @@ mod spell_index_usage {
         let env = env(vec![("1.0.0", InMemoryProject::default())]);
         assert_matches!(
             spell_index_usage(Some(&env), &crate::model::IndexPublisher::parse("acme-labs".to_owned()).unwrap(), &crate::model::IndexName::parse("my-lib".to_owned()).unwrap()),
-            Err(IndexSpellingError::MissingInfo { version, usage: _ }) if version == "1.0.0"
+            Err(IndexSpellingError::MissingInfo { version, usage: _ }) if version == semver::Version::new(1, 0, 0)
         );
     }
 

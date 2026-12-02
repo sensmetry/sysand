@@ -334,7 +334,7 @@ pub fn install_in_env_with_usage(
             &ProjectName::parse(name.to_owned()).unwrap(),
         )
         .as_str(),
-        version,
+        &version.parse().unwrap(),
         &project,
         project
             .get_project()?
@@ -535,7 +535,7 @@ pub fn locked_app() -> Result<(Utf8TempDir, Utf8PathBuf), Box<dyn Error>> {
             Project {
                 publisher: Some(ProjectPublisher::parse("acme".to_owned()).unwrap()),
                 name: ProjectName::parse("app".to_owned()).unwrap(),
-                version: "0.1.0".to_owned(),
+                version: "0.1.0".parse().unwrap(),
                 exports: vec![],
                 identifiers: vec![],
                 usages: vec![Usage::from_str_unchecked(DEP_IRI)],
@@ -546,7 +546,7 @@ pub fn locked_app() -> Result<(Utf8TempDir, Utf8PathBuf), Box<dyn Error>> {
             Project {
                 publisher: Some(ProjectPublisher::parse("acme".to_owned()).unwrap()),
                 name: ProjectName::parse("dep".to_owned()).unwrap(),
-                version: "1.0.0".to_owned(),
+                version: "1.0.0".parse().unwrap(),
                 exports: vec![],
                 identifiers: vec![DEP_IRI.to_owned()],
                 usages: vec![],

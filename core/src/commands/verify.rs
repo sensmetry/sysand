@@ -21,7 +21,7 @@
 use std::collections::{HashMap, hash_map::Entry};
 
 use camino::Utf8PathBuf;
-use semver::{Version, VersionReq};
+use semver::VersionReq;
 use thiserror::Error;
 use typed_path::Utf8UnixPathBuf;
 
@@ -389,14 +389,12 @@ fn verify_manifest(
             }
             continue;
         };
-        // `Lock::validate` refuses a project whose version is not semver.
-        let version = Version::parse(&locked.version).expect("a validated lock holds semver");
-        if !constraint.matches(&version) {
+        if !constraint.matches(&locked.version) {
             stale.push(stale_usage(
                 identifier,
                 StaleKind::Constraint {
                     constraint: constraint.to_string(),
-                    locked: locked.version.clone(),
+                    locked: locked.version.to_string(),
                 },
             ));
         }

@@ -76,7 +76,7 @@ fn dep_project(name: &str, sources: Vec<Source>) -> Project {
     Project {
         publisher: Some(ProjectPublisher::parse("acme".to_owned()).unwrap()),
         name: ProjectName::parse(name.to_owned()).unwrap(),
-        version: "1.0.0".to_owned(),
+        version: "1.0.0".parse().unwrap(),
         exports: vec![],
         identifiers: vec![format!("urn:{name}")],
         usages: vec![],
@@ -88,7 +88,7 @@ fn app_project(deps: &[String]) -> Project {
     Project {
         publisher: Some(ProjectPublisher::parse("acme".to_owned()).unwrap()),
         name: ProjectName::parse("app".to_owned()).unwrap(),
-        version: "0.1.0".to_owned(),
+        version: "0.1.0".parse().unwrap(),
         exports: vec![],
         identifiers: vec!["urn:app".to_owned()],
         usages: deps
@@ -393,7 +393,8 @@ fn unrecorded_directory_is_listed() {
 fn locked_but_not_installed_is_not_recorded() {
     let fixture = Fixture::new(2);
     let mut env = fixture.env();
-    env.del_project_version("urn:dep1", "1.0.0").unwrap();
+    env.del_project_version("urn:dep1", &"1.0.0".parse().unwrap())
+        .unwrap();
     let report = fixture.verify();
     assert_eq!(
         kinds(&report),

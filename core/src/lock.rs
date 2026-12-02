@@ -230,12 +230,6 @@ pub enum ValidationError {
         digest: String,
         name: String,
     },
-    #[error("project `{name}` has invalid semantic version `{version}` in lockfile")]
-    InvalidProjectVersion {
-        name: String,
-        version: String,
-        source: semver::Error,
-    },
     #[error("invalid source path provided for project `{name}` in lockfile")]
     InvalidSourcePath { name: String, source: UnixPathError },
     #[error("invalid source URL provided for project `{name}` in lockfile")]
@@ -404,13 +398,6 @@ impl Lock {
     fn validate_usages(&self) -> Result<(), ValidationError> {
         let mut identifier_versions = HashSet::new();
         for project in &self.projects {
-            if let Err(source) = Version::parse(&project.version) {
-                return Err(ValidationError::InvalidProjectVersion {
-                    name: project.name.as_str().to_owned(),
-                    version: project.version.clone(),
-                    source,
-                });
-            }
             // Usage must be satisfied by the first identifier of a project
             if let Some(id) = project.identifiers.first() {
                 identifier_versions.insert(id.clone());
@@ -634,7 +621,12 @@ pub struct Project {
     #[serde(skip_serializing_if = "Option::is_none", default)]
     pub publisher: Option<ProjectPublisher>,
     pub name: ProjectName,
-    pub version: String,
+    #[serde(deserialize_with = "crate::project::utils::deserialize_version")]
+    #[cfg_attr(
+        feature = "python",
+        pyo3(into_py_with = crate::project::utils::version_to_py)
+    )]
+    pub version: Version,
     #[serde(skip_serializing_if = "Vec::is_empty", default)]
     pub exports: Vec<String>,
     #[serde(skip_serializing_if = "Vec::is_empty", default)]
@@ -725,7 +717,7 @@ impl Project {
             table.insert("publisher", value(publisher.as_str()));
         }
         table.insert("name", value(self.name.as_str()));
-        table.insert("version", value(&self.version));
+        table.insert("version", value(self.version.to_string()));
         let exports = multiline_array(self.exports.iter().map(Value::from));
         if !exports.is_empty() {
             table.insert("exports", value(exports));

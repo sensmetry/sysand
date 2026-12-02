@@ -272,7 +272,7 @@ impl ReadEnvironmentAsync for LocalIndexEnvironment {
         super::has_by_scan_async(self, uri.as_ref()).await
     }
 
-    type VersionStream = ResultStream<String>;
+    type VersionStream = ResultStream<Version>;
 
     async fn versions_async<S: AsRef<str>>(
         &self,
@@ -287,23 +287,22 @@ impl ReadEnvironmentAsync for LocalIndexEnvironment {
             return Ok(futures::stream::iter(vec![]));
         };
         // Retired entries are excluded from new resolutions.
-        let versions: Vec<Result<String, LocalIndexError>> = candidates
+        let versions: Vec<Result<Version, LocalIndexError>> = candidates
             .iter()
             .filter(|c| c.status == VersionStatus::Available)
-            .map(|c| Ok(c.version.to_string()))
+            .map(|c| Ok(c.version.clone()))
             .collect();
         Ok(futures::stream::iter(versions))
     }
 
     type InterchangeProjectRead = AsAsyncProject<LocalKParProject>;
 
-    async fn get_project_async<S: AsRef<str>, T: AsRef<str>>(
+    async fn get_project_async<S: AsRef<str>>(
         &self,
         uri: S,
-        version: T,
+        version: &Version,
     ) -> Result<Self::InterchangeProjectRead, Self::ReadError> {
         let iri = uri.as_ref();
-        let version = version.as_ref();
         let canonical_root = self.canonical_root()?;
         let versions_file = self.project_dir(iri)?.join(VERSIONS_FILE_NAME);
         let candidates =
@@ -314,13 +313,11 @@ impl ReadEnvironmentAsync for LocalIndexEnvironment {
                 })?;
         let not_listed = || LocalIndexError::VersionNotInIndex {
             file: versions_file.clone(),
-            version: version.to_owned(),
+            version: version.to_string(),
         };
-        // A non-semver request is simply not listed.
-        let requested = Version::parse(version).map_err(|_parse| not_listed())?;
         let candidate = candidates
             .iter()
-            .find(|c| c.version == requested)
+            .find(|c| c.version == *version)
             .ok_or_else(not_listed)?;
         if candidate.status == VersionStatus::Removed {
             return Err(LocalIndexError::VersionRemoved {

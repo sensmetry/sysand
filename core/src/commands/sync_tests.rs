@@ -72,27 +72,27 @@ fn installed_projects_are_found() {
     let storage = storage_example();
 
     let uri = "urn:kpar:install_test";
-    let version = "1.2.3";
+    let version = Version::new(1, 2, 3);
     let checksum = storage.checksum_canonical_variant().unwrap();
     let mut env = new_env();
-    env.put_project(uri, version, Some(checksum.clone()), |p| {
+    env.put_project(uri, &version, Some(checksum.clone()), |p| {
         clone_project(&storage, p, true).map(|_| ())
     })
     .unwrap();
 
     assert_eq!(
-        env.has_version_verified(uri, version, &checksum).unwrap(),
+        env.has_version_verified(uri, &version, &checksum).unwrap(),
         ProjectChecksumResult::Match
     );
 
     assert_eq!(
-        env.has_version_verified(uri, version, &ProjectChecksum::Project(String::from("00")))
+        env.has_version_verified(uri, &version, &ProjectChecksum::Project(String::from("00")))
             .unwrap(),
         ProjectChecksumResult::Mismatch
     );
 
     assert_eq!(
-        env.has_version_verified("not_uri", version, &checksum)
+        env.has_version_verified("not_uri", &version, &checksum)
             .unwrap(),
         ProjectChecksumResult::VersionNotFound
     );
@@ -108,7 +108,12 @@ fn try_install_installs_project() {
 
     let definition = storage.get_project().unwrap().unwrap();
     try_install::<_, InMemoryProject, !, !, _>(
-        uri, "1.2.3", &checksum, storage, definition, &mut env,
+        uri,
+        &Version::new(1, 2, 3),
+        &checksum,
+        storage,
+        definition,
+        &mut env,
     )
     .unwrap();
 
@@ -120,7 +125,10 @@ fn try_install_installs_project() {
     let versions = env.versions(uri).unwrap();
 
     assert_eq!(versions.len(), 1);
-    assert_eq!(versions.first().unwrap().as_ref().unwrap(), "1.2.3");
+    assert_eq!(
+        versions.first().unwrap().as_ref().unwrap(),
+        &Version::new(1, 2, 3)
+    );
 }
 
 #[test]
@@ -137,7 +145,7 @@ fn try_install_fails_to_install_wrong_checksum() {
         actual,
     } = try_install::<_, _, !, !, _>(
         &uri,
-        "1.2.3",
+        &Version::new(1, 2, 3),
         &checksum,
         &storage,
         storage.get_project().unwrap().unwrap(),
@@ -171,7 +179,7 @@ fn try_install_fails_to_install_wrong_checksum() {
 fn has_version_verified_different_checksum_kinds() {
     let storage = storage_example();
     let uri = "urn:kpar:install_test";
-    let version = "1.2.3";
+    let version = Version::new(1, 2, 3);
     let project_checksum = storage.checksum_canonical_variant().unwrap();
     // InMemoryProject always produces ProjectChecksum::Project; flip to Kpar to trigger mismatch
     let kpar_checksum = match &project_checksum {
@@ -179,13 +187,13 @@ fn has_version_verified_different_checksum_kinds() {
         ProjectChecksum::Kpar(c) => ProjectChecksum::Project(c.clone()),
     };
     let mut env = new_env();
-    env.put_project(uri, version, Some(project_checksum), |p| {
+    env.put_project(uri, &version, Some(project_checksum), |p| {
         clone_project(&storage, p, true).map(|_| ())
     })
     .unwrap();
 
     assert_eq!(
-        env.has_version_verified(uri, version, &kpar_checksum)
+        env.has_version_verified(uri, &version, &kpar_checksum)
             .unwrap(),
         ProjectChecksumResult::DifferentChecksumKinds
     );
@@ -195,16 +203,17 @@ fn has_version_verified_different_checksum_kinds() {
 fn has_version_verified_version_not_found_for_known_uri() {
     let storage = storage_example();
     let uri = "urn:kpar:install_test";
-    let version = "1.2.3";
+    let version = Version::new(1, 2, 3);
     let checksum = storage.checksum_canonical_variant().unwrap();
     let mut env = new_env();
-    env.put_project(uri, version, Some(checksum.clone()), |p| {
+    env.put_project(uri, &version, Some(checksum.clone()), |p| {
         clone_project(&storage, p, true).map(|_| ())
     })
     .unwrap();
 
     assert_eq!(
-        env.has_version_verified(uri, "9.9.9", &checksum).unwrap(),
+        env.has_version_verified(uri, &"9.9.9".parse().unwrap(), &checksum)
+            .unwrap(),
         ProjectChecksumResult::VersionNotFound
     );
 }
@@ -229,7 +238,7 @@ fn local_src_entry() -> Project {
     Project {
         publisher: None,
         name: ProjectName::parse("install_test".to_owned()).unwrap(),
-        version: "1.2.3".into(),
+        version: Version::new(1, 2, 3),
         exports: vec![],
         identifiers: vec![URI.into()],
         usages: vec![],
@@ -276,16 +285,19 @@ fn run_sync(
 fn install_extra(env: &mut MemoryStorageEnvironment<InMemoryProject>) {
     let storage = storage_example();
     let checksum = storage.checksum_canonical_variant().unwrap();
-    env.put_project("urn:kpar:extra", "0.1.0", Some(checksum), |p| {
-        clone_project(&storage, p, true).map(|_| ())
-    })
+    env.put_project(
+        "urn:kpar:extra",
+        &"0.1.0".parse().unwrap(),
+        Some(checksum),
+        |p| clone_project(&storage, p, true).map(|_| ()),
+    )
     .unwrap();
 }
 
 fn synced(iri: &str, version: &str) -> SyncedProject {
     SyncedProject {
         iri: iri.into(),
-        version: version.into(),
+        version: version.parse().unwrap(),
     }
 }
 
@@ -393,7 +405,7 @@ fn sync_refuses_a_project_unlike_the_lock() {
         ),
         (
             Project {
-                version: "9.9.9".into(),
+                version: Version::new(9, 9, 9),
                 ..local_src_entry()
             },
             "version",
@@ -428,7 +440,7 @@ fn sync_refuses_a_project_unlike_the_lock() {
 fn sync_checks_a_git_project_but_not_its_version() {
     let mut env = new_env();
     let moved = Project {
-        version: "9.9.9".into(),
+        version: Version::new(9, 9, 9),
         ..git_entry()
     };
     run_sync_git(&lock_of(vec![moved]), &mut env).unwrap();

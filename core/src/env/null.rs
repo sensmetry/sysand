@@ -49,7 +49,7 @@ impl<Pr: ProjectRead + Debug> ReadEnvironment for NullEnvironment<Pr> {
         Ok(false)
     }
 
-    type VersionIter = Empty<Result<String, EmptyEnvironmentError>>;
+    type VersionIter = Empty<Result<semver::Version, EmptyEnvironmentError>>;
 
     fn versions<S: AsRef<str>>(&self, _uri: S) -> Result<Self::VersionIter, Self::ReadError> {
         Ok(empty())
@@ -57,10 +57,10 @@ impl<Pr: ProjectRead + Debug> ReadEnvironment for NullEnvironment<Pr> {
 
     type InterchangeProjectRead = Pr;
 
-    fn get_project<S: AsRef<str>, T: AsRef<str>>(
+    fn get_project<S: AsRef<str>>(
         &self,
         _uri: S,
-        _version: T,
+        _version: &semver::Version,
     ) -> Result<Self::InterchangeProjectRead, Self::ReadError> {
         Err(EmptyEnvironmentError::NullEnvironmentIsEmpty)
     }

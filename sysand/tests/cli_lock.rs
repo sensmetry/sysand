@@ -165,7 +165,10 @@ fn lock_local_source_with_a_prerelease_version() -> Result<(), Box<dyn std::erro
         .iter()
         .find(|p| p.name.as_str() == "local-dep")
         .unwrap_or_else(|| panic!("`local-dep` missing from lockfile: {projects:#?}"));
-    assert_eq!(dep.version, "1.0.0-alpha.1");
+    assert_eq!(
+        dep.version,
+        "1.0.0-alpha.1".parse::<semver::Version>().unwrap()
+    );
 
     Ok(())
 }
@@ -229,7 +232,10 @@ fn lock_purl_local_source_override_with_a_prerelease_version()
         .iter()
         .find(|p| p.name.as_str() == "widget")
         .unwrap_or_else(|| panic!("`widget` missing from lockfile: {projects:#?}"));
-    assert_eq!(dep.version, "1.0.0-alpha.1");
+    assert_eq!(
+        dep.version,
+        "1.0.0-alpha.1".parse::<semver::Version>().unwrap()
+    );
 
     Ok(())
 }
@@ -258,7 +264,10 @@ fn lock_directory_usage_with_a_prerelease_version() -> Result<(), Box<dyn std::e
         .iter()
         .find(|p| p.name.as_str() == "widget")
         .unwrap_or_else(|| panic!("`widget` missing from lockfile: {projects:#?}"));
-    assert_eq!(widget.version, "2.0.0-beta.3");
+    assert_eq!(
+        widget.version,
+        "2.0.0-beta.3".parse::<semver::Version>().unwrap()
+    );
 
     Ok(())
 }
@@ -841,7 +850,7 @@ fn lock_directory_usage_transitive() -> Result<(), Box<dyn std::error::Error>> {
             .iter()
             .find(|p| p.name.as_str() == name)
             .unwrap_or_else(|| panic!("`{name}` missing from lockfile: {projects:#?}"));
-        assert_eq!(project.version, version);
+        assert_eq!(project.version, version.parse::<semver::Version>().unwrap());
         let [Source::Editable { editable }] = project.sources.as_slice() else {
             panic!("expected a single editable source for `{name}`, got: {project:#?}");
         };

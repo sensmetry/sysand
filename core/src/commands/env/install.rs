@@ -3,6 +3,7 @@
 
 #[cfg(feature = "filesystem")]
 use camino::{Utf8Path, Utf8PathBuf};
+use semver::Version;
 use thiserror::Error;
 
 use crate::{
@@ -31,7 +32,7 @@ enum CheckInstallError<EnvReadError> {
     #[error("project with IRI `{0}` is already installed")]
     AlreadyInstalled(Box<str>),
     #[error("project with IRI `{0}` already has version `{1}` installed")]
-    AlreadyInstalledVersion(Box<str>, String),
+    AlreadyInstalledVersion(Box<str>, Version),
     #[error("unknown version of project with IRI `{0}` is already installed")]
     AlreadyInstalledUnknownVersion(Box<str>),
     #[error("environment read error")]
@@ -40,7 +41,7 @@ enum CheckInstallError<EnvReadError> {
 
 fn check_install<S: AsRef<str>, E: ReadEnvironment>(
     uri: S,
-    version: &str,
+    version: &Version,
     env: &E,
     allow_overwrite: bool,
     allow_multiple: bool,
@@ -65,7 +66,7 @@ fn check_install<S: AsRef<str>, E: ReadEnvironment>(
         if !allow_overwrite && version_present {
             return Err(CheckInstallError::AlreadyInstalledVersion(
                 uri.as_ref().into(),
-                version.to_owned(),
+                version.clone(),
             ));
         }
         if !allow_multiple && !version_present {
@@ -83,7 +84,7 @@ pub enum EnvInstallError<EnvReadError, ProjectReadError, InstallationError> {
     #[error("project with IRI `{0}` is already installed")]
     AlreadyInstalled(Box<str>),
     #[error("project with IRI `{0}` already has version `{1}` installed")]
-    AlreadyInstalledVersion(Box<str>, String),
+    AlreadyInstalledVersion(Box<str>, Version),
     #[error("unknown version of project with IRI `{0}` is already installed")]
     AlreadyInstalledUnknownVersion(Box<str>),
     #[error("environment read error")]
@@ -140,7 +141,7 @@ impl<EnvReadError, ProjectReadError, I> From<CheckInstallError<EnvReadError>>
 /// `version`.
 pub fn do_env_install_project<S: AsRef<str>, P: ProjectRead, E: WriteEnvironment>(
     uri: S,
-    version: &str,
+    version: &Version,
     storage: &P,
     definition: ProjectDefinition,
     checksum: Option<ProjectChecksum>,
@@ -258,7 +259,7 @@ pub fn do_env_install_path<E: WriteEnvironment>(
     let checksum = project.checksum_canonical_variant()?;
     do_env_install_project(
         identifier,
-        &definition.version(),
+        &definition.semantic_version(),
         &project,
         definition,
         Some(checksum),

@@ -66,6 +66,10 @@ use crate::index::model::VersionsJsonError;
 const FILLER_DIGEST: &str =
     "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
 
+fn v(version: &str) -> semver::Version {
+    version.parse().unwrap()
+}
+
 /// Build a `pkg:sysand/<suffix>` IRI from [`PKG_SYSAND_PREFIX`], so the
 /// literal scheme prefix is not repeated in the tests.
 fn purl(suffix: &str) -> String {
@@ -573,11 +577,11 @@ mod versions {
         let pkg_versions = pkg_versions?;
 
         assert_eq!(pkg_versions.len(), 2);
-        assert!(pkg_versions.contains(&"0.3.0".to_owned()));
-        assert!(pkg_versions.contains(&"0.2.0".to_owned()));
+        assert!(pkg_versions.contains(&"0.3.0".parse().unwrap()));
+        assert!(pkg_versions.contains(&"0.2.0".parse().unwrap()));
 
         let iri_versions: Result<Vec<_>, _> = env.versions("urn:kpar:b")?.collect();
-        assert_eq!(iri_versions?, vec!["1.0.0"]);
+        assert_eq!(iri_versions?, vec![v("1.0.0")]);
 
         pkg_versions_mock.assert();
         iri_versions_mock.assert();
@@ -610,7 +614,7 @@ mod versions {
             .collect::<Result<_, _>>()?;
         // Explicit `"available"` and omitted `status` both survive the
         // filter; `yanked` and `removed` are dropped.
-        assert_eq!(versions, vec!["4.0.0", "1.0.0"]);
+        assert_eq!(versions, vec![v("4.0.0"), v("1.0.0")]);
 
         versions_mock.assert();
 
@@ -634,7 +638,7 @@ mod versions {
         let versions: Vec<_> = env
             .versions(purl("admin/proj0"))?
             .collect::<Result<_, _>>()?;
-        assert_eq!(versions, vec!["10.0.0", "10.0.0-beta.1", "2.0.0"]);
+        assert_eq!(versions, vec![v("10.0.0"), v("10.0.0-beta.1"), v("2.0.0")]);
 
         versions_mock.assert();
 
@@ -759,7 +763,7 @@ mod versions {
         let versions: Vec<_> = env
             .versions(purl("admin/proj0"))?
             .collect::<Result<_, _>>()?;
-        assert_eq!(versions, vec!["1.2.3-rc.1"]);
+        assert_eq!(versions, vec![v("1.2.3-rc.1")]);
 
         versions_mock.assert();
 
@@ -947,7 +951,7 @@ mod versions {
         let versions: Vec<_> = env
             .versions(purl("admin/proj0"))?
             .collect::<Result<_, _>>()?;
-        assert_eq!(versions, vec!["0.3.0"]);
+        assert_eq!(versions, vec![v("0.3.0")]);
         versions_mock.assert();
 
         Ok(())
@@ -1009,7 +1013,7 @@ mod versions {
         let versions: Vec<_> = env
             .versions(purl("admin/proj0"))?
             .collect::<Result<_, _>>()?;
-        assert_eq!(versions, vec!["1.0.0"]);
+        assert_eq!(versions, vec![v("1.0.0")]);
 
         redirect_mock.assert();
         target_mock.assert();
@@ -1054,7 +1058,7 @@ mod get_project {
             .create();
 
         let err = env
-            .get_project(purl("nope/nope"), "1.0.0")
+            .get_project(purl("nope/nope"), &"1.0.0".parse().unwrap())
             .expect_err("versions.json 404 must surface as ProjectNotInIndex");
         match inner(err) {
             IndexEnvironmentError::ProjectNotInIndex { url, iri } => {
@@ -1088,7 +1092,7 @@ mod get_project {
             .create();
 
         let err = env
-            .get_project(purl("admin/proj0"), "1.0.0")
+            .get_project(purl("admin/proj0"), &"1.0.0".parse().unwrap())
             .expect_err("5xx on root versions.json must be a hard error");
         match inner(err) {
             IndexEnvironmentError::Fetch(HttpFetchError::Http(
@@ -1122,7 +1126,7 @@ mod get_project {
         let versions_mock = mock_json_get(&mut server, "/admin/proj0/versions.json", body);
 
         let err = env
-            .get_project(purl("admin/proj0"), "0.3.0")
+            .get_project(purl("admin/proj0"), &"0.3.0".parse().unwrap())
             .expect_err("removed entries must hard-fail with VersionRemoved");
         match inner(err) {
             IndexEnvironmentError::VersionRemoved { iri, version, url } => {
@@ -1164,7 +1168,7 @@ mod get_project {
             mock_json_get(&mut server, "/admin/proj0/0.3.0/.project.json", info_json);
         let meta_json_mock = mock_json_get(&mut server, "/admin/proj0/0.3.0/.meta.json", meta_json);
 
-        let project = env.get_project(purl("admin/proj0"), "0.3.0")?;
+        let project = env.get_project(purl("admin/proj0"), &"0.3.0".parse().unwrap())?;
         let (info, _meta) = project
             .get_project()?
             .and_then(crate::project::ProjectDefinition::into_json)
@@ -1200,7 +1204,7 @@ mod get_project {
 
         let meta_json_mock = mock_json_get(&mut server, "/admin/proj0/0.3.0/.meta.json", meta_json);
 
-        let project = env.get_project(purl("admin/proj0"), "0.3.0")?;
+        let project = env.get_project(purl("admin/proj0"), &"0.3.0".parse().unwrap())?;
 
         let inner = project.inner();
         assert_eq!(
@@ -1252,7 +1256,7 @@ mod get_project {
             r#"{"created":"2026-01-01T00:00:00Z"}"#.to_owned(),
         );
 
-        let project = env.get_project(purl("admin/proj0"), "0.3.0")?;
+        let project = env.get_project(purl("admin/proj0"), &"0.3.0".parse().unwrap())?;
         let error = project
             .get_project()
             .expect_err("the metadata is not valid")
@@ -1296,7 +1300,7 @@ mod get_project {
             meta_json,
         );
 
-        let project = env.get_project("urn:kpar:b", "1.0.0")?;
+        let project = env.get_project("urn:kpar:b", &"1.0.0".parse().unwrap())?;
 
         let inner = project.inner();
         assert_eq!(
@@ -1350,7 +1354,7 @@ mod get_project {
 
         let meta_json_mock = mock_json_get(&mut server, "/admin/proj0/0.3.0/.meta.json", meta_json);
 
-        let project = env.get_project(purl("admin/proj0"), "0.3.0")?;
+        let project = env.get_project(purl("admin/proj0"), &"0.3.0".parse().unwrap())?;
         let (info, _) = project
             .get_project()?
             .and_then(crate::project::ProjectDefinition::into_json)
@@ -1403,7 +1407,7 @@ mod get_project {
             meta_json_body(),
         );
 
-        let project = env.get_project(purl("admin/proj0"), "0.3.0")?;
+        let project = env.get_project(purl("admin/proj0"), &"0.3.0".parse().unwrap())?;
         let (info, _) = project
             .get_project()?
             .and_then(crate::project::ProjectDefinition::into_json)
@@ -1463,7 +1467,7 @@ mod get_project {
 
         let meta_json_mock = mock_json_get(&mut server, "/admin/proj0/0.3.0/.meta.json", meta_json);
 
-        let project = env.get_project(purl("admin/proj0"), "0.3.0")?;
+        let project = env.get_project(purl("admin/proj0"), &"0.3.0".parse().unwrap())?;
         let definition = project
             .get_project()
             .expect("textual usage drift must be ignored; server is authoritative")
@@ -1515,7 +1519,7 @@ mod get_project {
             meta_json,
         );
 
-        let project = env.get_project(IRI, "0.3.0")?;
+        let project = env.get_project(IRI, &"0.3.0".parse().unwrap())?;
         let (info, meta) = project
             .get_project()?
             .and_then(crate::project::ProjectDefinition::into_json)
@@ -1580,7 +1584,7 @@ mod get_project {
         // `env.get_project` returns a lazy wrapper; forcing `get_project()` on it
         // triggers the per-version `.project.json` fetch that must surface the
         // 404 as a hard error.
-        let project = env.get_project(purl("admin/proj0"), "0.3.0")?;
+        let project = env.get_project(purl("admin/proj0"), &"0.3.0".parse().unwrap())?;
         let err = project
             .get_project()
             .expect_err("missing .project.json must surface as a hard error");
@@ -1629,7 +1633,7 @@ mod get_project {
             .expect(1)
             .create();
 
-        let project = env.get_project(purl("admin/proj0"), "0.3.0")?;
+        let project = env.get_project(purl("admin/proj0"), &"0.3.0".parse().unwrap())?;
         let err = project
             .get_project()
             .expect_err("missing .meta.json must surface as a hard error");
@@ -1661,7 +1665,7 @@ mod get_project {
         );
 
         let err = env
-            .get_project(purl("admin/proj0"), "9.9.9")
+            .get_project(purl("admin/proj0"), &"9.9.9".parse().unwrap())
             .expect_err("requesting an absent version must error");
         match inner(err) {
             IndexEnvironmentError::VersionNotInIndex { url, version } => {
@@ -1722,7 +1726,7 @@ mod iri {
         // Ask with the raw form; normalization must collapse it onto the
         // normalized bucket.
         let versions: Vec<_> = env.versions(raw_request_iri)?.collect::<Result<_, _>>()?;
-        assert_eq!(versions, vec!["1.0.0"]);
+        assert_eq!(versions, vec![v("1.0.0")]);
 
         versions_mock.assert();
 
@@ -1749,7 +1753,7 @@ mod iri {
         let versions: Vec<_> = env
             .versions("http://example.com:80/")?
             .collect::<Result<_, _>>()?;
-        assert_eq!(versions, vec!["1.0.0"]);
+        assert_eq!(versions, vec![v("1.0.0")]);
 
         versions_mock.assert();
 
@@ -1810,7 +1814,7 @@ mod digest {
 
         let kpar_mock = expect_untouched(&mut server, "GET", "/admin/proj0/0.3.0/project.kpar");
 
-        let project = env.get_project(purl("admin/proj0"), "0.3.0")?;
+        let project = env.get_project(purl("admin/proj0"), &"0.3.0".parse().unwrap())?;
         let digest = project.checksum_canonical_variant()?;
         assert_eq!(digest, ProjectChecksum::Kpar(expected_hex));
 
@@ -1838,7 +1842,7 @@ mod digest {
         let kpar_mock = expect_untouched(&mut server, "GET", "/admin/proj0/0.3.0/project.kpar");
 
         let err = env
-            .get_project(purl("admin/proj0"), "0.3.0")
+            .get_project(purl("admin/proj0"), &"0.3.0".parse().unwrap())
             .expect_err("malformed kpar_digest must surface as a protocol error");
         match inner(err) {
             IndexEnvironmentError::Versions(VersionsJsonError::InvalidVersionEntry {
@@ -1925,7 +1929,7 @@ mod digest {
 
         let kpar_mock = expect_untouched(&mut server, "GET", "/admin/proj0/0.3.0/project.kpar");
 
-        let project = env.get_project(purl("admin/proj0"), "0.3.0")?;
+        let project = env.get_project(purl("admin/proj0"), &"0.3.0".parse().unwrap())?;
         let (info, meta) = project
             .get_project()
             .expect("canonical digest reconciliation must succeed for mixed-case SHA256 meta")
@@ -1985,7 +1989,7 @@ mod caching {
             .expect(1)
             .create();
 
-        let project = env.get_project(purl("admin/proj0"), "0.3.0")?;
+        let project = env.get_project(purl("admin/proj0"), &"0.3.0".parse().unwrap())?;
         // Hit each accessor multiple times in mixed order; cache must hold.
         project.get_project()?;
         project.checksum_canonical_hex()?;
@@ -2026,7 +2030,7 @@ mod caching {
         // per-version documents until the wrapper is forced.
         env.versions(purl("admin/proj0"))?.for_each(drop);
         env.versions(purl("admin/proj0"))?.for_each(drop);
-        env.get_project(purl("admin/proj0"), "0.3.0")?;
+        env.get_project(purl("admin/proj0"), &"0.3.0".parse().unwrap())?;
 
         versions_mock.assert();
         project_json_mock.assert();
@@ -2117,7 +2121,7 @@ mod sources {
             .expect(1)
             .create();
 
-        let project = env.get_project(purl("admin/proj0"), "0.3.0")?;
+        let project = env.get_project(purl("admin/proj0"), &"0.3.0".parse().unwrap())?;
         let err = project
             .read_source("anything.sysml")
             .expect_err("mismatched kpar digest must error");
@@ -2174,7 +2178,7 @@ mod sources {
             .expect(1)
             .create();
 
-        let project = env.get_project(purl("admin/proj0"), "0.3.0")?;
+        let project = env.get_project(purl("admin/proj0"), &"0.3.0".parse().unwrap())?;
         drop(
             project
                 .read_source("anything.sysml")
@@ -2229,7 +2233,7 @@ mod sources {
             .expect(1)
             .create();
 
-        let project = env.get_project(purl("admin/proj0"), "0.3.0")?;
+        let project = env.get_project(purl("admin/proj0"), &"0.3.0".parse().unwrap())?;
         let err = project
             .read_source("anything.sysml")
             .expect_err("invalid zip must error, but not with DigestMismatch");
@@ -2274,7 +2278,7 @@ mod sources {
 
         let head_mock = expect_untouched(&mut server, "HEAD", "/admin/proj0/0.3.0/project.kpar");
 
-        let project = env.get_project(purl("admin/proj0"), "0.3.0")?;
+        let project = env.get_project(purl("admin/proj0"), &"0.3.0".parse().unwrap())?;
         let sources = project.sources(&ProjectContext::default())?;
 
         assert_eq!(sources.len(), 1);
@@ -2337,7 +2341,7 @@ mod discovery {
         let versions: Vec<_> = env
             .versions(purl("admin/proj0"))?
             .collect::<Result<_, _>>()?;
-        assert_eq!(versions, vec!["1.0.0"]);
+        assert_eq!(versions, vec![v("1.0.0")]);
 
         config_mock.assert();
         versions_mock.assert();
@@ -2367,7 +2371,7 @@ mod discovery {
         let versions: Vec<_> = env
             .versions(purl("admin/proj0"))?
             .collect::<Result<_, _>>()?;
-        assert_eq!(versions, vec!["1.0.0"]);
+        assert_eq!(versions, vec![v("1.0.0")]);
 
         config_mock.assert();
         remap_mock.assert();
@@ -2632,7 +2636,7 @@ mod discovery {
         let versions: Vec<_> = env
             .versions(purl("admin/proj0"))?
             .collect::<Result<_, _>>()?;
-        assert_eq!(versions, vec!["1.0.0"]);
+        assert_eq!(versions, vec![v("1.0.0")]);
 
         redirect_mock.assert();
         target_mock.assert();
@@ -2695,7 +2699,7 @@ mod discovery {
         let versions: Vec<_> = env
             .versions(purl("admin/proj0"))?
             .collect::<Result<_, _>>()?;
-        assert_eq!(versions, vec!["1.0.0"]);
+        assert_eq!(versions, vec![v("1.0.0")]);
 
         config_mock.assert();
         versions_mock.assert();
@@ -2732,7 +2736,7 @@ mod discovery {
         let versions: Vec<_> = env
             .versions(purl("admin/proj0"))?
             .collect::<Result<_, _>>()?;
-        assert_eq!(versions, vec!["1.0.0"]);
+        assert_eq!(versions, vec![v("1.0.0")]);
 
         config_mock.assert();
         versions_mock.assert();
@@ -2760,7 +2764,7 @@ mod discovery {
         let versions: Vec<_> = env
             .versions(purl("admin/proj0"))?
             .collect::<Result<_, _>>()?;
-        assert_eq!(versions, vec!["1.0.0"]);
+        assert_eq!(versions, vec![v("1.0.0")]);
 
         config_mock.assert();
         remap_mock.assert();
@@ -2812,7 +2816,7 @@ mod discovery {
         let versions: Vec<_> = env
             .versions(purl("admin/proj0"))?
             .collect::<Result<_, _>>()?;
-        assert_eq!(versions, vec!["1.0.0"]);
+        assert_eq!(versions, vec![v("1.0.0")]);
 
         config_mock.assert();
         versions_mock.assert();

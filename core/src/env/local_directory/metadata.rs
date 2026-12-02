@@ -177,50 +177,46 @@ impl EnvMetadata {
     /// Prefer [`find_project_version`] or [`find_project_version_mut`] where
     /// possible.
     /// Returns `(project_idx, project)`
-    pub(super) fn find_project_version_idx<S: AsRef<str>, V: AsRef<str>>(
+    pub(super) fn find_project_version_idx<S: AsRef<str>>(
         &self,
         identifier: S,
-        version: V,
+        version: &semver::Version,
     ) -> Option<(usize, &EnvProject)> {
         let identifier = identifier.as_ref();
-        let version = version.as_ref();
         self.projects.iter().enumerate().find(|(_idx, p)| {
-            p.version == version && p.identifiers.iter().any(|iri| iri == identifier)
+            p.version == *version && p.identifiers.iter().any(|iri| iri == identifier)
         })
     }
 
-    pub(super) fn find_project_version<S: AsRef<str>, V: AsRef<str>>(
+    pub(super) fn find_project_version<S: AsRef<str>>(
         &self,
         identifier: S,
-        version: V,
+        version: &semver::Version,
     ) -> Option<&EnvProject> {
         let identifier = identifier.as_ref();
-        let version = version.as_ref();
         self.projects
             .iter()
-            .find(|p| p.version == version && p.identifiers.iter().any(|iri| iri == identifier))
+            .find(|p| p.version == *version && p.identifiers.iter().any(|iri| iri == identifier))
     }
 
-    pub(super) fn find_project_version_mut<S: AsRef<str>, V: AsRef<str>>(
+    pub(super) fn find_project_version_mut<S: AsRef<str>>(
         &mut self,
         identifier: S,
-        version: V,
+        version: &semver::Version,
     ) -> Option<&mut EnvProject> {
         let identifier = identifier.as_ref();
-        let version = version.as_ref();
         self.projects
             .iter_mut()
-            .find(|p| p.version == version && p.identifiers.iter().any(|iri| iri == identifier))
+            .find(|p| p.version == *version && p.identifiers.iter().any(|iri| iri == identifier))
     }
 
-    pub(super) fn find_project_version_any_mut<S: AsRef<str>, V: AsRef<str>>(
+    pub(super) fn find_project_version_any_mut<S: AsRef<str>>(
         &mut self,
         identifiers: &[S],
-        version: V,
+        version: &semver::Version,
     ) -> Option<&mut EnvProject> {
-        let version = version.as_ref();
         self.projects.iter_mut().find(|p| {
-            p.version == version
+            p.version == *version
                 && p.identifiers
                     .iter()
                     .any(|iri| identifiers.iter().any(|i| i.as_ref() == iri))
@@ -277,7 +273,7 @@ impl EnvMetadata {
         let project = EnvProject {
             publisher: definition.validated_publisher(),
             name: definition.validated_name(),
-            version: definition.version(),
+            version: definition.semantic_version(),
             path: project
                 .nominal_path()
                 .expect("BUG: no nominal path for project")
@@ -303,7 +299,12 @@ pub struct EnvProject {
     /// Name of the project.
     pub name: ProjectName,
     /// Version of the project.
-    pub version: String,
+    #[serde(deserialize_with = "crate::project::utils::deserialize_version")]
+    #[cfg_attr(
+        feature = "python",
+        pyo3(into_py_with = crate::project::utils::version_to_py)
+    )]
+    pub version: semver::Version,
     /// Path to the root directory of the project.
     /// If the project is not `editable` this should be relative
     /// to the env directory and otherwise it should be relative
@@ -399,7 +400,7 @@ impl EnvProject {
             table.insert("publisher", value(publisher.as_str()));
         }
         table.insert("name", value(self.name.as_str()));
-        table.insert("version", value(&self.version));
+        table.insert("version", value(self.version.to_string()));
         table.insert("path", value(self.path.as_str()));
         if !self.identifiers.is_empty() {
             table.insert(

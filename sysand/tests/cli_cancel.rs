@@ -64,7 +64,7 @@ fn app_locked_against(url: &str) -> Result<(Utf8TempDir, Utf8PathBuf), Box<dyn E
             Project {
                 publisher: Some(ProjectPublisher::parse("acme".to_owned()).unwrap()),
                 name: ProjectName::parse("app".to_owned()).unwrap(),
-                version: "0.1.0".to_owned(),
+                version: "0.1.0".parse().unwrap(),
                 exports: vec![],
                 identifiers: vec![],
                 usages: vec![Usage::from_str_unchecked("pkg:sysand/mock/dep")],
@@ -75,7 +75,7 @@ fn app_locked_against(url: &str) -> Result<(Utf8TempDir, Utf8PathBuf), Box<dyn E
             Project {
                 publisher: Some(ProjectPublisher::parse("mock".to_owned()).unwrap()),
                 name: ProjectName::parse("dep".to_owned()).unwrap(),
-                version: "1.0.0".to_owned(),
+                version: "1.0.0".parse().unwrap(),
                 exports: vec![],
                 identifiers: vec!["pkg:sysand/mock/dep".to_owned()],
                 usages: vec![],

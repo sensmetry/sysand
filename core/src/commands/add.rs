@@ -90,12 +90,18 @@ pub enum IndexSpellingError<EnvError, ProjectError> {
         "version {version} of `{usage}` installed in the local environment has no project \
          information"
     )]
-    MissingInfo { usage: String, version: String },
+    MissingInfo {
+        usage: String,
+        version: semver::Version,
+    },
     #[error(
         "index usage `{usage}` cannot be used: version {version} installed in the local \
          environment declares no publisher"
     )]
-    NoPublisher { usage: String, version: String },
+    NoPublisher {
+        usage: String,
+        version: semver::Version,
+    },
     #[error(
         "index usage `{usage}` is rejected because its spelling does not match the project's: \
          version {version} installed in the local environment declares itself `{spelling}`;\n\
@@ -103,7 +109,7 @@ pub enum IndexSpellingError<EnvError, ProjectError> {
     )]
     Misspelled {
         usage: String,
-        version: String,
+        version: semver::Version,
         spelling: String,
     },
     #[error(
@@ -112,7 +118,7 @@ pub enum IndexSpellingError<EnvError, ProjectError> {
     )]
     NotIndexSpelling {
         usage: String,
-        version: String,
+        version: semver::Version,
         spelling: String,
     },
     #[error(
@@ -121,7 +127,7 @@ pub enum IndexSpellingError<EnvError, ProjectError> {
     )]
     OtherProject {
         usage: String,
-        version: String,
+        version: semver::Version,
         spelling: String,
     },
 }
@@ -187,18 +193,18 @@ pub fn spell_index_usage<Env: ReadEnvironment>(
             spelling: format!("{found_publisher}/{found_name}"),
         });
     }
-    let (found_publisher, found_name) = (found_publisher.into_string(), found_name.into_string());
-    if normalized || (found_publisher == publisher.as_str() && found_name == name.as_str()) {
-        let spelling = format!("{found_publisher}/{found_name}");
+    if normalized
+        || (found_publisher.as_str() == publisher.as_str() && found_name.as_str() == name.as_str())
+    {
         match (
-            IndexPublisher::parse(found_publisher),
-            IndexName::parse(found_name),
+            IndexPublisher::try_from(&found_publisher),
+            IndexName::try_from(&found_name),
         ) {
             (Ok(publisher), Ok(name)) => Ok((publisher, name)),
             _ => Err(IndexSpellingError::NotIndexSpelling {
                 usage,
                 version,
-                spelling,
+                spelling: format!("{found_publisher}/{found_name}"),
             }),
         }
     } else {

@@ -181,7 +181,7 @@ fn minimal_to_toml() {
         vec![Project {
             name: ProjectName::parse("a".to_owned()).unwrap(),
             publisher: None,
-            version: "0.0.1".to_owned(),
+            version: "0.0.1".parse().unwrap(),
             exports: vec![],
             identifiers: vec![],
             usages: vec![],
@@ -202,7 +202,7 @@ fn many_projects_to_toml() {
             Project {
                 name: ProjectName::parse("One".to_owned()).unwrap(),
                 publisher: Some(ProjectPublisher::parse("Pub 1".to_owned()).unwrap()),
-                version: "0.0.1".to_owned(),
+                version: "0.0.1".parse().unwrap(),
                 exports: vec![],
                 identifiers: vec![],
                 usages: vec![],
@@ -211,7 +211,7 @@ fn many_projects_to_toml() {
             Project {
                 name: ProjectName::parse("Two".to_owned()).unwrap(),
                 publisher: None,
-                version: "0.0.2".to_owned(),
+                version: "0.0.2".parse().unwrap(),
                 exports: vec![],
                 identifiers: vec![],
                 usages: vec![],
@@ -220,7 +220,7 @@ fn many_projects_to_toml() {
             Project {
                 name: ProjectName::parse("Three".to_owned()).unwrap(),
                 publisher: Some(ProjectPublisher::parse("Pub 3".to_owned()).unwrap()),
-                version: "0.0.3".to_owned(),
+                version: "0.0.3".parse().unwrap(),
                 exports: vec![],
                 identifiers: vec![],
                 usages: vec![],
@@ -251,7 +251,7 @@ fn one_export_to_toml() {
         vec![Project {
             name: ProjectName::parse("One Package".to_owned()).unwrap(),
             publisher: None,
-            version: "0.1.1".to_owned(),
+            version: "0.1.1".parse().unwrap(),
             exports: vec!["PackageName".to_owned()],
             identifiers: vec![],
             usages: vec![],
@@ -274,7 +274,7 @@ fn many_exports_to_toml() {
         vec![Project {
             name: ProjectName::parse("Three Packages".to_owned()).unwrap(),
             publisher: None,
-            version: "0.1.3".to_owned(),
+            version: "0.1.3".parse().unwrap(),
             exports: vec![
                 "Package1".to_owned(),
                 "Package2".to_owned(),
@@ -303,7 +303,7 @@ fn one_iri_to_toml() {
         vec![Project {
             name: ProjectName::parse("One IRI".to_owned()).unwrap(),
             publisher: None,
-            version: "0.2.1".to_owned(),
+            version: "0.2.1".parse().unwrap(),
             exports: vec![],
             identifiers: vec!["urn:kpar:example".to_owned()],
             usages: vec![],
@@ -326,7 +326,7 @@ fn many_identifiers_to_toml() {
         vec![Project {
             name: ProjectName::parse("Three IRIs".to_owned()).unwrap(),
             publisher: None,
-            version: "0.2.3".to_owned(),
+            version: "0.2.3".parse().unwrap(),
             exports: vec![],
             identifiers: vec![
                 "urn:kpar:example".to_owned(),
@@ -355,7 +355,7 @@ fn one_source_to_toml() {
         vec![Project {
             name: ProjectName::parse("One source".to_owned()).unwrap(),
             publisher: None,
-            version: "0.4.1".to_owned(),
+            version: "0.4.1".parse().unwrap(),
             exports: vec![],
             identifiers: vec![],
             usages: vec![],
@@ -380,7 +380,7 @@ fn many_sources_to_toml() {
         vec![Project {
             name: ProjectName::parse("Seven sources".to_owned()).unwrap(),
             publisher: None,
-            version: "0.4.7".to_owned(),
+            version: "0.4.7".parse().unwrap(),
             exports: vec![],
             identifiers: vec![],
             usages: vec![],
@@ -444,7 +444,7 @@ fn one_usage_to_toml() {
         vec![Project {
             name: ProjectName::parse("One usage".to_owned()).unwrap(),
             publisher: None,
-            version: "0.5.1".to_owned(),
+            version: "0.5.1".parse().unwrap(),
             exports: vec![],
             identifiers: vec![],
             usages: vec![Usage::from_str_unchecked("urn:kpar:usage")],
@@ -467,7 +467,7 @@ fn many_usage_to_toml() {
         vec![Project {
             name: ProjectName::parse("Three usages".to_owned()).unwrap(),
             publisher: None,
-            version: "0.5.3".to_owned(),
+            version: "0.5.3".parse().unwrap(),
             exports: vec![],
             identifiers: vec![],
             usages: vec![
@@ -561,7 +561,7 @@ fn make_project<N: AsRef<str>, S: AsRef<str>>(
     Project {
         name: ProjectName::parse(name.as_ref().to_owned()).unwrap(),
         publisher: publisher.map(|p| ProjectPublisher::parse(p).unwrap()),
-        version: version.as_ref().to_owned(),
+        version: version.as_ref().parse().unwrap(),
         exports: exports.iter().map(|s| String::from(*s)).collect(),
         identifiers: identifiers.iter().map(|s| String::from(*s)).collect(),
         usages: usages.to_vec(),
@@ -687,26 +687,27 @@ fn validate_unsupported_lock_version() {
 }
 
 #[test]
-fn validate_non_semver_project_version() {
-    let Err(err) = (Lock {
-        lock_version: CURRENT_LOCK_VERSION.to_owned(),
-        projects: vec![Project {
-            publisher: Some(ProjectPublisher::parse("acme".to_owned()).unwrap()),
-            name: ProjectName::parse("app".to_owned()).unwrap(),
-            version: "2023-11".to_owned(),
-            exports: vec![],
-            identifiers: vec!["urn:app".to_owned()],
-            usages: vec![],
-            sources: vec![],
-        }],
-    })
-    .validate() else {
+fn non_semver_project_version_is_rejected_by_lockfile_parse() {
+    let lockfile = format!(
+        r#"{LOCKFILE_PREFIX}lock_version = "{CURRENT_LOCK_VERSION}"
+
+[[project]]
+name = "app"
+version = "2023-11"
+identifiers = ["urn:app"]
+"#
+    );
+
+    let Err(err) = Lock::parse(&lockfile) else {
         panic!("a non-semver version must be refused")
     };
-    assert_matches!(
-        err,
-        ValidationError::InvalidProjectVersion { name, version, source: _ }
-            if name == "app" && version == "2023-11"
+    let ParseError::Toml(_) = &err else {
+        panic!("expected TOML parse error for a non-semver version, got {err:?}")
+    };
+    assert!(
+        err.to_string()
+            .contains("invalid semantic version `2023-11`"),
+        "{err}"
     );
 }
 
@@ -842,7 +843,7 @@ fn validate_checksum_invalid_digest_all_source_types() {
             projects: vec![Project {
                 name: ProjectName::parse("a".to_owned()).unwrap(),
                 publisher: None,
-                version: "0.0.1".to_owned(),
+                version: "0.0.1".parse().unwrap(),
                 exports: vec![],
                 identifiers: vec![],
                 usages: vec![],
@@ -869,7 +870,7 @@ fn validate_kpar_digest_rejects_uppercase() {
         projects: vec![Project {
             name: ProjectName::parse("Indexed".to_owned()).unwrap(),
             publisher: None,
-            version: "0.0.1".to_owned(),
+            version: "0.0.1".parse().unwrap(),
             exports: vec![],
             identifiers: vec!["urn:kpar:indexed".to_owned()],
             usages: vec![],
@@ -1106,7 +1107,7 @@ fn canonicalize_checksums() {
         projects: vec![Project {
             name: ProjectName::parse("a".to_owned()).unwrap(),
             publisher: None,
-            version: "0.0.1".to_owned(),
+            version: "0.0.1".parse().unwrap(),
             exports: vec![],
             identifiers: vec!["urn:kpar:a".to_owned()],
             usages: vec![],
@@ -1247,7 +1248,7 @@ fn lock_project_with_urn_sysand_identifier_to_toml() {
         vec![Project {
             name: ProjectName::parse("my-lib".to_owned()).unwrap(),
             publisher: Some(ProjectPublisher::parse("ab".to_owned()).unwrap()),
-            version: "1.0.0".to_owned(),
+            version: "1.0.0".parse().unwrap(),
             exports: vec![],
             identifiers: vec!["urn:sysand:ab/my-lib".to_owned()],
             usages: vec![],
@@ -1417,7 +1418,7 @@ fn project_with_sources(sources: Vec<Source>) -> Project {
     Project {
         publisher: None,
         name: ProjectName::parse("p".to_owned()).unwrap(),
-        version: "1.0.0".to_owned(),
+        version: "1.0.0".parse().unwrap(),
         exports: vec![],
         identifiers: vec![],
         usages: vec![],
@@ -1440,7 +1441,7 @@ fn workspace_root_project(
     Project {
         publisher: publisher.map(|p| ProjectPublisher::parse(p.to_owned()).unwrap()),
         name: ProjectName::parse(name.to_owned()).unwrap(),
-        version: "1.0.0".to_owned(),
+        version: "1.0.0".parse().unwrap(),
         exports: vec![],
         identifiers: vec![],
         usages: usages
@@ -1458,7 +1459,7 @@ fn dep_project(name: &str, identifier: &str, usages: &[&str]) -> Project {
     Project {
         publisher: None,
         name: ProjectName::parse(name.to_owned()).unwrap(),
-        version: "1.0.0".to_owned(),
+        version: "1.0.0".parse().unwrap(),
         exports: vec![],
         identifiers: vec![identifier.to_owned()],
         usages: usages
@@ -1737,7 +1738,7 @@ fn lockfile_write_then_read_roundtrips() {
         projects: vec![Project {
             publisher: None,
             name: ProjectName::parse("Root".to_owned()).unwrap(),
-            version: "1.0.0".to_owned(),
+            version: "1.0.0".parse().unwrap(),
             exports: vec![],
             identifiers: vec![],
             usages: vec![],

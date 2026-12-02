@@ -48,13 +48,13 @@ fn uris_lists_a_project_once_however_many_versions_are_installed() {
     ]);
     assert_eq!(uris_of(&env), ["urn:kpar:a", "urn:kpar:b"]);
 
-    let versions: Vec<String> = env
+    let versions: Vec<Version> = env
         .versions("urn:kpar:a")
         .unwrap()
         .into_iter()
         .map(Result::unwrap)
         .collect();
-    assert_eq!(versions, ["1.0.0", "2.0.0"]);
+    assert_eq!(versions, [Version::new(1, 0, 0), Version::new(2, 0, 0)]);
 }
 
 /// Builds a real `.sysand` directory holding one installed project, and
@@ -104,7 +104,9 @@ identifiers = ["urn:kpar:example"]
 }
 
 fn src_checksum_of(env: &LocalDirectoryEnvironment) -> String {
-    let project = env.get_project("urn:kpar:example", "1.0.0").unwrap();
+    let project = env
+        .get_project("urn:kpar:example", &"1.0.0".parse().unwrap())
+        .unwrap();
     let sources = project.sources(&ProjectContext::default()).unwrap();
     match sources.as_slice() {
         [
@@ -160,7 +162,9 @@ fn installed_project_reports_a_source_that_may_offer_multiple_versions() {
     let dir = camino_tempfile::tempdir().unwrap();
     let (env, _computed) = env_with_installed_project(dir.path(), None);
 
-    let project = env.get_project("urn:kpar:example", "1.0.0").unwrap();
+    let project = env
+        .get_project("urn:kpar:example", &"1.0.0".parse().unwrap())
+        .unwrap();
 
     assert!(
         project.source_may_offer_multiple_versions(),
@@ -194,7 +198,7 @@ identifiers = ["urn:kpar:example"]
             metadata: EnvMetadata::from_str(&toml).unwrap(),
         };
 
-        let result = env.put_project("urn:kpar:example", "1.0.0", None, |_| {
+        let result = env.put_project("urn:kpar:example", &"1.0.0".parse().unwrap(), None, |_| {
             Err::<(), _>("the project must not be written")
         });
 
@@ -234,7 +238,7 @@ editable = true
         metadata: EnvMetadata::from_str(toml).unwrap(),
     };
     assert_matches!(
-        env.get_project("urn:kpar:example", "1.0.0"),
+        env.get_project("urn:kpar:example", &"1.0.0".parse().unwrap()),
         Err(LocalReadError::PathAboveRoot { file: _, path }) if &*path == "../../example"
     );
 }

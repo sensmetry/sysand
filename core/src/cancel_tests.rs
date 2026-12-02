@@ -194,18 +194,21 @@ fn environment_adapter_propagates_the_token() {
         async fn has_async<S: AsRef<str>>(&self, uri: S) -> Result<bool, Self::ReadError> {
             crate::env::has_by_scan_async(self, uri.as_ref()).await
         }
-        type VersionStream = Self::UriStream;
+        type VersionStream =
+            futures::stream::Iter<std::vec::IntoIter<Result<semver::Version, Self::ReadError>>>;
         async fn versions_async<S: AsRef<str>>(
             &self,
             _uri: S,
         ) -> Result<Self::VersionStream, Self::ReadError> {
-            Ok(futures::stream::iter(vec![Ok("1.0.0".to_owned())]))
+            Ok(futures::stream::iter(vec![Ok(semver::Version::new(
+                1, 0, 0,
+            ))]))
         }
         type InterchangeProjectRead = Stalled;
-        async fn get_project_async<S: AsRef<str>, T: AsRef<str>>(
+        async fn get_project_async<S: AsRef<str>>(
             &self,
             _uri: S,
-            _version: T,
+            _version: &semver::Version,
         ) -> Result<Self::InterchangeProjectRead, Self::ReadError> {
             Ok(Stalled)
         }
@@ -214,7 +217,9 @@ fn environment_adapter_propagates_the_token() {
     let env = OneProject.to_tokio_sync(runtime(), token.clone());
     let uris: Vec<_> = env.uris().unwrap().collect();
     assert_eq!(uris.len(), 1);
-    let project = env.get_project("urn:one", "1.0.0").unwrap();
+    let project = env
+        .get_project("urn:one", &semver::Version::new(1, 0, 0))
+        .unwrap();
     token.cancel();
     assert_matches!(project.get_project(), Err(Cancellable::Cancelled(_)));
     assert_matches!(env.uris(), Err(Cancellable::Cancelled(_)));

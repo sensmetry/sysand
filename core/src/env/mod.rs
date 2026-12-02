@@ -4,6 +4,7 @@
 use std::{fmt::Debug, sync::Arc};
 
 use futures::{Stream, StreamExt as _, TryStreamExt as _};
+use semver::Version;
 use thiserror::Error;
 
 use crate::{
@@ -81,28 +82,27 @@ pub trait ReadEnvironment {
     /// multiple URIs, only the first one is returned
     fn uris(&self) -> Result<Self::UriIter, Self::ReadError>;
 
-    type VersionIter: IntoIterator<Item = Result<String, Self::ReadError>>;
+    type VersionIter: IntoIterator<Item = Result<Version, Self::ReadError>>;
     fn versions<S: AsRef<str>>(&self, uri: S) -> Result<Self::VersionIter, Self::ReadError>;
 
     type InterchangeProjectRead: ProjectRead + Debug;
-    fn get_project<S: AsRef<str>, T: AsRef<str>>(
+    fn get_project<S: AsRef<str>>(
         &self,
         uri: S,
-        version: T,
+        version: &Version,
     ) -> Result<Self::InterchangeProjectRead, Self::ReadError>;
 
     /// Whether a project is stored under `uri`, as listed by [`Self::uris`].
     /// [`has_by_scan`] is the fallback that lists every project.
     fn has<S: AsRef<str>>(&self, uri: S) -> Result<bool, Self::ReadError>;
 
-    fn has_version<S: AsRef<str>, V: AsRef<str>>(
+    fn has_version<S: AsRef<str>>(
         &self,
         uri: S,
-        version: V,
+        version: &Version,
     ) -> Result<bool, Self::ReadError> {
         for res in self.versions(&uri)? {
-            let v = res?;
-            if v == version.as_ref() {
+            if res? == *version {
                 return Ok(true);
             }
         }
@@ -117,7 +117,7 @@ pub trait ReadEnvironment {
 
         let projects: Result<Vec<_>, _> = versions?
             .into_iter()
-            .map(|v| self.get_project(&uri, v))
+            .map(|v| self.get_project(&uri, &v))
             .collect();
 
         projects
@@ -140,17 +140,17 @@ pub trait ReadEnvironmentAsync {
     /// has multiple URIs, only the first one is returned
     fn uris_async(&self) -> impl Future<Output = Result<Self::UriStream, Self::ReadError>>;
 
-    type VersionStream: Stream<Item = Result<String, Self::ReadError>>;
+    type VersionStream: Stream<Item = Result<Version, Self::ReadError>>;
     fn versions_async<S: AsRef<str>>(
         &self,
         uri: S,
     ) -> impl Future<Output = Result<Self::VersionStream, Self::ReadError>>;
 
     type InterchangeProjectRead: ProjectReadAsync + Debug;
-    fn get_project_async<S: AsRef<str>, T: AsRef<str>>(
+    fn get_project_async<S: AsRef<str>>(
         &self,
         uri: S,
-        version: T,
+        version: &Version,
     ) -> impl Future<Output = Result<Self::InterchangeProjectRead, Self::ReadError>>;
 
     /// Whether a project is stored under `uri`, as listed by [`Self::uris_async`].
@@ -164,15 +164,14 @@ pub trait ReadEnvironmentAsync {
         closure_returning_async_block,
         reason = "`try_any` needs an `FnMut`, which an async closure capturing `needle` is not"
     )]
-    fn has_version_async<S: AsRef<str>, V: AsRef<str>>(
+    fn has_version_async<S: AsRef<str>>(
         &self,
         uri: S,
-        version: V,
+        version: &Version,
     ) -> impl Future<Output = Result<bool, Self::ReadError>> {
         async move {
-            let needle = version.as_ref();
             let versions = self.versions_async(&uri).await?;
-            versions.try_any(|v| async move { v == needle }).await
+            versions.try_any(|v| async move { v == *version }).await
         }
     }
 
@@ -184,7 +183,7 @@ pub trait ReadEnvironmentAsync {
             futures::future::join_all(
                 self.versions_async(&uri)
                     .await?
-                    .map(async |v| self.get_project_async(&uri, v?).await)
+                    .map(async |v| self.get_project_async(&uri, &v?).await)
                     .collect::<Vec<_>>()
                     .await,
             )
@@ -247,10 +246,10 @@ where
 
     type InterchangeProjectRead = AsAsyncProject<<T as ReadEnvironment>::InterchangeProjectRead>;
 
-    async fn get_project_async<S: AsRef<str>, V: AsRef<str>>(
+    async fn get_project_async<S: AsRef<str>>(
         &self,
         uri: S,
-        version: V,
+        version: &Version,
     ) -> Result<Self::InterchangeProjectRead, Self::ReadError> {
         Ok(AsAsyncProject {
             inner: self.inner.get_project(uri, version)?,
@@ -347,10 +346,10 @@ where
     type InterchangeProjectRead =
         AsSyncProjectTokio<<T as ReadEnvironmentAsync>::InterchangeProjectRead>;
 
-    fn get_project<S: AsRef<str>, V: AsRef<str>>(
+    fn get_project<S: AsRef<str>>(
         &self,
         uri: S,
-        version: V,
+        version: &Version,
     ) -> Result<Self::InterchangeProjectRead, Self::ReadError> {
         let project = self
             .bridge
@@ -377,10 +376,10 @@ pub trait WriteEnvironment: ReadEnvironment {
     // TODO: Should this be replaced by a transactional interface?
     /// Install a project in the environment. The project files will be copied into
     /// the environment, so this is not suitable for editable projects
-    fn put_project<S: AsRef<str>, T: AsRef<str>, F, CE>(
+    fn put_project<S: AsRef<str>, F, CE>(
         &mut self,
         uri: S,
-        version: T,
+        version: &Version,
         checksum: Option<ProjectChecksum>,
         // Fills the allocated project; on error the implementation can recover
         write_project: F,
@@ -388,10 +387,10 @@ pub trait WriteEnvironment: ReadEnvironment {
     where
         F: FnOnce(&mut Self::InterchangeProjectMut) -> Result<(), CE>;
 
-    fn del_project_version<S: AsRef<str>, T: AsRef<str>>(
+    fn del_project_version<S: AsRef<str>>(
         &mut self,
         uri: S,
-        version: T,
+        version: &Version,
     ) -> Result<(), Self::WriteError>;
 
     fn del_uri<S: AsRef<str>>(&mut self, uri: S) -> Result<(), Self::WriteError>;
@@ -400,10 +399,10 @@ pub trait WriteEnvironment: ReadEnvironment {
     /// one it installed and may remove. An entry that only points at a
     /// project used in place (an editable project or a workspace member)
     /// is not one; neither is a version it does not have.
-    fn is_installed<S: AsRef<str>, T: AsRef<str>>(
+    fn is_installed<S: AsRef<str>>(
         &self,
         uri: S,
-        version: T,
+        version: &Version,
     ) -> Result<bool, Self::WriteError>;
 
     // TODO: decide what to return here in these cases:
@@ -411,10 +410,10 @@ pub trait WriteEnvironment: ReadEnvironment {
     //   (callers do not need to tell the two apart)
     // - checksum does not match: Ok(Mismatch)
     // - checksum matches: Ok(Match)
-    fn has_version_verified<S: AsRef<str>, V: AsRef<str>>(
+    fn has_version_verified<S: AsRef<str>>(
         &self,
         uri: S,
-        version: V,
+        version: &Version,
         checksum: &ProjectChecksum,
     ) -> Result<ProjectChecksumResult, Self::ReadError>;
 }

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 // SPDX-FileCopyrightText: © 2025 Sysand contributors <opensource@sensmetry.com>
 
-use std::fmt::Write as _;
+use semver::Version;
 use thiserror::Error;
 use typed_path::{Utf8UnixPath, Utf8UnixPathBuf};
 
@@ -88,24 +88,31 @@ impl ReadEnvironment for LocalBrowserStorageEnvironment {
         sysand_core::env::has_by_scan(self, uri.as_ref())
     }
 
-    type VersionIter = Vec<Result<String, Error>>;
+    type VersionIter = Vec<Result<Version, Error>>;
 
     fn versions<S: AsRef<str>>(&self, uri: S) -> Result<Self::VersionIter, Self::ReadError> {
         let versions = self.vfs.read_string(self.versions_path(uri))?;
 
-        Ok(versions.lines().map(|s| Ok(s.to_owned())).collect())
+        Ok(versions
+            .lines()
+            .map(|line| {
+                Version::parse(line).map_err(|e| {
+                    Error::InvalidEnvironment(format!("invalid version `{line}`: {e}"))
+                })
+            })
+            .collect())
     }
 
     type InterchangeProjectRead = ProjectLocalBrowserStorage;
 
-    fn get_project<S: AsRef<str>, T: AsRef<str>>(
+    fn get_project<S: AsRef<str>>(
         &self,
         uri: S,
-        version: T,
+        version: &Version,
     ) -> Result<Self::InterchangeProjectRead, Self::ReadError> {
         Ok(ProjectLocalBrowserStorage {
             vfs: self.vfs.clone(),
-            root_path: self.project_path(&uri, &version),
+            root_path: self.project_path(&uri, version.to_string()),
             expected_checksum: None,
         })
     }
@@ -116,16 +123,17 @@ impl WriteEnvironment for LocalBrowserStorageEnvironment {
 
     type InterchangeProjectMut = ProjectLocalBrowserStorage;
 
-    fn put_project<S: AsRef<str>, T: AsRef<str>, F, E>(
+    fn put_project<S: AsRef<str>, F, E>(
         &mut self,
         uri: S,
-        version: T,
+        version: &Version,
         _checksum: Option<ProjectChecksum>,
         write_project: F,
     ) -> Result<Self::InterchangeProjectMut, PutProjectError<Self::WriteError, E>>
     where
         F: FnOnce(&mut Self::InterchangeProjectMut) -> Result<(), E>,
     {
+        let version = version.to_string();
         let mut project = ProjectLocalBrowserStorage {
             vfs: self.vfs.clone(),
             root_path: self.project_path(&uri, &version),
@@ -143,13 +151,16 @@ impl WriteEnvironment for LocalBrowserStorageEnvironment {
 
         let mut found = false;
         for current_version in current_versions.lines() {
-            if current_version == version.as_ref() {
+            if current_version == version {
                 found = true;
             }
         }
 
         if !found {
-            write!(current_versions, "\n{}", version.as_ref()).unwrap();
+            if !current_versions.is_empty() {
+                current_versions.push('\n');
+            }
+            current_versions.push_str(&version);
         }
 
         self.vfs
@@ -160,27 +171,28 @@ impl WriteEnvironment for LocalBrowserStorageEnvironment {
         Ok(project)
     }
 
-    fn del_project_version<S: AsRef<str>, T: AsRef<str>>(
+    fn del_project_version<S: AsRef<str>>(
         &mut self,
         uri: S,
-        version: T,
+        version: &Version,
     ) -> Result<(), Self::WriteError> {
+        let version = version.to_string();
         let current_versions = self
             .vfs
             .read_string(self.versions_path(&uri))
             .map_err(Error::LocalStorage)?;
 
-        let mut kept_versions = String::new();
+        let mut kept_versions = Vec::new();
 
         let mut found = false;
         for current_version in current_versions.lines() {
-            if current_version == version.as_ref() {
+            if current_version == version {
                 found = true;
             } else {
-                kept_versions.push('\n');
-                kept_versions.push_str(current_version);
+                kept_versions.push(current_version);
             }
         }
+        let kept_versions = kept_versions.join("\n");
 
         if found {
             // TODO: This should also try to delete the project files themselves!
@@ -198,19 +210,19 @@ impl WriteEnvironment for LocalBrowserStorageEnvironment {
     }
 
     /// Every project here is a copy.
-    fn is_installed<S: AsRef<str>, T: AsRef<str>>(
+    fn is_installed<S: AsRef<str>>(
         &self,
         uri: S,
-        version: T,
+        version: &Version,
     ) -> Result<bool, Self::WriteError> {
         self.has_version(uri, version)
     }
 
     // TODO: fix this when this env contains sufficient info
-    fn has_version_verified<S: AsRef<str>, V: AsRef<str>>(
+    fn has_version_verified<S: AsRef<str>>(
         &self,
         _uri: S,
-        _version: V,
+        _version: &Version,
         _checksum: &ProjectChecksum,
     ) -> Result<ProjectChecksumResult, Self::ReadError> {
         Ok(ProjectChecksumResult::ChecksumNotPresent)

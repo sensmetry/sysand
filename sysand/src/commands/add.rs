@@ -641,7 +641,7 @@ fn settle_from_lock(
     };
     let version_constraint = match version_constraint {
         Some(version_constraint) => version_constraint,
-        None => VersionReq::parse(&format!("^{}", locked.version))?,
+        None => sysand_core::model::caret_requirement(&locked.version),
     };
     let settled = InterchangeProjectUsageRaw::Index {
         publisher: publisher.as_str().to_owned(),

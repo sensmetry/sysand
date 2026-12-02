@@ -392,8 +392,7 @@ fn resolve_remote_target<Policy: HTTPAuthentication>(
         return Ok(Usage::Index {
             publisher,
             name,
-            version_constraint: semver::VersionReq::parse(&format!("^{version}"))
-                .map_err(|e| format!("`^{version}` is not a version requirement: {e}"))?,
+            version_constraint: sysand_core::model::caret_requirement(&version),
         });
     }
 

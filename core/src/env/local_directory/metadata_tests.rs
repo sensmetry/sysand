@@ -249,7 +249,7 @@ fn version_0_1_is_migrated_to_current_version() {
 
     // Found by the new identifier, and written as the current version
     assert!(
-        meta.find_project_version("urn:sysand:acme-inc/lib", "1.0.0")
+        meta.find_project_version("urn:sysand:acme-inc/lib", &"1.0.0".parse().unwrap())
             .is_some()
     );
     let text = meta.to_string();
@@ -273,7 +273,7 @@ identifiers = [
 ]
 "#;
     let meta = EnvMetadata::from_str(toml).unwrap();
-    let found = meta.find_project_version("urn:kpar:my-dep", "1.0.0");
+    let found = meta.find_project_version("urn:kpar:my-dep", &"1.0.0".parse().unwrap());
     assert!(found.is_some());
     assert_eq!(found.unwrap().name.as_str(), "my-dep");
 }
@@ -294,7 +294,7 @@ identifiers = [
 ]
 "#;
     let meta = EnvMetadata::from_str(toml).unwrap();
-    let found = meta.find_project_version("urn:sysand:ab/my-lib", "1.0.0");
+    let found = meta.find_project_version("urn:sysand:ab/my-lib", &"1.0.0".parse().unwrap());
     assert!(found.is_some());
     let project = found.unwrap();
     assert_eq!(project.name.as_str(), "my-lib");
@@ -336,7 +336,7 @@ identifiers = [
     assert_eq!(consumer.usages, vec!["urn:sysand:ab/my-lib"]);
 
     let dep = meta
-        .find_project_version("urn:sysand:ab/my-lib", "1.0.0")
+        .find_project_version("urn:sysand:ab/my-lib", &"1.0.0".parse().unwrap())
         .unwrap();
     assert_eq!(dep.name.as_str(), "my-lib");
 }

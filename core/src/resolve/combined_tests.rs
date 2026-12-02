@@ -342,7 +342,7 @@ fn directory_usage_missing_path_falls_back_to_env_resolver() {
 
     let env = MemoryStorageEnvironment::from([(
         "pkg:sysand/acme/widget".to_owned(),
-        "1.0.0".to_owned(),
+        semver::Version::new(1, 0, 0),
         widget,
     )]);
 

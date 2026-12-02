@@ -50,7 +50,7 @@ fn synced_app(deps: &[&str]) -> Result<(Utf8TempDir, Utf8PathBuf), Box<dyn Error
     let mut projects = vec![Project {
         publisher: Some(ProjectPublisher::parse("acme".to_owned()).unwrap()),
         name: ProjectName::parse("app".to_owned()).unwrap(),
-        version: "0.1.0".to_owned(),
+        version: "0.1.0".parse().unwrap(),
         exports: vec![],
         identifiers: vec![],
         usages: deps
@@ -70,7 +70,7 @@ fn synced_app(deps: &[&str]) -> Result<(Utf8TempDir, Utf8PathBuf), Box<dyn Error
         projects.push(Project {
             publisher: Some(ProjectPublisher::parse("acme".to_owned()).unwrap()),
             name: ProjectName::parse((*dep).to_owned()).unwrap(),
-            version: "1.0.0".to_owned(),
+            version: "1.0.0".parse().unwrap(),
             exports: vec![],
             identifiers: vec![format!("urn:{dep}")],
             usages: vec![],

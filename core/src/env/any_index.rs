@@ -240,10 +240,10 @@ impl<Policy: HTTPAuthentication> ReadEnvironmentAsync for AnyIndexEnvironment<Po
 
     type InterchangeProjectRead = AnyIndexProject<Policy>;
 
-    async fn get_project_async<S: AsRef<str>, T: AsRef<str>>(
+    async fn get_project_async<S: AsRef<str>>(
         &self,
         uri: S,
-        version: T,
+        version: &semver::Version,
     ) -> Result<Self::InterchangeProjectRead, Self::ReadError> {
         Ok(match self {
             Self::Remote(env) => {

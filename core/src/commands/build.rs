@@ -774,16 +774,7 @@ fn local_target_usage<E: ErrorBound>(
 
 /// `^<version>`.
 fn caret(version: &semver::Version) -> String {
-    semver::VersionReq {
-        comparators: vec![semver::Comparator {
-            op: semver::Op::Caret,
-            major: version.major,
-            minor: Some(version.minor),
-            patch: Some(version.patch),
-            pre: version.pre.clone(),
-        }],
-    }
-    .to_string()
+    crate::model::caret_requirement(version).to_string()
 }
 
 /// Every member, with the manifest the workspace load parsed.

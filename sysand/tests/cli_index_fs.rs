@@ -110,7 +110,11 @@ fn locked_dep_source(lock: &Lock) -> Source {
         .iter()
         .find(|p| p.name.as_str() == "dep")
         .expect("the dependency is locked");
-    assert_eq!(dep.version, "0.2.0", "newest version wins");
+    assert_eq!(
+        dep.version,
+        "0.2.0".parse::<semver::Version>().unwrap(),
+        "newest version wins"
+    );
     dep.sources[0].clone()
 }
 

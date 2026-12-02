@@ -19,13 +19,17 @@ use crate::{
     workspace::model_toml,
 };
 
+fn v(version: &str) -> Version {
+    version.parse().unwrap()
+}
+
 fn runtime() -> tokio::runtime::Runtime {
     tokio::runtime::Builder::new_current_thread()
         .build()
         .expect("runtime")
 }
 
-fn versions(rt: &tokio::runtime::Runtime, env: &LocalIndexEnvironment, iri: &str) -> Vec<String> {
+fn versions(rt: &tokio::runtime::Runtime, env: &LocalIndexEnvironment, iri: &str) -> Vec<Version> {
     rt.block_on(async {
         env.versions_async(iri)
             .await
@@ -83,9 +87,11 @@ fn structured_index_lists_versions_and_reads_archive() {
     let env = LocalIndexEnvironment::new(&root);
 
     assert_eq!(uris(&rt, &env), vec![DEP.to_owned()]);
-    assert_eq!(versions(&rt, &env, DEP), vec!["0.2.0", "0.1.0"]);
+    assert_eq!(versions(&rt, &env, DEP), vec![v("0.2.0"), v("0.1.0")]);
 
-    let project = rt.block_on(env.get_project_async(DEP, "0.2.0")).unwrap();
+    let project = rt
+        .block_on(env.get_project_async(DEP, &v("0.2.0")))
+        .unwrap();
     let (info, meta) = rt
         .block_on(project.get_project_async())
         .unwrap()
@@ -124,17 +130,17 @@ fn structured_index_missing_versions_is_empty_stream() {
     let env = LocalIndexEnvironment::new(&root);
     assert_eq!(
         versions(&rt, &env, "pkg:sysand/mock/other"),
-        Vec::<String>::new()
+        Vec::<Version>::new()
     );
     let error = rt
-        .block_on(env.get_project_async("pkg:sysand/mock/other", "1.0.0"))
+        .block_on(env.get_project_async("pkg:sysand/mock/other", &v("1.0.0")))
         .unwrap_err();
     assert_matches!(
         error,
         LocalIndexError::ProjectNotInIndex { file: _, iri: _ }
     );
     let error = rt
-        .block_on(env.get_project_async(DEP, "9.9.9"))
+        .block_on(env.get_project_async(DEP, &v("9.9.9")))
         .unwrap_err();
     assert_matches!(
         error,
@@ -157,7 +163,9 @@ fn structured_index_digest_mismatch_is_refused() {
 
     let rt = runtime();
     let env = LocalIndexEnvironment::new(&root);
-    let project = rt.block_on(env.get_project_async(DEP, "0.2.0")).unwrap();
+    let project = rt
+        .block_on(env.get_project_async(DEP, &v("0.2.0")))
+        .unwrap();
     let error = rt.block_on(project.get_project_async()).unwrap_err();
     assert_matches!(
         error,
@@ -205,9 +213,9 @@ fn versions_entry_escaping_root_is_refused() {
     let rt = runtime();
     let env = LocalIndexEnvironment::new(&root);
     // Enumeration still works: the entry is named by versions.json.
-    assert_eq!(versions(&rt, &env, DEP), vec!["0.2.0", "0.1.0"]);
+    assert_eq!(versions(&rt, &env, DEP), vec![v("0.2.0"), v("0.1.0")]);
     let error = rt
-        .block_on(env.get_project_async(DEP, "0.2.0"))
+        .block_on(env.get_project_async(DEP, &v("0.2.0")))
         .unwrap_err();
     assert_eq!(
         error.to_string(),
@@ -218,7 +226,8 @@ fn versions_entry_escaping_root_is_refused() {
         )
     );
     // The untouched version is still served.
-    rt.block_on(env.get_project_async(DEP, "0.1.0")).unwrap();
+    rt.block_on(env.get_project_async(DEP, &v("0.1.0")))
+        .unwrap();
 }
 
 use std::assert_matches;

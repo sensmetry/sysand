@@ -11,6 +11,7 @@ use camino::Utf8PathBuf;
 use fluent_uri::Iri;
 #[cfg(feature = "python")]
 use pyo3::IntoPyObject;
+use semver::Version;
 use thiserror::Error;
 use typed_path::Utf8UnixPathBuf;
 
@@ -45,7 +46,7 @@ pub enum SyncError<UrlParseError: ErrorBound, GitError: ErrorBound, Env: WriteEn
     #[error(
         "the lockfile pins standard library `{name}` at `{version}`, which this Sysand does not know about"
     )]
-    UnknownStdLib { name: String, version: String },
+    UnknownStdLib { name: String, version: Version },
     #[error("no IRI given for project with src_path = `{0}` in lockfile")]
     MissingIriSrcPath(Box<str>),
     #[error("no IRI given for project with remote_src = `{0}` in lockfile")]
@@ -94,7 +95,7 @@ pub enum SyncError<UrlParseError: ErrorBound, GitError: ErrorBound, Env: WriteEn
     )]
     InvalidProvidedVersion {
         iri: Box<str>,
-        version: Box<str>,
+        version: Version,
         provided_versions: Vec<String>,
     },
     // TODO: preserve error type
@@ -131,7 +132,11 @@ pub struct ProjectMismatchError {
 #[cfg_attr(feature = "python", derive(IntoPyObject))]
 pub struct SyncedProject {
     pub iri: String,
-    pub version: String,
+    #[cfg_attr(
+        feature = "python",
+        pyo3(into_py_with = crate::project::utils::version_to_py)
+    )]
+    pub version: Version,
 }
 
 /// Why an installed project does not match the lockfile.
@@ -161,7 +166,7 @@ impl MismatchKind {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Mismatch {
     pub iri: String,
-    pub version: String,
+    pub version: Version,
     pub kind: MismatchKind,
 }
 
@@ -356,7 +361,7 @@ impl<'py> IntoPyObject<'py> for Mismatch {
         let dict = pyo3::types::PyDict::new(py);
         dict.set_item("message", self.to_string())?;
         dict.set_item("iri", &self.iri)?;
-        dict.set_item("version", &self.version)?;
+        dict.set_item("version", self.version.to_string())?;
         dict.set_item("kind", self.kind.name())?;
         dict.set_item(
             "file",
@@ -468,18 +473,22 @@ where
 
                 for project_version in versions {
                     // Provided projects must have complete metadata
-                    let version = project_version.get_project().unwrap().unwrap().version();
+                    let version = project_version
+                        .get_project()
+                        .unwrap()
+                        .unwrap()
+                        .semantic_version();
                     if project.version == version {
                         log::debug!("`{id}` is marked as provided, skipping installation");
                         continue 'main_loop;
                     }
 
-                    provided_versions.push(version);
+                    provided_versions.push(version.to_string());
                 }
 
                 return Err(SyncError::InvalidProvidedVersion {
                     iri: id.as_str().into(),
-                    version: project.version.as_str().into(),
+                    version: project.version.clone(),
                     provided_versions,
                 });
             }
@@ -739,17 +748,17 @@ where
 
     if !no_prune {
         log::debug!("pruning unneeded projects from env");
-        let mut lock_projects: HashMap<&str, Vec<&str>> = HashMap::new();
+        let mut lock_projects: HashMap<&str, Vec<&Version>> = HashMap::new();
         for p in &lockfile.projects {
             // Editable projects (which are the only ones that might not have identifiers)
             // are handled in `LocalDirectoryEnvironment::merge_lock()`
             if let Some(id) = p.identifiers.first() {
                 match lock_projects.entry(id.as_str()) {
                     Entry::Occupied(mut ent) => {
-                        ent.get_mut().push(p.version.as_str());
+                        ent.get_mut().push(&p.version);
                     }
                     Entry::Vacant(ent) => {
-                        ent.insert(vec![p.version.as_str()]);
+                        ent.insert(vec![&p.version]);
                     }
                 }
             }
@@ -768,9 +777,9 @@ where
             }
             if let Some(versions) = lock_projects.get(&p_id.as_str()) {
                 // TODO: make sure checksums match; current env trait does not expose them
-                let versions_to_remove: Vec<String> = installed
+                let versions_to_remove: Vec<Version> = installed
                     .into_iter()
-                    .filter(|v| !versions.contains(&v.as_str()))
+                    .filter(|v| !versions.contains(&v))
                     .collect();
                 for v in versions_to_remove {
                     log::debug!(
@@ -845,16 +854,20 @@ fn check_against_lock<U: ErrorBound, G: ErrorBound, E: WriteEnvironment>(
     if definition.name() != project.name.as_str() {
         return Err(mismatch("name", project.name.as_str(), definition.name()));
     }
-    let version = definition.version();
+    let version = definition.semantic_version();
     if check_version && version != project.version {
-        return Err(mismatch("version", &project.version, &version));
+        return Err(mismatch(
+            "version",
+            &project.version.to_string(),
+            &version.to_string(),
+        ));
     }
     Ok(definition)
 }
 
 fn try_install<E: WriteEnvironment, P: ProjectRead, U: ErrorBound, G: ErrorBound, S: AsRef<str>>(
     id: S,
-    version: &str,
+    version: &Version,
     expected_checksum: &ProjectChecksum,
     storage: P,
     definition: ProjectDefinition,
