@@ -32,6 +32,7 @@ def info_path(
 @typing.overload
 def info(
     *,
+    path: str | Path = ".",
     iri: str,
     resolution: Resolution | None = None,
     auth: AuthPolicy | None = None,
@@ -41,6 +42,7 @@ def info(
 @typing.overload
 def info(
     *,
+    path: str | Path = ".",
     publisher: str,
     name: str,
     resolution: Resolution | None = None,
@@ -50,6 +52,7 @@ def info(
 
 def info(
     *,
+    path: str | Path = ".",
     iri: str | None = None,
     publisher: str | None = None,
     name: str | None = None,
@@ -71,7 +74,7 @@ def info(
     ``iri``
         The project the IRI identifies, as ``sysand info --iri`` does.
 
-    Resolution starts from the current directory: the projects the
+    Resolution starts from ``path``: the projects the
     configuration overrides, local files, the ``.sysand`` environment of the
     enclosing workspace or project, remote URLs, then the indexes.
     ``resolution`` defaults to :class:`Resolution` ``()``: configuration
@@ -79,6 +82,7 @@ def info(
     consult no index. ``auth`` defaults to :meth:`AuthPolicy.none`.
 
     Args:
+        path: Where resolution starts. Defaults to the current directory.
         iri: The project's IRI.
         publisher: The project's publisher, given together with ``name``.
         name: The project's name, given together with ``publisher``.
@@ -102,6 +106,7 @@ def info(
     if resolution is None:
         resolution = Resolution()
     return sysand_rs.do_info_py(  # type: ignore
+        str(path),
         iri,
         publisher,
         name,

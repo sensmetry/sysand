@@ -44,6 +44,7 @@ def test_versions_from_structured_index(tmp_path: Path, denied_network: None) ->
     assert json.loads((index / "sysand-index-config.json").read_text()) == {}
 
     listing = sysand.versions(
+        path=tmp_path,
         iri=DEP,
         resolution=sysand.Resolution(default_index=[str(index)], use_config=False),
     )
@@ -53,6 +54,7 @@ def test_versions_from_structured_index(tmp_path: Path, denied_network: None) ->
 
     # The `file://` spelling names the same directory.
     listing = sysand.versions(
+        path=tmp_path,
         iri=DEP,
         resolution=sysand.Resolution(default_index=[index.as_uri()], use_config=False),
     )
@@ -64,6 +66,7 @@ def test_directory_without_index_json_is_refused(tmp_path: Path) -> None:
     empty.mkdir()
     with pytest.raises(sysand.ResolutionError, match="is not a Sysand index"):
         sysand.versions(
+            path=tmp_path,
             iri=DEP,
             resolution=sysand.Resolution(default_index=[str(empty)], use_config=False),
         )

@@ -102,3 +102,16 @@ def test_the_workspace_root_is_not_a_project(tmp_path: Path) -> None:
         sysand.sources(project_dir=tmp_path)
     with pytest.raises(sysand.ProjectError, match="not the root of a project"):
         sysand.sources(project_dir=tmp_path, include_own=False)
+
+
+def test_build_requires_a_project_dir(tmp_path: Path) -> None:
+    with pytest.raises(TypeError, match="'project_dir'"):
+        sysand.build(output_path=tmp_path / "out.kpar")  # type: ignore[call-arg]
+
+
+def test_env_refuses_an_existing_env(tmp_path: Path) -> None:
+    env_dir = tmp_path / sysand.env.DEFAULT_ENV_NAME
+    sysand.env.env(path=env_dir)
+
+    with pytest.raises(FileExistsError, match="refusing to overwrite"):
+        sysand.env.env(path=env_dir)

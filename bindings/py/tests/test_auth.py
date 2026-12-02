@@ -6,6 +6,8 @@
 
 from __future__ import annotations
 
+from pathlib import Path
+
 import pytest
 from mockindex import LIBRARY, MockIndex
 
@@ -86,45 +88,52 @@ def test_exception_hierarchy() -> None:
     assert sync.partial == {"installed": [], "pruned": []}
 
 
-def test_info_through_resolution(mock_index: MockIndex) -> None:
+def test_info_through_resolution(tmp_path: Path, mock_index: MockIndex) -> None:
     mock_index.publish(IRI, "1.0.0")
     mock_index.publish(IRI, "1.1.0")
 
-    info, _meta = sysand.info(iri=IRI, resolution=resolution(mock_index))
+    info, _meta = sysand.info(path=tmp_path, iri=IRI, resolution=resolution(mock_index))
     assert info["name"] == "auth_probe"
     assert info["version"] == "1.1.0"
 
 
-def test_info_by_publisher_and_name(mock_index: MockIndex) -> None:
+def test_info_by_publisher_and_name(tmp_path: Path, mock_index: MockIndex) -> None:
     mock_index.publish(LIBRARY, "1.0.0")
     mock_index.publish(LIBRARY, "1.1.0")
 
     info, _meta = sysand.info(
-        publisher="Mock", name="Library", resolution=resolution(mock_index)
+        path=tmp_path,
+        publisher="Mock",
+        name="Library",
+        resolution=resolution(mock_index),
     )
     assert info["name"] == "library"
     assert info["version"] == "1.1.0"
 
 
-def test_info_takes_one_form(mock_index: MockIndex) -> None:
+def test_info_takes_one_form(tmp_path: Path, mock_index: MockIndex) -> None:
     res = resolution(mock_index)
     for named in [{}, {"name": "library"}, {"iri": IRI, "publisher": "mock"}]:
         with pytest.raises(TypeError, match="info()"):
-            sysand.info(resolution=res, **named)  # type: ignore[call-overload]
+            sysand.info(path=tmp_path, resolution=res, **named)  # type: ignore[call-overload]
     with pytest.raises(ValueError, match="Foo & Bar"):
-        sysand.info(publisher="Foo & Bar", name="library", resolution=res)
+        sysand.info(
+            path=tmp_path, publisher="Foo & Bar", name="library", resolution=res
+        )
 
 
-def test_info_not_found(mock_index: MockIndex) -> None:
+def test_info_not_found(tmp_path: Path, mock_index: MockIndex) -> None:
     with pytest.raises(sysand.NotFoundError) as excinfo:
-        sysand.info(iri="urn:kpar:absent", resolution=resolution(mock_index))
+        sysand.info(
+            path=tmp_path, iri="urn:kpar:absent", resolution=resolution(mock_index)
+        )
     assert isinstance(excinfo.value, sysand.ResolutionError)
     assert excinfo.value.wrote is False
     assert "urn:kpar:absent" in str(excinfo.value)
 
 
 def test_info_auth_matrix(
-    mock_index: MockIndex, monkeypatch: pytest.MonkeyPatch
+    tmp_path: Path, mock_index: MockIndex, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     mock_index.publish(IRI, "1.0.0")
     mock_index.require_bearer("s3cret")
@@ -134,17 +143,20 @@ def test_info_auth_matrix(
     # No credentials: the very first request (the discovery document) is
     # refused, and the error says so without naming any secret.
     with pytest.raises(sysand.AuthError) as excinfo:
-        sysand.info(iri=IRI, resolution=res)
+        sysand.info(path=tmp_path, iri=IRI, resolution=res)
     assert excinfo.value.wrote is False
     assert "401" in str(excinfo.value)
     assert mock_index.url in str(excinfo.value)
     assert "AuthPolicy" in str(excinfo.value)
 
     with pytest.raises(sysand.AuthError):
-        sysand.info(iri=IRI, resolution=res, auth=sysand.AuthPolicy.none())
+        sysand.info(
+            path=tmp_path, iri=IRI, resolution=res, auth=sysand.AuthPolicy.none()
+        )
 
     with pytest.raises(sysand.AuthError) as excinfo:
         sysand.info(
+            path=tmp_path,
             iri=IRI,
             resolution=res,
             auth=sysand.AuthPolicy.bearer(url_glob=glob, token="wrong"),
@@ -154,6 +166,7 @@ def test_info_auth_matrix(
 
     with pytest.raises(sysand.AuthError):
         sysand.info(
+            path=tmp_path,
             iri=IRI,
             resolution=res,
             auth=sysand.AuthPolicy.basic(
@@ -162,6 +175,7 @@ def test_info_auth_matrix(
         )
 
     info, _meta = sysand.info(
+        path=tmp_path,
         iri=IRI,
         resolution=res,
         auth=sysand.AuthPolicy.bearer(url_glob=glob, token="s3cret"),
@@ -178,21 +192,24 @@ def test_info_auth_matrix(
         sysand.AuthPolicy.from_env(keyring=False),
         sysand.AuthPolicy.from_env(),
     ):
-        info, _meta = sysand.info(iri=IRI, resolution=res, auth=policy)
+        info, _meta = sysand.info(path=tmp_path, iri=IRI, resolution=res, auth=policy)
         assert info["version"] == "1.0.0"
 
     # A wrong env token: the error names the variable, never the token.
     monkeypatch.setenv("SYSAND_CRED_TEST_BEARER_TOKEN", "wrong")
     with pytest.raises(sysand.AuthError) as excinfo:
         sysand.info(
-            iri=IRI, resolution=res, auth=sysand.AuthPolicy.from_env(keyring=False)
+            path=tmp_path,
+            iri=IRI,
+            resolution=res,
+            auth=sysand.AuthPolicy.from_env(keyring=False),
         )
     assert "SYSAND_CRED_TEST" in str(excinfo.value)
     assert "wrong" not in str(excinfo.value)
 
 
 def test_from_env_rejects_malformed_groups(
-    mock_index: MockIndex, monkeypatch: pytest.MonkeyPatch
+    tmp_path: Path, mock_index: MockIndex, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     mock_index.publish(IRI, "1.0.0")
     # A glob with no credential: the CLI refuses this too. `from_env()` is
@@ -201,7 +218,9 @@ def test_from_env_rejects_malformed_groups(
     policy = sysand.AuthPolicy.from_env(keyring=False)
 
     with pytest.raises(sysand.AuthError) as excinfo:
-        sysand.info(iri=IRI, resolution=resolution(mock_index), auth=policy)
+        sysand.info(
+            path=tmp_path, iri=IRI, resolution=resolution(mock_index), auth=policy
+        )
     assert "SYSAND_CRED_TEST" in str(excinfo.value)
     assert excinfo.value.wrote is False
     assert mock_index.requests() == [], "a malformed credential set makes no request"

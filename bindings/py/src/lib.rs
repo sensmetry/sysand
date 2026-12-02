@@ -584,11 +584,12 @@ fn http_client() -> PyResult<reqwest_middleware::ClientWithMiddleware> {
 }
 
 /// The resolver stack `info` and `versions` use, built as the CLI's `info`
-/// builds it from the current directory: the enclosing project's (or
-/// workspace's) `.sysand` environment, the overrides and indexes of the
-/// configuration, and the authentication policy. Must run inside
-/// `py.detach` (the stack is `!Send`).
+/// builds it from `start`: the enclosing project's (or workspace's)
+/// `.sysand` environment, the overrides and indexes of the configuration,
+/// and the authentication policy. Must run inside `py.detach` (the stack is
+/// `!Send`).
 fn cli_resolver_for(
+    start: &Utf8Path,
     resolution: &ResolutionSpec,
     auth: &AuthSpec,
 ) -> PyResult<(
@@ -597,7 +598,7 @@ fn cli_resolver_for(
 )> {
     // The environment is the workspace's when the directory is inside one,
     // and the configuration the workspace root's
-    let ctx = project_context(Utf8Path::new("."), Scope::Any, |_| None)?;
+    let ctx = project_context(start, Scope::Any, |_| None)?;
 
     let config = config_for(resolution, &ctx.config_root)?;
     let index_urls = resolution_options(resolution)?.index_urls(&config);
@@ -654,10 +655,11 @@ fn lookup_resolution(
 
 #[pyfunction(name = "do_info_py")]
 #[pyo3(
-    signature = (iri, publisher, name, resolution, auth),
+    signature = (path, iri, publisher, name, resolution, auth),
 )]
 fn do_info_py(
     py: Python,
+    path: String,
     iri: Option<String>,
     publisher: Option<String>,
     name: Option<String>,
@@ -669,7 +671,7 @@ fn do_info_py(
     let resolve = lookup_resolution("info", iri, publisher, name)?;
     py.detach(|| {
         let auth = auth.unwrap_or_default();
-        let (resolver, auth_policy) = cli_resolver_for(&resolution, &auth)?;
+        let (resolver, auth_policy) = cli_resolver_for(Utf8Path::new(&path), &resolution, &auth)?;
         do_info_usage(resolve, &resolver)
             .map_err(|e| info_error_to_pyerr(e, &auth, &auth_policy))?
             .0
@@ -681,10 +683,11 @@ fn do_info_py(
 /// `(identifier, versions highest first, ignored non-semver strings)`.
 #[pyfunction(name = "do_versions_py")]
 #[pyo3(
-    signature = (iri, publisher, name, resolution, auth),
+    signature = (path, iri, publisher, name, resolution, auth),
 )]
 fn do_versions_py(
     py: Python,
+    path: String,
     iri: Option<String>,
     publisher: Option<String>,
     name: Option<String>,
@@ -696,7 +699,7 @@ fn do_versions_py(
     let resolve = lookup_resolution("versions", iri, publisher, name)?;
     py.detach(|| {
         let auth = auth.unwrap_or_default();
-        let (resolver, auth_policy) = cli_resolver_for(&resolution, &auth)?;
+        let (resolver, auth_policy) = cli_resolver_for(Utf8Path::new(&path), &resolution, &auth)?;
         let identifier = resolve.id().into_string();
         let listing = do_versions(resolve, &resolver)
             .map_err(|e| info_error_to_pyerr(e, &auth, &auth_policy))?;
@@ -1238,20 +1241,13 @@ fn do_root_py(path: String) -> PyResult<Option<String>> {
 )]
 fn do_build_py(
     output_path: String,
-    project_path: Option<String>,
+    project_path: String,
     compression: Option<String>,
     allow_path_usage: bool,
 ) -> PyResult<()> {
     common_init();
 
-    let Some(current_project_path) = project_path else {
-        return Err(pyo3::exceptions::PyNotImplementedError::new_err("TODO"));
-    };
-    let ctx = project_context_at(
-        Utf8Path::new(&current_project_path),
-        Scope::Workspace,
-        |_| None,
-    )?;
+    let ctx = project_context_at(Utf8Path::new(&project_path), Scope::Workspace, |_| None)?;
     let project = ctx
         .current_project()
         .expect("BUG: the context of a project root holds the project");

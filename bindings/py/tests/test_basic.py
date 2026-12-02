@@ -1253,7 +1253,7 @@ def test_discover_on_a_missing_path_is_an_error(tmp_path: Path) -> None:
         sysand.discover(path=tmp_path / "nope" / "deeper")
 
 
-def test_basic_info(caplog: pytest.LogCaptureFixture) -> None:
+def test_basic_info(tmp_path: Path, caplog: pytest.LogCaptureFixture) -> None:
     level = logging.DEBUG
     logging.basicConfig(level=level)
     caplog.set_level(level)
@@ -1281,7 +1281,7 @@ def test_basic_info(caplog: pytest.LogCaptureFixture) -> None:
 
         file_uri = Path(tmpdirname).resolve().as_uri()
 
-        info_meta2 = sysand.info(iri=file_uri, resolution=NO_INDEX)
+        info_meta2 = sysand.info(path=tmp_path, iri=file_uri, resolution=NO_INDEX)
         assert info_meta2 == info_meta
 
 
@@ -1299,7 +1299,9 @@ def test_info_refuses_a_model_toml_project(tmp_path: Path) -> None:
         sysand.info_path(project_dir=tmp_path)
 
 
-def test_http_info(caplog: pytest.LogCaptureFixture, httpserver: HTTPServer) -> None:
+def test_http_info(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture, httpserver: HTTPServer
+) -> None:
     level = logging.DEBUG
     logging.basicConfig(level=level)
     caplog.set_level(level)
@@ -1311,7 +1313,9 @@ def test_http_info(caplog: pytest.LogCaptureFixture, httpserver: HTTPServer) -> 
         {"index": {}, "created": "2000-01-01T00:00:00.123456789Z"}
     )
 
-    info, meta = sysand.info(iri=httpserver.url_for(""), resolution=NO_INDEX)
+    info, meta = sysand.info(
+        path=tmp_path, iri=httpserver.url_for(""), resolution=NO_INDEX
+    )
 
     assert info == {
         "name": "test_http_info",
@@ -1332,7 +1336,9 @@ def test_http_info(caplog: pytest.LogCaptureFixture, httpserver: HTTPServer) -> 
     assert meta["checksum"] is None
 
 
-def test_index_info(caplog: pytest.LogCaptureFixture, mock_index: MockIndex) -> None:
+def test_index_info(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture, mock_index: MockIndex
+) -> None:
     level = logging.DEBUG
     logging.basicConfig(level=level)
     caplog.set_level(level)
@@ -1343,6 +1349,7 @@ def test_index_info(caplog: pytest.LogCaptureFixture, mock_index: MockIndex) -> 
     mock_index.publish("urn:kpar:test_index_info", "1.2.3")
 
     info, meta = sysand.info(
+        path=tmp_path,
         iri="urn:kpar:test_index_info",
         resolution=sysand.Resolution(default_index=[mock_index.url], use_config=False),
     )
@@ -1710,7 +1717,7 @@ def test_build(compression: sysand.CompressionMethod | None) -> None:
         )
 
 
-def test_syside_metadata_shapes() -> None:
+def test_syside_metadata_shapes(tmp_path: Path) -> None:
     """A Syside-metamodel ``.meta.json`` carries ``root`` and
     ``exports`` and no ``index``. Its format is not final, so reading one
     from disk is refused; the dict a caller passes in may leave the three
@@ -1746,7 +1753,7 @@ def test_syside_metadata_shapes() -> None:
         (root / "main.sysml").write_text("package Widgets;\n")
 
         with pytest.raises(sysand.ResolutionError, match="not accepted yet"):
-            sysand.info(iri=root.resolve().as_uri())
+            sysand.info(path=tmp_path, iri=root.resolve().as_uri())
 
     # A dict without the three keys is accepted, and comes back with them.
     info: sysand.InterchangeProjectInfo = {

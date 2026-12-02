@@ -18,6 +18,7 @@ from __future__ import annotations
 import json
 import os
 import typing
+from pathlib import Path
 
 import pytest
 from conftest import Baseline, MakeBaseline
@@ -231,11 +232,11 @@ def test_no_compatible_dependent_release(
     assert baseline.snapshot() == before
 
 
-def test_new_version_not_published_yet(baseline: Baseline) -> None:
+def test_new_version_not_published_yet(tmp_path: Path, baseline: Baseline) -> None:
     index = baseline.index
     res = resolution(index)
 
-    listing = sysand.versions(iri=LIBRARY, resolution=res)
+    listing = sysand.versions(path=tmp_path, iri=LIBRARY, resolution=res)
     assert listing["versions"] == ["0.10.3"]
 
     migrate_constraint(baseline)
@@ -262,7 +263,7 @@ def test_new_version_not_published_yet(baseline: Baseline) -> None:
 # Installing the new version
 
 
-def test_root_pins_library(baseline: Baseline) -> None:
+def test_root_pins_library(tmp_path: Path, baseline: Baseline) -> None:
     index = baseline.index
     index.publish(
         LIBRARY, "0.11.0", files={"library.sysml": b"package Library; // 0.11\n"}
@@ -272,7 +273,7 @@ def test_root_pins_library(baseline: Baseline) -> None:
     migrate_constraint(baseline)
 
     # What is available, before anything is decided.
-    listing = sysand.versions(iri=LIBRARY, resolution=res)
+    listing = sysand.versions(path=tmp_path, iri=LIBRARY, resolution=res)
     assert listing["versions"] == ["0.11.0", "0.10.3"]
     assert listing["ignored"] == []
 
@@ -365,7 +366,7 @@ def test_open_ended_dependent(
 
 
 def test_authenticated_index(
-    baseline: Baseline, monkeypatch: pytest.MonkeyPatch
+    tmp_path: Path, baseline: Baseline, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     index = baseline.index
     index.publish(LIBRARY, "0.11.0")
@@ -375,14 +376,16 @@ def test_authenticated_index(
     url_glob = index.url + "**"
 
     with pytest.raises(sysand.AuthError):
-        sysand.versions(iri=LIBRARY, resolution=res)
+        sysand.versions(path=tmp_path, iri=LIBRARY, resolution=res)
     with pytest.raises(sysand.AuthError):
-        sysand.versions(iri=LIBRARY, resolution=res, auth=sysand.AuthPolicy.none())
+        sysand.versions(
+            path=tmp_path, iri=LIBRARY, resolution=res, auth=sysand.AuthPolicy.none()
+        )
 
     bearer = sysand.AuthPolicy.bearer(url_glob=url_glob, token="s3cret")
     assert "s3cret" not in repr(bearer)
     assert "s3cret" not in str(bearer)
-    listing = sysand.versions(iri=LIBRARY, resolution=res, auth=bearer)
+    listing = sysand.versions(path=tmp_path, iri=LIBRARY, resolution=res, auth=bearer)
     assert listing["versions"] == ["0.11.0", "0.10.3"]
 
     # The CLI's own resolution, env vars only.
@@ -390,7 +393,7 @@ def test_authenticated_index(
     monkeypatch.setenv("SYSAND_CRED_TEST_BEARER_TOKEN", "s3cret")
     from_env = sysand.AuthPolicy.from_env(keyring=False)
     assert "s3cret" not in repr(from_env)
-    listing = sysand.versions(iri=LIBRARY, resolution=res, auth=from_env)
+    listing = sysand.versions(path=tmp_path, iri=LIBRARY, resolution=res, auth=from_env)
     assert listing["versions"] == ["0.11.0", "0.10.3"]
 
     migrate_constraint(baseline)

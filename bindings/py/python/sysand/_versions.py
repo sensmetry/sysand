@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import typing
+from pathlib import Path
 
 from . import _sysand_core as sysand_rs
 from ._auth import AuthPolicy, Resolution
@@ -13,6 +14,7 @@ from ._model import VersionListing
 @typing.overload
 def versions(
     *,
+    path: str | Path = ".",
     iri: str,
     resolution: Resolution | None = None,
     auth: AuthPolicy | None = None,
@@ -22,6 +24,7 @@ def versions(
 @typing.overload
 def versions(
     *,
+    path: str | Path = ".",
     publisher: str,
     name: str,
     resolution: Resolution | None = None,
@@ -31,6 +34,7 @@ def versions(
 
 def versions(
     *,
+    path: str | Path = ".",
     iri: str | None = None,
     publisher: str | None = None,
     name: str | None = None,
@@ -50,6 +54,7 @@ def versions(
     defaults to :meth:`AuthPolicy.none`.
 
     Args:
+        path: Where resolution starts. Defaults to the current directory.
         iri: The project's IRI.
         publisher: The project's publisher, given together with ``name``.
         name: The project's name, given together with ``publisher``.
@@ -73,6 +78,7 @@ def versions(
     if resolution is None:
         resolution = Resolution()
     identifier, found, ignored = sysand_rs.do_versions_py(
+        str(path),
         iri,
         publisher,
         name,
