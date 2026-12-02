@@ -525,7 +525,9 @@ def test_set_usage_constraint_rejects_bad_input(tmp_path: Path) -> None:
             iri="pkg:sysand/mock/library",
             version_constraint="1.0.0",
         )
-    assert "2 times" in str(excinfo.value)
+    assert "usage `pkg:sysand/mock/library` is listed more than once" in str(
+        excinfo.value
+    )
     assert excinfo.value.wrote is False
 
 

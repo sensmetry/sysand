@@ -298,21 +298,19 @@ def test_lock_fails_on_a_broken_index_version(
     with pytest.raises(sysand.SolveError) as excinfo:
         sysand.lock(path=root, resolution=resolution(mock_index), write=False)
     message = str(excinfo.value)
-    assert (
-        "version 1.1.0 offered for index usage `mock/dep` (^1) is not a valid project"
-        in message
-    )
-    assert "exclude it with a version constraint" in message
-    assert "one of its usages is invalid" in message
+    assert "version 1.1.0 advertises an invalid usage" in message
+    assert "malformed `pkg:sysand` IRI `pkg:sysand/Acme/Lib`" in message
+    assert "can be normalized to `pkg:sysand/acme/lib`" in message
 
-    # Ruled out by the constraint, it does not stand in the way
+    # A constraint that rules the version out does not skip it
     (tmp_path / "narrow").mkdir()
     root = project_with(
         tmp_path / "narrow",
         [{"publisher": "mock", "name": "dep", "versionConstraint": "~1.0"}],
     )
-    result = sysand.lock(path=root, resolution=resolution(mock_index), write=False)
-    assert by_name(result, "dep")["version"] == "1.0.0"
+    with pytest.raises(sysand.SolveError) as excinfo:
+        sysand.lock(path=root, resolution=resolution(mock_index), write=False)
+    assert "version 1.1.0 advertises an invalid usage" in str(excinfo.value)
 
 
 def test_lock_index_usage_spelled_unlike_the_project(
