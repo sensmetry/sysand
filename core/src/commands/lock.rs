@@ -323,8 +323,8 @@ fn lock_projects<
 
         metamodels.insert(lock.projects.len(), metamodel);
         lock.projects.push(Project {
-            name: definition.name().to_owned(),
-            publisher: definition.publisher().map(ToOwned::to_owned),
+            name: definition.validated_name(),
+            publisher: definition.validated_publisher(),
             version: definition.version(),
             exports,
             identifiers: identifiers.unwrap_or_default(),
@@ -481,14 +481,15 @@ fn lock_extend<
                 source: Box::new(source),
             },
         })?;
-        let name = definition.name().to_owned();
-        let publisher = definition.publisher().map(ToOwned::to_owned);
 
         for usage in &usages {
             if let Some(spelling) = TypedSpelling::of(usage) {
                 typed_usages.push((
                     spelling,
-                    DeclaredBy::Dependency(format!("`{name}` {version} (`{identifier}`)")),
+                    DeclaredBy::Dependency(format!(
+                        "`{}` {version} (`{identifier}`)",
+                        definition.name()
+                    )),
                 ));
             }
         }
@@ -506,8 +507,8 @@ fn lock_extend<
         };
 
         let lock_project = Project {
-            name,
-            publisher,
+            name: definition.validated_name(),
+            publisher: definition.validated_publisher(),
             version,
             exports,
             identifiers: vec![identifier.to_string()],

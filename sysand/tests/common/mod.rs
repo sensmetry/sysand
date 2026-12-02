@@ -19,6 +19,7 @@ use std::{
 };
 use sysand_core::{
     lock::{Lock, Lockfile, Project, Source, Usage},
+    model::{ProjectName, ProjectPublisher},
     project::{ProjectRead as _, local_src::LocalSrcProject, utils::wrapfs},
     utils::sha256_lowercase_hex,
 };
@@ -329,8 +330,8 @@ pub fn install_in_env_with_usage(
     let project = LocalSrcProject::new_access(source, None);
     do_env_install_project(
         Identifier::from_project(
-            &sysand_core::model::ProjectPublisher::parse(publisher.to_owned()).unwrap(),
-            &sysand_core::model::ProjectName::parse(name.to_owned()).unwrap(),
+            &ProjectPublisher::parse(publisher.to_owned()).unwrap(),
+            &ProjectName::parse(name.to_owned()).unwrap(),
         )
         .as_str(),
         version,
@@ -532,8 +533,8 @@ pub fn locked_app() -> Result<(Utf8TempDir, Utf8PathBuf), Box<dyn Error>> {
     let lock = Lock {
         projects: vec![
             Project {
-                publisher: Some("acme".to_owned()),
-                name: "app".to_owned(),
+                publisher: Some(ProjectPublisher::parse("acme".to_owned()).unwrap()),
+                name: ProjectName::parse("app".to_owned()).unwrap(),
                 version: "0.1.0".to_owned(),
                 exports: vec![],
                 identifiers: vec![],
@@ -543,8 +544,8 @@ pub fn locked_app() -> Result<(Utf8TempDir, Utf8PathBuf), Box<dyn Error>> {
                 }],
             },
             Project {
-                publisher: Some("acme".to_owned()),
-                name: "dep".to_owned(),
+                publisher: Some(ProjectPublisher::parse("acme".to_owned()).unwrap()),
+                name: ProjectName::parse("dep".to_owned()).unwrap(),
                 version: "1.0.0".to_owned(),
                 exports: vec![],
                 identifiers: vec![DEP_IRI.to_owned()],

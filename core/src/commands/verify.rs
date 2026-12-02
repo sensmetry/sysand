@@ -33,7 +33,7 @@ use crate::{
         local_directory::{LocalDirectoryEnvironment, LocalReadError},
     },
     lock::{Lock, Project, Source},
-    model::{KerMlChecksumAlg, project_hash_hex},
+    model::{KerMlChecksumAlg, ProjectPublisher, project_hash_hex},
     project::{
         ProjectChecksum, ProjectDefinition, ProjectRead as _, hash_reader,
         local_src::{LocalSrcError, LocalSrcProject},
@@ -328,7 +328,10 @@ impl<'a> LockIndex<'a> {
         let mut by_identifier = HashMap::new();
         for project in &lock.projects {
             by_name
-                .entry((project.publisher.as_deref(), project.name.as_str()))
+                .entry((
+                    project.publisher.as_ref().map(ProjectPublisher::as_str),
+                    project.name.as_str(),
+                ))
                 .or_insert(project);
             for id in &project.identifiers {
                 if let Entry::Vacant(slot) = by_identifier.entry(id.as_str()) {

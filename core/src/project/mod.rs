@@ -35,7 +35,8 @@ use crate::{
         InterchangeProjectChecksumRaw, InterchangeProjectInfo, InterchangeProjectInfoRaw,
         InterchangeProjectMetadata, InterchangeProjectMetadataRaw, InterchangeProjectUsage,
         InterchangeProjectUsageRaw, InterchangeProjectValidationError, KerMlChecksumAlg,
-        META_JSON_FILE, Metamodel, PROJECT_JSON_FILE, ProjectHash, project_hash_hex,
+        META_JSON_FILE, Metamodel, PROJECT_JSON_FILE, ProjectHash, ProjectName, ProjectPublisher,
+        project_hash_hex,
     },
     utils::{SP, lowercase_hex},
 };
@@ -567,20 +568,36 @@ impl ProjectDefinition {
     pub fn validated_dependencies(&self) -> ValidatedDependencies {
         match self {
             Self::Toml(project) => ValidatedDependencies {
-                name: project.name.clone().into(),
-                publisher: Some(project.publisher.clone().into()),
+                name: self.validated_name(),
+                publisher: self.validated_publisher(),
                 usages: toml_usages(project),
                 metamodel: Some(Metamodel::Known(project.metamodel.clone())),
             },
             Self::Json(json) => {
                 let info = json.validated_info();
                 ValidatedDependencies {
-                    name: info.name.clone(),
-                    publisher: info.publisher.clone(),
+                    name: self.validated_name(),
+                    publisher: self.validated_publisher(),
                     usages: info.usage.clone(),
                     metamodel: json.validated_meta().metamodel.clone(),
                 }
             }
+        }
+    }
+
+    /// The name, validated when the project was read.
+    pub fn validated_name(&self) -> ProjectName {
+        match self {
+            Self::Toml(project) => project.name.clone().into(),
+            Self::Json(json) => json.validated_info().name.clone(),
+        }
+    }
+
+    /// The publisher, validated when the project was read.
+    pub fn validated_publisher(&self) -> Option<ProjectPublisher> {
+        match self {
+            Self::Toml(project) => Some(project.publisher.clone().into()),
+            Self::Json(json) => json.validated_info().publisher.clone(),
         }
     }
 
@@ -589,6 +606,23 @@ impl ProjectDefinition {
         match self {
             Self::Toml(project) => toml_usages(project),
             Self::Json(json) => json.validated_info().usage.clone(),
+        }
+    }
+
+    /// The identifier the project's own publisher and name give; `None` for
+    /// a project without a publisher.
+    pub fn identifier(&self) -> Option<utils::Identifier> {
+        match self {
+            Self::Toml(project) => Some(utils::Identifier::from_index(
+                &project.publisher,
+                &project.name,
+            )),
+            Self::Json(json) => {
+                let info = json.validated_info();
+                info.publisher
+                    .as_ref()
+                    .map(|publisher| utils::Identifier::from_project(publisher, &info.name))
+            }
         }
     }
 
@@ -637,8 +671,8 @@ impl ProjectDefinition {
 /// it depends on, validated.
 #[derive(Clone, Debug)]
 pub struct ValidatedDependencies {
-    pub name: crate::model::ProjectName,
-    pub publisher: Option<crate::model::ProjectPublisher>,
+    pub name: ProjectName,
+    pub publisher: Option<ProjectPublisher>,
     pub usages: Vec<InterchangeProjectUsage>,
     /// The metamodel the project declares, which its dependencies are
     /// checked against.

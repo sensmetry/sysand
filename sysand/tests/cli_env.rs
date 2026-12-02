@@ -1043,6 +1043,9 @@ fn env_sources_by_identifier_or_iri() -> Result<(), Box<dyn std::error::Error>> 
             "A.sysml",
         ),
         (&["env", "sources", "Foo & Bar/My Dep"], "B.sysml"),
+        // The normalized spelling finds a project installed under a
+        // `urn:sysand` identifier too
+        (&["env", "sources", "foo-bar/my-dep"], "B.sysml"),
     ] {
         run_sysand_in(&main, args.iter().copied(), None)?
             .assert()
@@ -1076,6 +1079,59 @@ fn env_sources_by_identifier_or_iri() -> Result<(), Box<dyn std::error::Error>> 
     .failure()
     .stderr(predicate::str::contains("invalid value"))
     .stderr(predicate::str::contains("use `--iri`"));
+
+    Ok(())
+}
+
+/// When projects spelled `foo-bar/My Dep` and `Foo & Bar/My Dep` are both
+/// installed, the exact spelling of either finds it, and a spelling that
+/// matches both only after normalizing is refused
+#[test]
+fn env_sources_by_identifier_shared_by_two_projects() -> Result<(), Box<dyn std::error::Error>> {
+    let (_temp_dir, cwd) = cli_init_json_project(Some("main"), "acme", "main", "0.0.1", None)?;
+    let main = cwd.join("main");
+    for (dir, publisher, file) in [("dep", "foo-bar", "A"), ("dep2", "Foo & Bar", "B")] {
+        std::fs::create_dir_all(cwd.join(dir))?;
+        // By hand: `init` accepts only index spellings of a publisher.
+        write_hand_written_json_project(&cwd.join(dir), publisher, "My Dep", "0.0.1")?;
+        std::fs::write(
+            cwd.join(dir).join(format!("{file}.sysml")),
+            format!("package {file};"),
+        )?;
+        run_sysand_in(&cwd.join(dir), ["include", &format!("{file}.sysml")], None)?
+            .assert()
+            .success();
+        run_sysand_in(
+            &main,
+            ["add", "--dir", &format!("../{dir}"), "--no-index"],
+            None,
+        )?
+        .assert()
+        .success();
+    }
+
+    for (args, file) in [
+        (&["env", "sources", "foo-bar/My Dep"][..], "A.sysml"),
+        (&["env", "sources", "Foo & Bar/My Dep"], "B.sysml"),
+        (
+            &["env", "sources", "--iri", "pkg:sysand/foo-bar/my-dep"],
+            "A.sysml",
+        ),
+    ] {
+        run_sysand_in(&main, args.iter().copied(), None)?
+            .assert()
+            .success()
+            .stdout(predicate::str::contains(file));
+    }
+
+    run_sysand_in(&main, ["env", "sources", "foo-bar/my-dep"], None)?
+        .assert()
+        .failure()
+        .stderr(predicate::str::contains(
+            "`foo-bar/my-dep` matches more than one installed project:",
+        ))
+        .stderr(predicate::str::contains("`pkg:sysand/foo-bar/my-dep`"))
+        .stderr(predicate::str::contains("`Foo & Bar/My Dep`"));
 
     Ok(())
 }

@@ -15,7 +15,7 @@ use crate::{
         memory::MemoryStorageEnvironment, utils::clone_project,
     },
     lock::{Lock, Project, Source},
-    model::{InterchangeProjectInfo, InterchangeProjectMetadata, ProjectName},
+    model::{InterchangeProjectInfo, InterchangeProjectMetadata, ProjectName, ProjectPublisher},
     project::{ProjectChecksum, ProjectRead as _, memory::InMemoryProject},
     sync::{SyncError, SyncOutcome, SyncedProject, do_sync, try_install},
 };
@@ -228,7 +228,7 @@ fn example_checksum() -> String {
 fn local_src_entry() -> Project {
     Project {
         publisher: None,
-        name: "install_test".into(),
+        name: ProjectName::parse("install_test".to_owned()).unwrap(),
         version: "1.2.3".into(),
         exports: vec![],
         identifiers: vec![URI.into()],
@@ -375,7 +375,7 @@ fn sync_refuses_a_project_unlike_the_lock() {
     for (entry, field, expected, actual) in [
         (
             Project {
-                publisher: Some("acme".into()),
+                publisher: Some(ProjectPublisher::parse("acme".to_owned()).unwrap()),
                 ..local_src_entry()
             },
             "publisher",
@@ -384,7 +384,7 @@ fn sync_refuses_a_project_unlike_the_lock() {
         ),
         (
             Project {
-                name: "other".into(),
+                name: ProjectName::parse("other".to_owned()).unwrap(),
                 ..local_src_entry()
             },
             "name",
@@ -434,7 +434,7 @@ fn sync_checks_a_git_project_but_not_its_version() {
     run_sync_git(&lock_of(vec![moved]), &mut env).unwrap();
 
     let renamed = Project {
-        name: "other".into(),
+        name: ProjectName::parse("other".to_owned()).unwrap(),
         ..git_entry()
     };
     match run_sync_git(&lock_of(vec![renamed]), &mut new_env()) {

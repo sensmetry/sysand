@@ -10,13 +10,17 @@ use crate::{
         PutProjectError, ReadEnvironment, WriteEnvironment,
         utils::{CloneError, clone_read_project},
     },
-    project::{ProjectChecksum, ProjectDefinition, ProjectRead},
+    project::{
+        ProjectChecksum, ProjectDefinition, ProjectRead,
+        utils::{Identifier, is_urn_sysand, pair},
+    },
+    purl::parse_sysand_purl,
 };
 #[cfg(feature = "filesystem")]
 use crate::{
     project::{
         local_kpar::{KparInnerPath, LocalKParProject},
-        utils::{FsIoError, Identifier, wrapfs},
+        utils::{FsIoError, wrapfs},
     },
     resolve::file::{FileResolverProject, FileResolverProjectError},
     workspace::{self, model_toml::DiscoverError},
@@ -88,6 +92,15 @@ pub enum EnvInstallError<EnvReadError, ProjectReadError, InstallationError> {
     ProjectRead(#[source] ProjectReadError),
     #[error("missing spec error")]
     MissingSpec,
+    /// The identifier is derived from a publisher and name, and the project
+    /// declares another publisher or name.
+    #[error(
+        "project `{project}` cannot be installed as `{identifier}`, which names a project of another publisher or name"
+    )]
+    IdentityMismatch {
+        identifier: Box<str>,
+        project: String,
+    },
     #[error("project installation error")]
     Installation(#[source] InstallationError),
 }
@@ -147,6 +160,7 @@ pub fn do_env_install_project<S: AsRef<str>, P: ProjectRead, E: WriteEnvironment
     >,
 > {
     check_install(&uri, version, env, allow_overwrite, allow_multiple)?;
+    check_identity(uri.as_ref(), &definition)?;
 
     let installing = "Installing";
     let header = crate::style::get_style_config().header;
@@ -161,6 +175,27 @@ pub fn do_env_install_project<S: AsRef<str>, P: ProjectRead, E: WriteEnvironment
     .map_err(EnvInstallError::Installation)?;
 
     Ok(())
+}
+
+/// A `pkg:sysand` or `urn:sysand` identifier is derived from a publisher
+/// and name, so it must be the one the project's own publisher and name
+/// give.
+fn check_identity<EnvReadError, ProjectReadError, I>(
+    identifier: &str,
+    definition: &ProjectDefinition,
+) -> Result<(), EnvInstallError<EnvReadError, ProjectReadError, I>> {
+    let derived_from_name =
+        is_urn_sysand(identifier) || !matches!(parse_sysand_purl(identifier), Ok(None));
+    if !derived_from_name {
+        return Ok(());
+    }
+    if definition.identifier().as_ref().map(Identifier::as_str) == Some(identifier) {
+        return Ok(());
+    }
+    Err(EnvInstallError::IdentityMismatch {
+        identifier: identifier.into(),
+        project: pair(definition.publisher(), definition.name()),
+    })
 }
 
 #[cfg(feature = "filesystem")]
@@ -233,3 +268,7 @@ pub fn do_env_install_path<E: WriteEnvironment>(
     )
     .map_err(EnvInstallPathError::Installation)
 }
+
+#[cfg(test)]
+#[path = "./install_tests.rs"]
+mod tests;

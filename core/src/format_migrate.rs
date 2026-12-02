@@ -56,8 +56,8 @@ pub(crate) fn migrate<T>(
 /// An entry of a file that lists a project's identifiers and usages, the
 /// latter being identifiers of other entries
 pub(crate) trait IdentifiedEntry {
-    fn publisher(&self) -> Option<&str>;
-    fn name(&self) -> &str;
+    fn publisher(&self) -> Option<&ProjectPublisher>;
+    fn name(&self) -> &ProjectName;
     fn identifiers_mut(&mut self) -> impl Iterator<Item = &mut String>;
     fn usages_mut(&mut self) -> impl Iterator<Item = &mut String>;
 }
@@ -67,7 +67,7 @@ pub(crate) trait IdentifiedEntry {
 /// identifier [`Identifier::from_project`] derives from them, and the
 /// usages of these identifiers
 /// likewise. Other identifiers (e.g. IRIs) are kept, as are those of
-/// entries that have no publisher, or whose publisher or name is not valid
+/// entries that have no publisher
 pub(crate) fn rederive_identifiers<T: IdentifiedEntry>(
     entries: &mut [T],
     is_derived: impl Fn(&str) -> bool,
@@ -77,13 +77,7 @@ pub(crate) fn rederive_identifiers<T: IdentifiedEntry>(
         let Some(publisher) = entry.publisher() else {
             continue;
         };
-        let (Ok(publisher), Ok(name)) = (
-            ProjectPublisher::parse(publisher.to_owned()),
-            ProjectName::parse(entry.name().to_owned()),
-        ) else {
-            continue;
-        };
-        let new = Identifier::from_project(&publisher, &name).into_string();
+        let new = Identifier::from_project(publisher, entry.name()).into_string();
         for identifier in entry.identifiers_mut() {
             if is_derived(identifier) && *identifier != new {
                 let old = std::mem::replace(identifier, new.clone());

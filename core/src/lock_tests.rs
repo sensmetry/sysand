@@ -4,7 +4,7 @@
 use std::assert_matches;
 use std::{fmt::Display, num::NonZeroU64, slice, str::FromStr as _};
 
-use crate::model::InterchangeProjectUsage;
+use crate::model::{InterchangeProjectUsage, ProjectName, ProjectPublisher};
 use fluent_uri::Iri;
 
 use toml_edit::DocumentMut;
@@ -179,7 +179,7 @@ fn to_toml_matches_expected<D: Display>(projects: Vec<Project>, toml: D) {
 fn minimal_to_toml() {
     to_toml_matches_expected(
         vec![Project {
-            name: "a".to_owned(),
+            name: ProjectName::parse("a".to_owned()).unwrap(),
             publisher: None,
             version: "0.0.1".to_owned(),
             exports: vec![],
@@ -200,8 +200,8 @@ fn many_projects_to_toml() {
     to_toml_matches_expected(
         vec![
             Project {
-                name: "One".to_owned(),
-                publisher: Some("Pub 1".to_owned()),
+                name: ProjectName::parse("One".to_owned()).unwrap(),
+                publisher: Some(ProjectPublisher::parse("Pub 1".to_owned()).unwrap()),
                 version: "0.0.1".to_owned(),
                 exports: vec![],
                 identifiers: vec![],
@@ -209,7 +209,7 @@ fn many_projects_to_toml() {
                 sources: vec![],
             },
             Project {
-                name: "Two".to_owned(),
+                name: ProjectName::parse("Two".to_owned()).unwrap(),
                 publisher: None,
                 version: "0.0.2".to_owned(),
                 exports: vec![],
@@ -218,8 +218,8 @@ fn many_projects_to_toml() {
                 sources: vec![],
             },
             Project {
-                name: "Three".to_owned(),
-                publisher: Some("Pub 3".to_owned()),
+                name: ProjectName::parse("Three".to_owned()).unwrap(),
+                publisher: Some(ProjectPublisher::parse("Pub 3".to_owned()).unwrap()),
                 version: "0.0.3".to_owned(),
                 exports: vec![],
                 identifiers: vec![],
@@ -249,7 +249,7 @@ version = "0.0.3"
 fn one_export_to_toml() {
     to_toml_matches_expected(
         vec![Project {
-            name: "One Package".to_owned(),
+            name: ProjectName::parse("One Package".to_owned()).unwrap(),
             publisher: None,
             version: "0.1.1".to_owned(),
             exports: vec!["PackageName".to_owned()],
@@ -272,7 +272,7 @@ exports = [
 fn many_exports_to_toml() {
     to_toml_matches_expected(
         vec![Project {
-            name: "Three Packages".to_owned(),
+            name: ProjectName::parse("Three Packages".to_owned()).unwrap(),
             publisher: None,
             version: "0.1.3".to_owned(),
             exports: vec![
@@ -301,7 +301,7 @@ exports = [
 fn one_iri_to_toml() {
     to_toml_matches_expected(
         vec![Project {
-            name: "One IRI".to_owned(),
+            name: ProjectName::parse("One IRI".to_owned()).unwrap(),
             publisher: None,
             version: "0.2.1".to_owned(),
             exports: vec![],
@@ -324,7 +324,7 @@ identifiers = [
 fn many_identifiers_to_toml() {
     to_toml_matches_expected(
         vec![Project {
-            name: "Three IRI:s".to_owned(),
+            name: ProjectName::parse("Three IRIs".to_owned()).unwrap(),
             publisher: None,
             version: "0.2.3".to_owned(),
             exports: vec![],
@@ -338,7 +338,7 @@ fn many_identifiers_to_toml() {
         }],
         r#"
 [[project]]
-name = "Three IRI:s"
+name = "Three IRIs"
 version = "0.2.3"
 identifiers = [
     "urn:kpar:example",
@@ -353,7 +353,7 @@ identifiers = [
 fn one_source_to_toml() {
     to_toml_matches_expected(
         vec![Project {
-            name: "One source".to_owned(),
+            name: ProjectName::parse("One source".to_owned()).unwrap(),
             publisher: None,
             version: "0.4.1".to_owned(),
             exports: vec![],
@@ -378,7 +378,7 @@ sources = [
 fn many_sources_to_toml() {
     to_toml_matches_expected(
         vec![Project {
-            name: "Seven sources".to_owned(),
+            name: ProjectName::parse("Seven sources".to_owned()).unwrap(),
             publisher: None,
             version: "0.4.7".to_owned(),
             exports: vec![],
@@ -442,7 +442,7 @@ sources = [
 fn one_usage_to_toml() {
     to_toml_matches_expected(
         vec![Project {
-            name: "One usage".to_owned(),
+            name: ProjectName::parse("One usage".to_owned()).unwrap(),
             publisher: None,
             version: "0.5.1".to_owned(),
             exports: vec![],
@@ -465,7 +465,7 @@ usages = [
 fn many_usage_to_toml() {
     to_toml_matches_expected(
         vec![Project {
-            name: "Three usages".to_owned(),
+            name: ProjectName::parse("Three usages".to_owned()).unwrap(),
             publisher: None,
             version: "0.5.3".to_owned(),
             exports: vec![],
@@ -559,8 +559,8 @@ fn make_project<N: AsRef<str>, S: AsRef<str>>(
     usages: &[Usage],
 ) -> Project {
     Project {
-        name: name.as_ref().into(),
-        publisher,
+        name: ProjectName::parse(name.as_ref().to_owned()).unwrap(),
+        publisher: publisher.map(|p| ProjectPublisher::parse(p).unwrap()),
         version: version.as_ref().to_owned(),
         exports: exports.iter().map(|s| String::from(*s)).collect(),
         identifiers: identifiers.iter().map(|s| String::from(*s)).collect(),
@@ -691,8 +691,8 @@ fn validate_non_semver_project_version() {
     let Err(err) = (Lock {
         lock_version: CURRENT_LOCK_VERSION.to_owned(),
         projects: vec![Project {
-            publisher: Some("acme".to_owned()),
-            name: "app".to_owned(),
+            publisher: Some(ProjectPublisher::parse("acme".to_owned()).unwrap()),
+            name: ProjectName::parse("app".to_owned()).unwrap(),
             version: "2023-11".to_owned(),
             exports: vec![],
             identifiers: vec!["urn:app".to_owned()],
@@ -840,7 +840,7 @@ fn validate_checksum_invalid_digest_all_source_types() {
         let Err(err) = Lock {
             lock_version: CURRENT_LOCK_VERSION.to_owned(),
             projects: vec![Project {
-                name: "a".into(),
+                name: ProjectName::parse("a".to_owned()).unwrap(),
                 publisher: None,
                 version: "0.0.1".to_owned(),
                 exports: vec![],
@@ -867,7 +867,7 @@ fn validate_kpar_digest_rejects_uppercase() {
     let err = Lock {
         lock_version: CURRENT_LOCK_VERSION.to_owned(),
         projects: vec![Project {
-            name: "Indexed".to_owned(),
+            name: ProjectName::parse("Indexed".to_owned()).unwrap(),
             publisher: None,
             version: "0.0.1".to_owned(),
             exports: vec![],
@@ -1104,7 +1104,7 @@ fn canonicalize_checksums() {
     let mut lock = Lock {
         lock_version: CURRENT_LOCK_VERSION.to_owned(),
         projects: vec![Project {
-            name: "a".into(),
+            name: ProjectName::parse("a".to_owned()).unwrap(),
             publisher: None,
             version: "0.0.1".to_owned(),
             exports: vec![],
@@ -1222,8 +1222,8 @@ fn usage_from_resource_usage_is_its_iri() {
 fn usage_from_directory_usage_is_sysand_purl() {
     let interchange = InterchangeProjectUsage::Directory {
         dir: Utf8UnixPathBuf::from("dep"),
-        publisher: crate::model::ProjectPublisher::parse("acme-corp".to_owned()).unwrap(),
-        name: crate::model::ProjectName::parse("my-lib".to_owned()).unwrap(),
+        publisher: ProjectPublisher::parse("acme-corp".to_owned()).unwrap(),
+        name: ProjectName::parse("my-lib".to_owned()).unwrap(),
     };
     let usage = Usage::from(&interchange);
     assert_eq!(usage.inner(), "pkg:sysand/acme-corp/my-lib");
@@ -1234,8 +1234,8 @@ fn usage_from_directory_usage_with_short_publisher_is_urn_sysand() {
     // Short publisher → Arbitrary form → urn:sysand: (non-PURL, non-URL)
     let interchange = InterchangeProjectUsage::Directory {
         dir: Utf8UnixPathBuf::from("dep"),
-        publisher: crate::model::ProjectPublisher::parse("ab".to_owned()).unwrap(),
-        name: crate::model::ProjectName::parse("my-lib".to_owned()).unwrap(),
+        publisher: ProjectPublisher::parse("ab".to_owned()).unwrap(),
+        name: ProjectName::parse("my-lib".to_owned()).unwrap(),
     };
     let usage = Usage::from(&interchange);
     assert_eq!(usage.inner(), "urn:sysand:ab/my-lib");
@@ -1245,8 +1245,8 @@ fn usage_from_directory_usage_with_short_publisher_is_urn_sysand() {
 fn lock_project_with_urn_sysand_identifier_to_toml() {
     to_toml_matches_expected(
         vec![Project {
-            name: "my-lib".to_owned(),
-            publisher: Some("ab".to_owned()),
+            name: ProjectName::parse("my-lib".to_owned()).unwrap(),
+            publisher: Some(ProjectPublisher::parse("ab".to_owned()).unwrap()),
             version: "1.0.0".to_owned(),
             exports: vec![],
             identifiers: vec!["urn:sysand:ab/my-lib".to_owned()],
@@ -1416,7 +1416,7 @@ fn source_to_checksum_index_kpar_is_kpar_variant() {
 fn project_with_sources(sources: Vec<Source>) -> Project {
     Project {
         publisher: None,
-        name: "p".to_owned(),
+        name: ProjectName::parse("p".to_owned()).unwrap(),
         version: "1.0.0".to_owned(),
         exports: vec![],
         identifiers: vec![],
@@ -1438,8 +1438,8 @@ fn workspace_root_project(
     usages: &[&str],
 ) -> Project {
     Project {
-        publisher: publisher.map(str::to_owned),
-        name: name.to_owned(),
+        publisher: publisher.map(|p| ProjectPublisher::parse(p.to_owned()).unwrap()),
+        name: ProjectName::parse(name.to_owned()).unwrap(),
         version: "1.0.0".to_owned(),
         exports: vec![],
         identifiers: vec![],
@@ -1457,7 +1457,7 @@ fn workspace_root_project(
 fn dep_project(name: &str, identifier: &str, usages: &[&str]) -> Project {
     Project {
         publisher: None,
-        name: name.to_owned(),
+        name: ProjectName::parse(name.to_owned()).unwrap(),
         version: "1.0.0".to_owned(),
         exports: vec![],
         identifiers: vec![identifier.to_owned()],
@@ -1472,7 +1472,11 @@ fn dep_project(name: &str, identifier: &str, usages: &[&str]) -> Project {
 }
 
 fn project_names(lock: &Lock) -> Vec<String> {
-    let mut names: Vec<_> = lock.projects.iter().map(|p| p.name.clone()).collect();
+    let mut names: Vec<_> = lock
+        .projects
+        .iter()
+        .map(|p| p.name.as_str().to_owned())
+        .collect();
     names.sort();
     names
 }
@@ -1575,7 +1579,7 @@ fn remove_usage_prunes_unreachable_dependency() {
     assert_eq!(project_names(&lock), vec!["root".to_owned()]);
     assert_eq!(lock.projects[0].usages, []);
     assert_eq!(removed.len(), 1);
-    assert_eq!(removed[0].name, "dep");
+    assert_eq!(removed[0].name.as_str(), "dep");
 }
 
 #[test]
@@ -1645,7 +1649,11 @@ fn remove_usage_keeps_dependency_needed_by_sibling_root() {
         project_names(&lock),
         vec!["app".to_owned(), "lib".to_owned(), "shared".to_owned()]
     );
-    let app = lock.projects.iter().find(|p| p.name == "app").unwrap();
+    let app = lock
+        .projects
+        .iter()
+        .find(|p| p.name.as_str() == "app")
+        .unwrap();
     assert_eq!(app.usages, []);
 }
 
@@ -1669,7 +1677,7 @@ fn remove_usage_prunes_transitive_chain() {
     };
 
     assert_eq!(project_names(&lock), vec!["root".to_owned()]);
-    let mut removed_names: Vec<_> = removed.iter().map(|p| p.name.clone()).collect();
+    let mut removed_names: Vec<_> = removed.iter().map(|p| p.name.as_str().to_owned()).collect();
     removed_names.sort();
     assert_eq!(removed_names, vec!["b".to_owned(), "c".to_owned()]);
 }
@@ -1696,7 +1704,7 @@ fn remove_usage_keeps_sibling_usage_and_its_own_subtree() {
         panic!("usage should be removed");
     };
 
-    let mut removed_names: Vec<_> = removed.iter().map(|p| p.name.clone()).collect();
+    let mut removed_names: Vec<_> = removed.iter().map(|p| p.name.as_str().to_owned()).collect();
     removed_names.sort();
     assert_eq!(removed_names, vec!["b".to_owned(), "onlyb".to_owned()]);
 
@@ -1704,7 +1712,11 @@ fn remove_usage_keeps_sibling_usage_and_its_own_subtree() {
         project_names(&lock),
         vec!["c".to_owned(), "onlyc".to_owned(), "root".to_owned()]
     );
-    let root = lock.projects.iter().find(|p| p.name == "root").unwrap();
+    let root = lock
+        .projects
+        .iter()
+        .find(|p| p.name.as_str() == "root")
+        .unwrap();
     assert_eq!(
         root.usages.iter().map(Usage::inner).collect::<Vec<_>>(),
         vec!["urn:c"]
@@ -1724,7 +1736,7 @@ fn lockfile_write_then_read_roundtrips() {
         lock_version: CURRENT_LOCK_VERSION.to_owned(),
         projects: vec![Project {
             publisher: None,
-            name: "Root".to_owned(),
+            name: ProjectName::parse("Root".to_owned()).unwrap(),
             version: "1.0.0".to_owned(),
             exports: vec![],
             identifiers: vec![],

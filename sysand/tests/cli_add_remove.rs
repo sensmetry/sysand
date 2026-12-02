@@ -2378,7 +2378,7 @@ fn remove_still_needed_dependency_updates_root_usages_in_lockfile()
         let root = lock
             .projects
             .iter()
-            .find(|p| p.name == "remove-needed-app")
+            .find(|p| p.name.as_str() == "remove-needed-app")
             .unwrap();
         root.usages.iter().map(|u| u.to_string()).collect()
     };
@@ -2395,7 +2395,7 @@ fn remove_still_needed_dependency_updates_root_usages_in_lockfile()
     let lock = Lockfile::read(&cwd)?.into_lock();
     assert_eq!(root_usages(&lock), ["pkg:sysand/acme/dep-a"]);
     assert!(
-        lock.projects.iter().any(|p| p.name == "dep-b"),
+        lock.projects.iter().any(|p| p.name.as_str() == "dep-b"),
         "`dep-b` is still needed by `dep-a`, so it must stay locked: {lock:?}"
     );
 

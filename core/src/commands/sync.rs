@@ -18,6 +18,7 @@ use crate::{
     commands::env::do_env_install_project,
     env::{ProjectChecksumResult, WriteEnvironment, utils::ErrorBound},
     lock::{Lock, Project, Source},
+    model::ProjectPublisher,
     project::{ProjectChecksum, ProjectDefinition, ProjectRead},
     utils::{ProvidedProjects, format_err},
 };
@@ -491,7 +492,7 @@ where
                 .any(|iri| crate::model::is_omg_stdlib_iri(iri.as_str()))
             {
                 return Err(SyncError::UnknownStdLib {
-                    name: project.name.clone(),
+                    name: project.name.as_str().to_owned(),
                     version: project.version.clone(),
                 });
             }
@@ -833,15 +834,16 @@ fn check_against_lock<U: ErrorBound, G: ErrorBound, E: WriteEnvironment>(
             actual: actual.to_owned(),
         }))
     };
-    if definition.publisher() != project.publisher.as_deref() {
+    let locked_publisher = project.publisher.as_ref().map(ProjectPublisher::as_str);
+    if definition.publisher() != locked_publisher {
         return Err(mismatch(
             "publisher",
-            project.publisher.as_deref().unwrap_or("<none>"),
+            locked_publisher.unwrap_or("<none>"),
             definition.publisher().unwrap_or("<none>"),
         ));
     }
-    if definition.name() != project.name {
-        return Err(mismatch("name", &project.name, definition.name()));
+    if definition.name() != project.name.as_str() {
+        return Err(mismatch("name", project.name.as_str(), definition.name()));
     }
     let version = definition.version();
     if check_version && version != project.version {

@@ -260,7 +260,11 @@ impl LocalDirectoryEnvironment {
     // names one project, so a `pkg:sysand` usage met only by the environment
     // admits a prerelease where the index would not. The environment should
     // say so when it constructs the project.
-    fn get_project_storage(&self, project: &EnvProject) -> Result<LocalSrcProject, LocalReadError> {
+    /// The installed project `project` records.
+    pub fn get_project_storage(
+        &self,
+        project: &EnvProject,
+    ) -> Result<LocalSrcProject, LocalReadError> {
         let relative = project.path.as_str();
         if project.editable {
             // Assume that the relative path was constructed by us
@@ -581,8 +585,8 @@ impl WriteEnvironment for LocalDirectoryEnvironment {
                 Err(e) => return Err(PutProjectError::Write(LocalWriteError::from(e))),
             };
 
-            existing.publisher = definition.publisher().map(ToOwned::to_owned);
-            existing.name = definition.name().to_owned();
+            existing.publisher = definition.validated_publisher();
+            existing.name = definition.validated_name();
             existing.version = definition.version();
             existing.usages = definition
                 .usage_identifiers()

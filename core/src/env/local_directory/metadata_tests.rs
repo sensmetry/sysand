@@ -275,7 +275,7 @@ identifiers = [
     let meta = EnvMetadata::from_str(toml).unwrap();
     let found = meta.find_project_version("urn:kpar:my-dep", "1.0.0");
     assert!(found.is_some());
-    assert_eq!(found.unwrap().name, "my-dep");
+    assert_eq!(found.unwrap().name.as_str(), "my-dep");
 }
 
 #[test]
@@ -297,8 +297,11 @@ identifiers = [
     let found = meta.find_project_version("urn:sysand:ab/my-lib", "1.0.0");
     assert!(found.is_some());
     let project = found.unwrap();
-    assert_eq!(project.name, "my-lib");
-    assert_eq!(project.publisher.as_deref(), Some("ab"));
+    assert_eq!(project.name.as_str(), "my-lib");
+    assert_eq!(
+        project.publisher.as_ref().map(ProjectPublisher::as_str),
+        Some("ab")
+    );
 }
 
 #[test]
@@ -325,11 +328,15 @@ identifiers = [
     let meta = EnvMetadata::from_str(toml).unwrap();
 
     // consumer has no identifiers, look it up by name
-    let consumer = meta.projects.iter().find(|p| p.name == "consumer").unwrap();
+    let consumer = meta
+        .projects
+        .iter()
+        .find(|p| p.name.as_str() == "consumer")
+        .unwrap();
     assert_eq!(consumer.usages, vec!["urn:sysand:ab/my-lib"]);
 
     let dep = meta
         .find_project_version("urn:sysand:ab/my-lib", "1.0.0")
         .unwrap();
-    assert_eq!(dep.name, "my-lib");
+    assert_eq!(dep.name.as_str(), "my-lib");
 }

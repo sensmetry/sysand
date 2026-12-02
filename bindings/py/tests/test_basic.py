@@ -1087,22 +1087,36 @@ def test_env_functions_take_publisher_and_name(tmp_path: Path) -> None:
             source, env_dir.parent / dir_dep["path"] / "dir-dep.sysml"
         )
 
+    # The project at `kpar-dep` is `acme`/`kpar-dep`, installed as
+    # `urn:kpar:dep`; its publisher and name find it as well.
+    [source] = sysand.env.sources(env_path=env_dir, publisher="acme", name="kpar-dep")
+    assert Path(source).name == "kpar-dep.sysml"
+
+    for named in [
+        {"publisher": "Acme Labs", "name": "Kpar Dep"},
+        {"iri": "pkg:sysand/acme-labs/kpar-dep"},
+    ]:
+        with pytest.raises(ValueError, match="names a project of another publisher"):
+            sysand.env.install_path(
+                env_path=env_dir, location=tmp_path / "kpar-dep", **named
+            )  # type: ignore[call-overload]
     sysand.env.install_path(
         env_path=env_dir,
-        publisher="Acme Labs",
+        publisher="ACME",
         name="Kpar Dep",
         location=tmp_path / "kpar-dep",
     )
     [installed] = [
         p
         for p in sysand.env.projects(env_path=env_dir)
-        if "pkg:sysand/acme-labs/kpar-dep" in p["identifiers"]
+        if "pkg:sysand/acme/kpar-dep" in p["identifiers"]
     ]
     assert installed["name"] == "kpar-dep"
-    [source] = sysand.env.sources(
-        env_path=env_dir, publisher="acme-labs", name="kpar-dep"
-    )
+    [source] = sysand.env.sources(env_path=env_dir, iri="pkg:sysand/acme/kpar-dep")
     assert os.path.samefile(source, env_dir / installed["path"] / "kpar-dep.sysml")
+    # Installed under two IRIs, `acme`/`kpar-dep` is two projects.
+    with pytest.raises(ValueError, match="matches more than one installed project"):
+        sysand.env.sources(env_path=env_dir, publisher="acme", name="kpar-dep")
 
 
 def test_env_functions_take_one_form(tmp_path: Path) -> None:

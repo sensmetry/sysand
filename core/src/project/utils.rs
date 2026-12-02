@@ -781,13 +781,6 @@ impl Display for Identifier {
 
 /// How a mismatch spells one side of a comparison: `<publisher>/<name>`,
 /// with `<none>` for a side that declares no publisher.
-#[cfg_attr(
-    not(feature = "filesystem"),
-    expect(
-        dead_code,
-        reason = "the readers that render a spelling mismatch are behind `filesystem`"
-    )
-)]
 pub(crate) fn pair(publisher: Option<&str>, name: &str) -> String {
     match publisher {
         Some(publisher) => format!("{publisher}/{name}"),

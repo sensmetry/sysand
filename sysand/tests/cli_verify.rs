@@ -14,6 +14,7 @@ use sysand_core::{
     commands::lock::DEFAULT_LOCKFILE_NAME,
     env::{DEFAULT_ENV_NAME, local_directory::METADATA_PATH},
     lock::{Lock, Lockfile, Project, Source, Usage},
+    model::{ProjectName, ProjectPublisher},
     project::{ProjectRead as _, local_src::LocalSrcProject},
 };
 use typed_path::Utf8UnixPathBuf;
@@ -47,8 +48,8 @@ fn synced_app(deps: &[&str]) -> Result<(Utf8TempDir, Utf8PathBuf), Box<dyn Error
     let (temp_dir, cwd) = new_temp_cwd()?;
     write_app(&cwd, deps, "^1.0.0")?;
     let mut projects = vec![Project {
-        publisher: Some("acme".to_owned()),
-        name: "app".to_owned(),
+        publisher: Some(ProjectPublisher::parse("acme".to_owned()).unwrap()),
+        name: ProjectName::parse("app".to_owned()).unwrap(),
         version: "0.1.0".to_owned(),
         exports: vec![],
         identifiers: vec![],
@@ -67,8 +68,8 @@ fn synced_app(deps: &[&str]) -> Result<(Utf8TempDir, Utf8PathBuf), Box<dyn Error
             .checksum_canonical_hex()?
             .expect("manifests");
         projects.push(Project {
-            publisher: Some("acme".to_owned()),
-            name: (*dep).to_owned(),
+            publisher: Some(ProjectPublisher::parse("acme".to_owned()).unwrap()),
+            name: ProjectName::parse((*dep).to_owned()).unwrap(),
             version: "1.0.0".to_owned(),
             exports: vec![],
             identifiers: vec![format!("urn:{dep}")],

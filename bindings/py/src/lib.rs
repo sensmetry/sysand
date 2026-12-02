@@ -1360,6 +1360,10 @@ pub fn do_sources_env_py(
                 project: _,
                 version: _,
             } => PyNotFoundError::new_err(e),
+            SourcesEnvError::Ambiguous {
+                project: _,
+                matches: _,
+            } => PyValueError::new_err(e),
             // The installed project (or its dependencies) cannot be read,
             // is malformed, or is missing from the env: the env is broken
             // or out of date
@@ -1988,7 +1992,8 @@ fn do_env_install_path_py(
 ) -> PyResult<()> {
     common_init();
 
-    let identifier = Named::installed("install_path", iri, publisher, name)?.identifier();
+    let named = Named::installed("install_path", iri, publisher, name)?;
+    let identifier = named.identifier();
     let mut env = LocalDirectoryEnvironment::read(env_path).map_err(env_read_to_pyerr)?;
 
     // Like the env sync, replace an installation of the same version
@@ -2011,6 +2016,16 @@ fn do_env_install_path_py(
                     )),
                 ) => ProjectError::new_err(e),
                 EnvInstallPathError::TomlProject(_) => ProjectError::new_err(e),
+                EnvInstallPathError::Installation(EnvInstallError::IdentityMismatch {
+                    identifier: _,
+                    project,
+                }) => PyValueError::new_err(match &named {
+                    Named::Iri(_) => e,
+                    Named::PublisherName { publisher, name } => format!(
+                        "project `{project}` cannot be installed as `{publisher}/{name}`, \
+                         which names a project of another publisher or name"
+                    ),
+                }),
                 EnvInstallPathError::Installation(
                     EnvInstallError::AlreadyInstalled(_)
                     | EnvInstallError::AlreadyInstalledVersion(..)

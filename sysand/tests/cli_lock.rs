@@ -163,7 +163,7 @@ fn lock_local_source_with_a_prerelease_version() -> Result<(), Box<dyn std::erro
     assert_eq!(projects.len(), 2, "got: {projects:#?}");
     let dep = projects
         .iter()
-        .find(|p| p.name == "local-dep")
+        .find(|p| p.name.as_str() == "local-dep")
         .unwrap_or_else(|| panic!("`local-dep` missing from lockfile: {projects:#?}"));
     assert_eq!(dep.version, "1.0.0-alpha.1");
 
@@ -227,7 +227,7 @@ fn lock_purl_local_source_override_with_a_prerelease_version()
     assert_eq!(projects.len(), 2, "got: {projects:#?}");
     let dep = projects
         .iter()
-        .find(|p| p.name == "widget")
+        .find(|p| p.name.as_str() == "widget")
         .unwrap_or_else(|| panic!("`widget` missing from lockfile: {projects:#?}"));
     assert_eq!(dep.version, "1.0.0-alpha.1");
 
@@ -256,7 +256,7 @@ fn lock_directory_usage_with_a_prerelease_version() -> Result<(), Box<dyn std::e
 
     let widget = projects
         .iter()
-        .find(|p| p.name == "widget")
+        .find(|p| p.name.as_str() == "widget")
         .unwrap_or_else(|| panic!("`widget` missing from lockfile: {projects:#?}"));
     assert_eq!(widget.version, "2.0.0-beta.3");
 
@@ -471,14 +471,13 @@ fn lock_basic_http_deps() -> Result<(), Box<dyn std::error::Error>> {
 
     let project_names: Vec<_> = projects
         .iter()
-        .cloned()
-        .map(|project| project.name)
+        .map(|project| project.name.as_str())
         .collect();
 
-    assert!(project_names.contains(&"lock-basic-http-deps".to_owned()));
-    assert!(project_names.contains(&"lock_basic_http_deps_a".to_owned()));
-    assert!(project_names.contains(&"lock_basic_http_deps_b".to_owned()));
-    assert!(project_names.contains(&"lock_basic_http_deps_c".to_owned()));
+    assert!(project_names.contains(&"lock-basic-http-deps"));
+    assert!(project_names.contains(&"lock_basic_http_deps_a"));
+    assert!(project_names.contains(&"lock_basic_http_deps_b"));
+    assert!(project_names.contains(&"lock_basic_http_deps_c"));
 
     run_sysand_in(&cwd, ["env"], None)?
         .assert()
@@ -600,7 +599,7 @@ fn lock_and_sync_against_mock_index() -> Result<(), Box<dyn std::error::Error>> 
 
     let dep = projects
         .iter()
-        .find(|p| p.name == "dep")
+        .find(|p| p.name.as_str() == "dep")
         .expect("locked dep should carry name from versions.json");
     assert!(
         dep.sources.iter().any(|source| {
@@ -711,7 +710,7 @@ fn sync_hard_fails_on_kpar_digest_drift_from_lockfile() -> Result<(), Box<dyn st
     let dep = lock_file
         .projects
         .iter()
-        .find(|p| p.name == "dep")
+        .find(|p| p.name.as_str() == "dep")
         .expect("locked dep present");
     assert!(
         dep.sources.iter().any(|source| {
@@ -840,7 +839,7 @@ fn lock_directory_usage_transitive() -> Result<(), Box<dyn std::error::Error>> {
     ] {
         let project = projects
             .iter()
-            .find(|p| p.name == name)
+            .find(|p| p.name.as_str() == name)
             .unwrap_or_else(|| panic!("`{name}` missing from lockfile: {projects:#?}"));
         assert_eq!(project.version, version);
         let [Source::Editable { editable }] = project.sources.as_slice() else {
@@ -2232,7 +2231,7 @@ fn a_syside_project_may_depend_on_omg_and_syside_projects_and_archives()
     let by_name = |name: &str| {
         lock.projects
             .iter()
-            .find(|p| p.name == name)
+            .find(|p| p.name.as_str() == name)
             .unwrap_or_else(|| panic!("`{name}` is in the lockfile"))
     };
     assert_eq!(by_name("app").exports, ["App".to_owned()]);

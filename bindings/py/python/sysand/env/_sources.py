@@ -49,9 +49,11 @@ def sources(
     given, as ``sysand env sources`` takes them:
 
     ``publisher`` and ``name``
-        The project installed under that publisher and name. Spell both
-        exactly as the project does, or normalized: lowercase, with each
-        run of spaces and punctuation replaced by ``-``.
+        The installed project with that publisher and name, whatever IRI it
+        is installed under. Spell both exactly as the project does, or
+        normalized: lowercase, with each run of spaces and punctuation
+        replaced by ``-``. When more than one installed project matches,
+        the one spelled exactly so is used.
 
     ``iri``
         The project installed under that IRI.
@@ -83,7 +85,9 @@ def sources(
         TypeError: neither form was given, both were, or only one of
             ``publisher`` and ``name`` was.
         ValueError: ``iri`` is not an IRI, ``publisher`` or ``name`` is not
-            valid, or ``version`` is not a semver requirement.
+            valid, ``version`` is not a semver requirement, or ``publisher``
+            and ``name`` match more than one installed project and spell
+            none of them exactly.
         NotFoundError: no installed version of the project (matching
             ``version``) is in the environment.
         EnvError: the environment is missing, unreadable or malformed, or

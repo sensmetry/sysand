@@ -28,7 +28,7 @@ use crate::{
     commands::lock::DEFAULT_LOCKFILE_NAME,
     config::OverrideSource,
     format_migrate::{self, IdentifiedEntry, Migration},
-    model::InterchangeProjectUsage,
+    model::{InterchangeProjectUsage, ProjectName, ProjectPublisher},
     project::{
         ProjectChecksum,
         utils::{FsIoError, Identifier, deserialize_unix_path, serialize_unix_path, wrapfs},
@@ -296,7 +296,9 @@ impl Lock {
             }
             if Self::is_root(p, roots) {
                 reachable.insert(p_idx);
-                if p.publisher.as_deref() == root_publisher && p.name == root_name {
+                if p.publisher.as_ref().map(ProjectPublisher::as_str) == root_publisher
+                    && p.name.as_str() == root_name
+                {
                     debug_assert_eq!(project, None);
                     project = Some((p, p_idx));
                 } else {
@@ -384,7 +386,9 @@ impl Lock {
         for project in &self.projects {
             if !seen_projects.insert(project.identifiers.first()) {
                 let Some(id) = project.identifiers.first() else {
-                    return Err(ValidationError::ProjectWithoutId(project.name.clone()));
+                    return Err(ValidationError::ProjectWithoutId(
+                        project.name.as_str().to_owned(),
+                    ));
                 };
                 return Err(ValidationError::ProjectIdCollision(id.to_owned()));
             }
@@ -402,7 +406,7 @@ impl Lock {
         for project in &self.projects {
             if let Err(source) = Version::parse(&project.version) {
                 return Err(ValidationError::InvalidProjectVersion {
-                    name: project.name.clone(),
+                    name: project.name.as_str().to_owned(),
                     version: project.version.clone(),
                     source,
                 });
@@ -417,7 +421,7 @@ impl Lock {
                 if !identifier_versions.contains(usage.inner()) {
                     return Err(ValidationError::UnsatisfiedUsage {
                         usage: usage.inner().to_owned(),
-                        name: project.name.clone(),
+                        name: project.name.as_str().to_owned(),
                     });
                 }
             }
@@ -439,7 +443,7 @@ impl Lock {
                     } => {
                         if let Err(e) = parse_unix_path(path.as_str(), PathKind::Directory) {
                             return Err(ValidationError::InvalidSourcePath {
-                                name: project.name.clone(),
+                                name: project.name.as_str().to_owned(),
                                 source: e,
                             });
                         }
@@ -451,7 +455,7 @@ impl Lock {
                     } => {
                         if let Err(e) = parse_unix_path(path.as_str(), PathKind::File) {
                             return Err(ValidationError::InvalidSourcePath {
-                                name: project.name.clone(),
+                                name: project.name.as_str().to_owned(),
                                 source: e,
                             });
                         }
@@ -473,7 +477,7 @@ impl Lock {
                     | Source::RemoteGit { remote_git: url } => {
                         if let Err(e) = Iri::parse(url.as_str()) {
                             return Err(ValidationError::InvalidSourceUrl {
-                                name: project.name.clone(),
+                                name: project.name.as_str().to_owned(),
                                 source: e,
                             });
                         }
@@ -490,7 +494,7 @@ impl Lock {
                     // TODO: improve error message
                     return Err(ValidationError::InvalidDigestFormat {
                         digest: c,
-                        name: project.name.clone(),
+                        name: project.name.as_str().to_owned(),
                         kind,
                     });
                 }
@@ -628,8 +632,8 @@ pub struct Project {
     /// Must match the actual project, i.e. be `None` only when the
     /// project does not declare a publisher
     #[serde(skip_serializing_if = "Option::is_none", default)]
-    pub publisher: Option<String>,
-    pub name: String,
+    pub publisher: Option<ProjectPublisher>,
+    pub name: ProjectName,
     pub version: String,
     #[serde(skip_serializing_if = "Vec::is_empty", default)]
     pub exports: Vec<String>,
@@ -663,7 +667,8 @@ fn sources_to_py<'py>(
 impl Ord for Project {
     fn cmp(&self, other: &Self) -> Ordering {
         self.name
-            .cmp(&other.name)
+            .as_str()
+            .cmp(other.name.as_str())
             .then(self.exports.cmp(&other.exports))
             // Since valid lockfiles should never have overlap in exports
             // further sorting is only for debugging purposes.
@@ -688,11 +693,11 @@ pub fn hash_str(val: &str) -> StrHash {
 }
 
 impl IdentifiedEntry for Project {
-    fn publisher(&self) -> Option<&str> {
-        self.publisher.as_deref()
+    fn publisher(&self) -> Option<&ProjectPublisher> {
+        self.publisher.as_ref()
     }
 
-    fn name(&self) -> &str {
+    fn name(&self) -> &ProjectName {
         &self.name
     }
 
@@ -710,16 +715,16 @@ impl Project {
     pub(crate) fn label(&self) -> String {
         match &self.publisher {
             Some(publisher) => format!("{publisher}/{}", self.name),
-            None => self.name.clone(),
+            None => self.name.as_str().to_owned(),
         }
     }
 
     pub(crate) fn to_toml(&self) -> Table {
         let mut table = Table::new();
         if let Some(publisher) = &self.publisher {
-            table.insert("publisher", value(publisher));
+            table.insert("publisher", value(publisher.as_str()));
         }
-        table.insert("name", value(&self.name));
+        table.insert("name", value(self.name.as_str()));
         table.insert("version", value(&self.version));
         let exports = multiline_array(self.exports.iter().map(Value::from));
         if !exports.is_empty() {

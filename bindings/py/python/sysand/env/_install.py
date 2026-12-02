@@ -35,9 +35,11 @@ def install_path(
     ``publisher`` and ``name``
         The identifier ``sysand sync`` installs a usage of that publisher
         and name under, so the installed project satisfies such usages.
+        They must normalize as the project's own publisher and name do.
 
     ``iri``
-        That IRI.
+        That IRI. A ``pkg:sysand`` IRI must be the one the project's own
+        publisher and name give.
 
     Args:
         env_path: The environment directory.
@@ -51,8 +53,9 @@ def install_path(
     Raises:
         TypeError: neither form was given, both were, or only one of
             ``publisher`` and ``name`` was.
-        ValueError: ``iri`` is not an IRI, or ``publisher`` or ``name`` is
-            not valid.
+        ValueError: ``iri`` is not an IRI, ``publisher`` or ``name`` is not
+            valid, or the identifier names a project of another publisher or
+            name than the one at ``location``.
         ProjectError: there is no readable, complete project at
             ``location``.
         EnvError: the environment is missing, unreadable or malformed, the

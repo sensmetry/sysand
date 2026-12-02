@@ -15,6 +15,7 @@ use typed_path::Utf8UnixPathBuf;
 use crate::{
     env::ProjectChecksum,
     format_migrate::{self, IdentifiedEntry, Migration},
+    model::{ProjectName, ProjectPublisher},
     project::{
         ProjectRead as _,
         local_src::{LocalSrcError, LocalSrcProject},
@@ -274,8 +275,8 @@ impl EnvMetadata {
             .ok_or_else(|| AddProjectError::MissingInfo(project.root_path().to_owned()))?;
         let usages = definition.usage_identifiers();
         let project = EnvProject {
-            publisher: definition.publisher().map(ToOwned::to_owned),
-            name: definition.name().to_owned(),
+            publisher: definition.validated_publisher(),
+            name: definition.validated_name(),
             version: definition.version(),
             path: project
                 .nominal_path()
@@ -297,10 +298,10 @@ impl EnvMetadata {
 #[derive(Debug, Deserialize, Clone)]
 #[cfg_attr(feature = "python", derive(IntoPyObject))]
 pub struct EnvProject {
-    /// Publisher of the project. Intended for display purposes.
-    pub publisher: Option<String>,
-    /// Name of the project. Intended for display purposes.
-    pub name: String,
+    /// Publisher of the project.
+    pub publisher: Option<ProjectPublisher>,
+    /// Name of the project.
+    pub name: ProjectName,
     /// Version of the project.
     pub version: String,
     /// Path to the root directory of the project.
@@ -364,11 +365,11 @@ impl From<ProjectChecksum> for EnvProjectChecksum {
 }
 
 impl IdentifiedEntry for EnvProject {
-    fn publisher(&self) -> Option<&str> {
-        self.publisher.as_deref()
+    fn publisher(&self) -> Option<&ProjectPublisher> {
+        self.publisher.as_ref()
     }
 
-    fn name(&self) -> &str {
+    fn name(&self) -> &ProjectName {
         &self.name
     }
 
@@ -395,9 +396,9 @@ impl EnvProject {
     pub(super) fn to_toml(&self) -> Table {
         let mut table = Table::new();
         if let Some(publisher) = &self.publisher {
-            table.insert("publisher", value(publisher));
+            table.insert("publisher", value(publisher.as_str()));
         }
-        table.insert("name", value(&self.name));
+        table.insert("name", value(self.name.as_str()));
         table.insert("version", value(&self.version));
         table.insert("path", value(self.path.as_str()));
         if !self.identifiers.is_empty() {

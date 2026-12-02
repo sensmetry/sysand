@@ -108,7 +108,7 @@ fn locked_dep_source(lock: &Lock) -> Source {
     let dep = lock
         .projects
         .iter()
-        .find(|p| p.name == "dep")
+        .find(|p| p.name.as_str() == "dep")
         .expect("the dependency is locked");
     assert_eq!(dep.version, "0.2.0", "newest version wins");
     dep.sources[0].clone()

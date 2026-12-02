@@ -17,7 +17,9 @@ use crate::{
     commands::lock::{DeclaredBy, LockError, do_lock_extend, do_lock_projects},
     context::ProjectContext,
     lock::{Lock, Project, Source},
-    model::{InterchangeProjectInfoRaw, InterchangeProjectMetadataRaw},
+    model::{
+        InterchangeProjectInfoRaw, InterchangeProjectMetadataRaw, ProjectName, ProjectPublisher,
+    },
     project::{memory::InMemoryProject, utils::Identifier},
     resolve::{memory::MemoryResolver, null::NullResolver},
 };
@@ -44,7 +46,7 @@ fn lock_export_conflict() {
         lock_version: String::new(),
         projects: vec![
             Project {
-                name: "test1".into(),
+                name: ProjectName::parse("test1".to_owned()).unwrap(),
                 publisher: None,
                 version: String::new(),
                 exports: exports.clone(),
@@ -53,7 +55,7 @@ fn lock_export_conflict() {
                 usages: vec![],
             },
             Project {
-                name: "test2".into(),
+                name: ProjectName::parse("test2".to_owned()).unwrap(),
                 publisher: None,
                 version: String::new(),
                 exports,
@@ -111,7 +113,13 @@ fn lock_preserves_project_publisher() {
     )
     .unwrap();
 
-    assert_eq!(lock.projects[0].publisher.as_deref(), Some("Acme Labs"));
+    assert_eq!(
+        lock.projects[0]
+            .publisher
+            .as_ref()
+            .map(ProjectPublisher::as_str),
+        Some("Acme Labs")
+    );
 }
 
 /// The root wants `library >=0.11.0, <0.12.0`, a dependent it also uses
@@ -601,8 +609,8 @@ fn project_dir(at: &Utf8Path, name: &str) {
 fn dir_usage(dir: &str, name: &str) -> InterchangeProjectUsage {
     InterchangeProjectUsage::Directory {
         dir: dir.into(),
-        publisher: crate::model::ProjectPublisher::parse("acme".to_owned()).unwrap(),
-        name: crate::model::ProjectName::parse(name.to_owned()).unwrap(),
+        publisher: ProjectPublisher::parse("acme".to_owned()).unwrap(),
+        name: ProjectName::parse(name.to_owned()).unwrap(),
     }
 }
 
@@ -1016,7 +1024,10 @@ dir = "../app"
     );
     let lock = lock_workspace(&dir).map_err(|e| e.to_string())?;
     assert_eq!(
-        lock.projects.iter().filter(|p| p.name == "alpha").count(),
+        lock.projects
+            .iter()
+            .filter(|p| p.name.as_str() == "alpha")
+            .count(),
         1,
         "`alpha` is one project, not one per way of naming it: {:?}",
         lock.projects
@@ -1084,7 +1095,7 @@ dir = "app"
         let project = lock
             .projects
             .iter()
-            .find(|project| project.name == name)
+            .find(|project| project.name.as_str() == name)
             .expect("every member is locked");
         assert_eq!(
             project
@@ -1141,7 +1152,7 @@ dir = "../vendor/dep"
     let dep_sources: Vec<&Source> = lock
         .projects
         .iter()
-        .filter(|p| p.name == "dep")
+        .filter(|p| p.name.as_str() == "dep")
         .flat_map(|p| &p.sources)
         .collect();
     assert_eq!(
@@ -1796,13 +1807,13 @@ fn a_syside_json_dependency_locks_with_its_exports() -> Result<(), Box<dyn std::
     let dep = lock
         .projects
         .iter()
-        .find(|p| p.name == "dep")
+        .find(|p| p.name.as_str() == "dep")
         .expect("the dependency is in the lockfile");
     assert_eq!(dep.exports, ["A".to_owned(), "B".to_owned()]);
     let app = lock
         .projects
         .iter()
-        .find(|p| p.name == "alpha")
+        .find(|p| p.name.as_str() == "alpha")
         .expect("the input project is in the lockfile");
     assert_eq!(app.exports, ["Alpha".to_owned()]);
     Ok(())
@@ -1845,7 +1856,7 @@ fn a_syside_kpar_is_a_usable_kpar_path_target() -> Result<(), Box<dyn std::error
     let dep = lock
         .projects
         .iter()
-        .find(|p| p.name == "dep")
+        .find(|p| p.name.as_str() == "dep")
         .expect("the archive is in the lockfile");
     assert_eq!(dep.exports, ["A".to_owned(), "B".to_owned()]);
     assert_eq!(dep.version.clone(), "1.0.0");
@@ -1873,8 +1884,8 @@ fn a_respelled_usage_locks_only_to_the_project_it_names() {
         HashMap::from([(
             identifier.clone(),
             (
-                publisher.map(|p| crate::model::ProjectPublisher::parse(p.to_owned()).unwrap()),
-                crate::model::ProjectName::parse(name.to_owned()).unwrap(),
+                publisher.map(|p| ProjectPublisher::parse(p.to_owned()).unwrap()),
+                ProjectName::parse(name.to_owned()).unwrap(),
                 "1.0.0".to_owned(),
             ),
         )])

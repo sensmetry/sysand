@@ -24,9 +24,10 @@ use crate::{
 };
 #[cfg(feature = "filesystem")]
 use crate::{
-    env::local_directory::{LocalDirectoryEnvironment, LocalReadError},
-    model::{InterchangeProjectUsageRaw, UsageRef},
+    env::local_directory::{LocalDirectoryEnvironment, LocalReadError, metadata::EnvProject},
+    model::{InterchangeProjectUsageRaw, ProjectName, ProjectPublisher, UsageRef},
     project::local_src::{LocalSrcError, LocalSrcProject, PathError},
+    project::utils::is_urn_sysand,
 };
 #[cfg(feature = "filesystem")]
 use semver::{Version, VersionReq};
@@ -268,6 +269,18 @@ pub enum SourcesEnvError {
     },
     #[error("project `{0}` is missing project information")]
     MissingInfo(Box<str>),
+    /// The publisher and name match more than one installed project after
+    /// normalizing, and none of them is spelled exactly so. Each project is
+    /// listed by its IRI, or by its spelling when its IRI is internal.
+    #[error(
+        "`{project}` matches more than one installed project: {}\n\
+        spell the publisher and name exactly as one of them does, or name it by its IRI",
+        matches.iter().map(|m| format!("`{m}`")).collect::<Vec<_>>().join(", ")
+    )]
+    Ambiguous {
+        project: Box<str>,
+        matches: Vec<String>,
+    },
     #[error("project `{project}` has invalid metadata")]
     InvalidMetadata {
         project: Box<str>,
@@ -288,9 +301,9 @@ pub enum SourcesEnvError {
 /// matching it is used, otherwise the first installed version.
 ///
 /// The project is looked up by the identifier it is installed under: the
-/// IRI, or the identifier derived from publisher and name (see
-/// [`Identifier::from_project`]), so any spelling that gives the same
-/// identifier finds it.
+/// IRI, or the publisher and name the environment records for it, matched
+/// after normalizing both. When they match more than one project, the one
+/// spelled exactly as given is used.
 #[cfg(feature = "filesystem")]
 pub fn do_sources_env(
     env: LocalDirectoryEnvironment,
@@ -299,16 +312,11 @@ pub fn do_sources_env(
     no_own: bool,
     dependencies: Dependencies,
 ) -> Result<Vec<Utf8PathBuf>, SourcesEnvError> {
-    let identifier = match project {
-        UsageRef::Resource(iri) => Identifier::from_iri(&iri),
-        // FIXME: a spelling only finds the project if it gets the same kind
-        // of identifier as the spelling the project was installed under. E.g.
-        // a directory usage of `ACME Inc./Foo` is installed as
-        // `urn:sysand:acme-inc/foo`, so `acme-inc/foo` looks up
-        // `pkg:sysand/acme-inc/foo` and does not find it
-        UsageRef::Typed(publisher, name) => Identifier::from_project(publisher, name),
-    };
-    let mut candidates = env.candidate_projects(&identifier)?.into_iter();
+    let mut candidates = match project {
+        UsageRef::Resource(iri) => env.candidate_projects(Identifier::from_iri(&iri))?,
+        UsageRef::Typed(publisher, name) => installed_as_spelled(&env, publisher, name)?,
+    }
+    .into_iter();
 
     // The manifest a version constraint had to read, kept.
     let found = match version {
@@ -374,6 +382,72 @@ pub fn do_sources_env(
     }
 
     Ok(result)
+}
+
+/// The installed versions of the project spelled `publisher`/`name`, as
+/// [`do_sources_env`] looks it up.
+#[cfg(feature = "filesystem")]
+fn installed_as_spelled(
+    env: &LocalDirectoryEnvironment,
+    publisher: &ProjectPublisher,
+    name: &ProjectName,
+) -> Result<Vec<LocalSrcProject>, SourcesEnvError> {
+    // Each matching project, by the key that tells projects apart (its
+    // canonical identifier, or the path of an editable project without
+    // one), with its spelling and installed versions.
+    let mut projects: Vec<(&str, String, Vec<&EnvProject>)> = Vec::new();
+    for entry in env.projects() {
+        let Some(entry_publisher) = &entry.publisher else {
+            continue;
+        };
+        if entry_publisher.normalized() != publisher.normalized()
+            || entry.name.normalized() != name.normalized()
+        {
+            continue;
+        }
+        let key = entry
+            .identifiers
+            .first()
+            .map_or(entry.path.as_str(), String::as_str);
+        match projects.iter_mut().find(|(k, _, _)| *k == key) {
+            Some((_, _, versions)) => versions.push(entry),
+            None => projects.push((
+                key,
+                format!("{entry_publisher}/{}", entry.name),
+                vec![entry],
+            )),
+        }
+    }
+
+    let requested = format!("{publisher}/{name}");
+    let exact = |(_, spelling, _): &(&str, String, Vec<&EnvProject>)| *spelling == requested;
+    if projects.len() > 1 {
+        if projects.iter().filter(|project| exact(project)).count() == 1 {
+            projects.retain(exact);
+        } else {
+            return Err(SourcesEnvError::Ambiguous {
+                project: requested.into(),
+                matches: projects
+                    .into_iter()
+                    .map(|(key, spelling, _)| {
+                        if is_urn_sysand(key) {
+                            spelling
+                        } else {
+                            key.to_owned()
+                        }
+                    })
+                    .collect(),
+            });
+        }
+    }
+    projects
+        .into_iter()
+        .flat_map(|(_, _, versions)| versions)
+        .map(|entry| {
+            env.get_project_storage(entry)
+                .map_err(SourcesEnvError::from)
+        })
+        .collect()
 }
 
 #[cfg(feature = "filesystem")]

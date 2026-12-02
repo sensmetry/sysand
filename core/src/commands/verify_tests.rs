@@ -14,6 +14,7 @@ use super::*;
 use crate::{
     commands::sync::do_sync,
     lock::Usage,
+    model::ProjectName,
     project::{
         FormatError, KparMeta,
         local_kpar::{KparInnerPath, LocalKParProject},
@@ -73,8 +74,8 @@ fn write_app(dir: &Utf8Path, deps: &[String], constraint: &str) {
 
 fn dep_project(name: &str, sources: Vec<Source>) -> Project {
     Project {
-        publisher: Some("acme".to_owned()),
-        name: name.to_owned(),
+        publisher: Some(ProjectPublisher::parse("acme".to_owned()).unwrap()),
+        name: ProjectName::parse(name.to_owned()).unwrap(),
         version: "1.0.0".to_owned(),
         exports: vec![],
         identifiers: vec![format!("urn:{name}")],
@@ -85,8 +86,8 @@ fn dep_project(name: &str, sources: Vec<Source>) -> Project {
 
 fn app_project(deps: &[String]) -> Project {
     Project {
-        publisher: Some("acme".to_owned()),
-        name: "app".to_owned(),
+        publisher: Some(ProjectPublisher::parse("acme".to_owned()).unwrap()),
+        name: ProjectName::parse("app".to_owned()).unwrap(),
         version: "0.1.0".to_owned(),
         exports: vec![],
         identifiers: vec!["urn:app".to_owned()],
@@ -215,7 +216,7 @@ impl Fixture {
         let entry = env
             .projects()
             .iter()
-            .find(|p| p.name == dep)
+            .find(|p| p.name.as_str() == dep)
             .expect("installed");
         env.root_path().join(entry.path.as_str())
     }
@@ -476,7 +477,7 @@ fn stale_usage_added_and_removed() {
 #[test]
 fn manifest_without_lock_entry_is_stale() {
     let mut fixture = Fixture::new(1);
-    fixture.lock.projects.retain(|p| p.name != "app");
+    fixture.lock.projects.retain(|p| p.name.as_str() != "app");
     let report = fixture.verify();
     assert_eq!(report.stale.len(), 1);
     assert_eq!(report.stale[0].kind, StaleKind::ManifestMissing);

@@ -715,7 +715,7 @@ fn sync_kpar_path_usage_transitive() -> Result<(), Box<dyn std::error::Error>> {
     // root when recorded in the lockfile.
     let widget = projects
         .iter()
-        .find(|p| p.name == "widget")
+        .find(|p| p.name.as_str() == "widget")
         .unwrap_or_else(|| panic!("`widget` missing from lockfile: {projects:#?}"));
     assert_eq!(widget.version, "1.0.0");
     let [Source::Editable { editable }] = widget.sources.as_slice() else {
@@ -725,7 +725,7 @@ fn sync_kpar_path_usage_transitive() -> Result<(), Box<dyn std::error::Error>> {
 
     let gadget = projects
         .iter()
-        .find(|p| p.name == "gadget")
+        .find(|p| p.name.as_str() == "gadget")
         .unwrap_or_else(|| panic!("`gadget` missing from lockfile: {projects:#?}"));
     assert_eq!(gadget.version, "2.0.0");
     let [
@@ -751,7 +751,7 @@ fn sync_kpar_path_usage_transitive() -> Result<(), Box<dyn std::error::Error>> {
         assert!(
             env_projects
                 .iter()
-                .any(|p| p.name == name && p.version == version),
+                .any(|p| p.name.as_str() == name && p.version == version),
             "`{name}` {version} missing from synced env: {env_projects:#?}"
         );
     }

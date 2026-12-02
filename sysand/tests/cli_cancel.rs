@@ -22,6 +22,7 @@ use sysand_core::{
     commands::lock::DEFAULT_LOCKFILE_NAME,
     env::{DEFAULT_ENV_NAME, local_directory::METADATA_PATH},
     lock::{Lock, Lockfile, Project, Source, Usage},
+    model::{ProjectName, ProjectPublisher},
 };
 use typed_path::Utf8UnixPathBuf;
 
@@ -61,8 +62,8 @@ fn app_locked_against(url: &str) -> Result<(Utf8TempDir, Utf8PathBuf), Box<dyn E
     let lock = Lock {
         projects: vec![
             Project {
-                publisher: Some("acme".to_owned()),
-                name: "app".to_owned(),
+                publisher: Some(ProjectPublisher::parse("acme".to_owned()).unwrap()),
+                name: ProjectName::parse("app".to_owned()).unwrap(),
                 version: "0.1.0".to_owned(),
                 exports: vec![],
                 identifiers: vec![],
@@ -72,8 +73,8 @@ fn app_locked_against(url: &str) -> Result<(Utf8TempDir, Utf8PathBuf), Box<dyn E
                 }],
             },
             Project {
-                publisher: Some("mock".to_owned()),
-                name: "dep".to_owned(),
+                publisher: Some(ProjectPublisher::parse("mock".to_owned()).unwrap()),
+                name: ProjectName::parse("dep".to_owned()).unwrap(),
                 version: "1.0.0".to_owned(),
                 exports: vec![],
                 identifiers: vec!["pkg:sysand/mock/dep".to_owned()],

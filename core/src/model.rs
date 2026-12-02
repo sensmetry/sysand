@@ -2516,6 +2516,28 @@ macro_rules! project_field {
                 f.write_str(&self.spelling)
             }
         }
+
+        #[cfg(feature = "python")]
+        impl<'py> pyo3::IntoPyObject<'py> for &$ty {
+            type Target = pyo3::types::PyString;
+            type Output = pyo3::Bound<'py, Self::Target>;
+            type Error = !;
+
+            fn into_pyobject(self, py: pyo3::Python<'py>) -> Result<Self::Output, Self::Error> {
+                Ok(pyo3::types::PyString::new(py, &self.spelling))
+            }
+        }
+
+        #[cfg(feature = "python")]
+        impl<'py> pyo3::IntoPyObject<'py> for $ty {
+            type Target = pyo3::types::PyString;
+            type Output = pyo3::Bound<'py, Self::Target>;
+            type Error = !;
+
+            fn into_pyobject(self, py: pyo3::Python<'py>) -> Result<Self::Output, Self::Error> {
+                (&self).into_pyobject(py)
+            }
+        }
     };
 }
 
