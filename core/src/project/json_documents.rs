@@ -59,6 +59,16 @@ impl JsonDocuments {
         self == Self::Meta || self == Self::Both
     }
 
+    /// The documents in which `after` differs from `before`, if any.
+    pub fn changed(before: &JsonMaps, after: &JsonMaps) -> Option<Self> {
+        match (before.info != after.info, before.meta != after.meta) {
+            (false, false) => None,
+            (true, false) => Some(Self::Info),
+            (false, true) => Some(Self::Meta),
+            (true, true) => Some(Self::Both),
+        }
+    }
+
     /// Whether `after` differs from `before` only in these documents.
     fn covers(self, before: &JsonMaps, after: &JsonMaps) -> bool {
         (self.has_info() || before.info == after.info)

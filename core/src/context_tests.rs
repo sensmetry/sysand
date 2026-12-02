@@ -716,3 +716,70 @@ fn a_failed_write_keeps_the_snapshot() {
         "1.0.0"
     );
 }
+
+/// A json edit that changes nothing writes neither document. A write
+/// pretty-prints a document, which the ones here are not.
+#[cfg(feature = "filesystem")]
+#[test]
+fn an_unchanged_json_edit_writes_nothing() {
+    use crate::commands::usage::{SetUsageConstraint, UsageTarget};
+
+    let (dir, mut ctx) = preserving_context();
+
+    ctx.edit(SetUsageConstraint {
+        target: UsageTarget::Resource("https://example.com/a.kpar".to_owned()),
+        constraint: "^1".parse().unwrap(),
+    })
+    .unwrap();
+
+    let read = |file| std::fs::read_to_string(dir.path().join(file)).unwrap();
+    assert_eq!(read(".project.json"), PRESERVING_INFO);
+    assert_eq!(read(".meta.json"), PRESERVING_META);
+}
+
+/// A json edit writes only the documents it changed, also when it
+/// declares both.
+#[cfg(feature = "filesystem")]
+#[test]
+fn a_json_edit_writes_only_the_changed_document() {
+    use crate::{
+        context::ManifestEdit,
+        project::{JsonDocuments, JsonEdit, local_src::LocalSrcProject},
+    };
+
+    struct SetInfoKey;
+    impl ManifestEdit for SetInfoKey {
+        type Output = ();
+        type Error = std::convert::Infallible;
+
+        fn json_documents(&self) -> JsonDocuments {
+            JsonDocuments::Both
+        }
+
+        fn toml(self, _edit: &mut edit::TomlEdit<'_>) -> Result<(), Self::Error> {
+            Ok(())
+        }
+
+        fn json(
+            self,
+            _project: &LocalSrcProject,
+            definition: &mut JsonEdit,
+        ) -> Result<(), Self::Error> {
+            definition
+                .maps_mut()
+                .info_mut()
+                .insert("x-last".to_owned(), "set".into());
+            Ok(())
+        }
+    }
+
+    let (dir, mut ctx) = preserving_context();
+
+    ctx.edit(SetInfoKey).unwrap();
+
+    assert_eq!(document(&dir, ".project.json")["x-last"], "set");
+    assert_eq!(
+        std::fs::read_to_string(dir.path().join(".meta.json")).unwrap(),
+        PRESERVING_META
+    );
+}

@@ -330,9 +330,8 @@ impl ProjectContext {
     /// manifest is resolved by its workspace, and the checks that span
     /// members run before the write.
     ///
-    /// The snapshot becomes the resolution of the written text and the
-    /// edited document. A failed write leaves the file as it was, and so
-    /// the snapshot.
+    /// The snapshot becomes the resolution of the edited document. A failed
+    /// write leaves the file as it was, and so the snapshot.
     pub fn edit_manifest<T, E>(
         &mut self,
         edit: impl FnOnce(&mut DocumentMut) -> Result<T, E>,
@@ -376,10 +375,11 @@ impl ProjectContext {
     }
 
     /// Apply `edit` to the current project's manifest, whichever format it
-    /// has, and write the result when it validates as reading it would.
+    /// has, and write the result when it changed and validates as reading
+    /// it would.
     ///
-    /// The snapshot becomes the validated result. Only a failed write can
-    /// have changed a file, so only then is the snapshot read again.
+    /// The snapshot becomes the validated result. A failed write leaves the
+    /// files as they were, and so the snapshot.
     pub fn edit<E: ManifestEdit>(
         &mut self,
         edit: E,
@@ -420,16 +420,17 @@ impl ProjectContext {
         let mut edit_state = JsonEdit::new(definition.clone(), before.clone());
         let value = edit(project, &mut edit_state)
             .map_err(|error| EditError::Edit(ManifestStep::Edit(error)))?;
+        let changed = JsonDocuments::changed(before, edit_state.maps());
         let edited = edit_state
             .finish(documents, before)
             .map_err(|error| EditError::Edit(ManifestStep::Invalid(error)))?;
-        match project.put_manifest(&edited, documents, true) {
-            Ok(()) => {
-                self.current = Some(edited);
-                Ok(value)
-            }
-            Err(error) => Err(EditError::Edit(ManifestStep::Write(error))),
+        if let Some(changed) = changed {
+            project
+                .put_manifest(&edited, changed, true)
+                .map_err(|error| EditError::Edit(ManifestStep::Write(error)))?;
         }
+        self.current = Some(edited);
+        Ok(value)
     }
 
     /// Add a member to the workspace: `relative` is appended to the
