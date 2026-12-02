@@ -26,6 +26,16 @@ fn json_project(name: &str, version: &str) -> InMemoryProject {
     )
 }
 
+/// The name and version of a project, which tell the projects of a test
+/// apart.
+fn name_and_version(project: &InMemoryProject) -> (String, String) {
+    let definition = project
+        .get_project()
+        .unwrap()
+        .expect("a project with a manifest");
+    (definition.name().to_owned(), definition.version())
+}
+
 fn new_env() -> MemoryStorageEnvironment<InMemoryProject> {
     MemoryStorageEnvironment::<InMemoryProject>::new()
 }
@@ -127,7 +137,7 @@ fn read_environment() {
     );
 
     let get_project = env.get_project(iri, version).unwrap();
-    assert_eq!(project, get_project);
+    assert_eq!(name_and_version(&project), name_and_version(&get_project));
 }
 
 #[test]
@@ -145,16 +155,16 @@ fn from() {
     ]);
 
     assert_eq!(
-        project1,
-        env.get_project("urn:kpar:first", version1).unwrap()
+        name_and_version(&project1),
+        name_and_version(&env.get_project("urn:kpar:first", version1).unwrap())
     );
     assert_eq!(
-        project2,
-        env.get_project("urn:kpar:first", version2).unwrap()
+        name_and_version(&project2),
+        name_and_version(&env.get_project("urn:kpar:first", version2).unwrap())
     );
     assert_eq!(
-        project3,
-        env.get_project("urn:kpar:second", version3).unwrap()
+        name_and_version(&project3),
+        name_and_version(&env.get_project("urn:kpar:second", version3).unwrap())
     );
     assert_eq!(env.projects.len(), 2);
     assert_eq!(env.projects["urn:kpar:first"].len(), 2);
@@ -173,16 +183,16 @@ fn try_from() {
     .unwrap();
 
     assert_eq!(
-        project1,
-        env.get_project("urn:kpar:first", "0.0.1").unwrap()
+        name_and_version(&project1),
+        name_and_version(&env.get_project("urn:kpar:first", "0.0.1").unwrap())
     );
     assert_eq!(
-        project2,
-        env.get_project("urn:kpar:first", "0.1.0").unwrap()
+        name_and_version(&project2),
+        name_and_version(&env.get_project("urn:kpar:first", "0.1.0").unwrap())
     );
     assert_eq!(
-        project3,
-        env.get_project("urn:kpar:second", "0.0.1").unwrap()
+        name_and_version(&project3),
+        name_and_version(&env.get_project("urn:kpar:second", "0.0.1").unwrap())
     );
     assert_eq!(env.projects.len(), 2);
     assert_eq!(env.projects["urn:kpar:first"].len(), 2);

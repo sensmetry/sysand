@@ -79,6 +79,7 @@ pub enum TryFromError<Project: ProjectRead> {
 /// # use sysand_core::env::memory::MemoryStorageEnvironment;
 /// # use sysand_core::env::ReadEnvironment;
 /// # use sysand_core::project::memory::InMemoryProject;
+/// # use sysand_core::project::ProjectRead;
 /// # let sysml = || "https://www.omg.org/spec/SysML/20250201".to_owned();
 /// let project1 = do_init_memory("First", "acme", "0.0.1", None, sysml()).unwrap();
 /// let project2 = do_init_memory("First", "bravo", "0.1.0", None, sysml()).unwrap();
@@ -88,14 +89,12 @@ pub enum TryFromError<Project: ProjectRead> {
 /// ])
 /// .unwrap();
 ///
-/// assert_eq!(
-///     project1,
-///     env.get_project("urn:kpar:first", "0.0.1").unwrap()
-/// );
-/// assert_eq!(
-///     project2,
-///     env.get_project("urn:kpar:first", "0.1.0").unwrap()
-/// );
+/// let fetched = env.get_project("urn:kpar:first", "0.0.1").unwrap();
+/// let definition = fetched.get_project().unwrap().unwrap();
+/// assert_eq!(definition.publisher(), Some("acme"));
+/// let fetched = env.get_project("urn:kpar:first", "0.1.0").unwrap();
+/// let definition = fetched.get_project().unwrap().unwrap();
+/// assert_eq!(definition.publisher(), Some("bravo"));
 /// ```
 impl<Project: ProjectRead + Clone, const N: usize> TryFrom<[(String, Project); N]>
     for MemoryStorageEnvironment<Project>
@@ -127,6 +126,7 @@ impl<Project: ProjectRead + Clone, const N: usize> TryFrom<[(String, Project); N
 /// # use sysand_core::env::memory::MemoryStorageEnvironment;
 /// # use sysand_core::env::ReadEnvironment;
 /// # use sysand_core::project::memory::InMemoryProject;
+/// # use sysand_core::project::ProjectRead;
 /// # let sysml = || "https://www.omg.org/spec/SysML/20250201".to_owned();
 /// let project1 = do_init_memory("First", "acme", "0.0.1", None, sysml()).unwrap();
 /// let project2 = do_init_memory("First", "bravo", "0.1.0", None, sysml()).unwrap();
@@ -136,14 +136,12 @@ impl<Project: ProjectRead + Clone, const N: usize> TryFrom<[(String, Project); N
 /// ])
 /// .unwrap();
 ///
-/// assert_eq!(
-///     project1,
-///     env.get_project("urn:kpar:first", "0.0.1").unwrap()
-/// );
-/// assert_eq!(
-///     project2,
-///     env.get_project("urn:kpar:first", "0.1.0").unwrap()
-/// );
+/// let fetched = env.get_project("urn:kpar:first", "0.0.1").unwrap();
+/// let definition = fetched.get_project().unwrap().unwrap();
+/// assert_eq!(definition.publisher(), Some("acme"));
+/// let fetched = env.get_project("urn:kpar:first", "0.1.0").unwrap();
+/// let definition = fetched.get_project().unwrap().unwrap();
+/// assert_eq!(definition.publisher(), Some("bravo"));
 /// ```
 impl<Project: ProjectRead + Clone> TryFrom<Vec<(String, Project)>>
     for MemoryStorageEnvironment<Project>
@@ -183,6 +181,7 @@ impl<Project: ProjectRead + Clone> FromIterator<(String, String, Project)>
 /// # use sysand_core::env::memory::MemoryStorageEnvironment;
 /// # use sysand_core::env::ReadEnvironment;
 /// # use sysand_core::project::memory::InMemoryProject;
+/// # use sysand_core::project::ProjectRead;
 /// let version1 = "0.0.1".to_string();
 /// let version2 = "0.1.0".to_string();
 /// # let sysml = || "https://www.omg.org/spec/SysML/20250201".to_owned();
@@ -193,14 +192,12 @@ impl<Project: ProjectRead + Clone> FromIterator<(String, String, Project)>
 ///     ("urn:kpar:first".into(), version2.clone(), project2.clone()),
 /// ]);
 ///
-/// assert_eq!(
-///     project1,
-///     env.get_project("urn:kpar:first", version1).unwrap()
-/// );
-/// assert_eq!(
-///     project2,
-///     env.get_project("urn:kpar:first", version2).unwrap()
-/// );
+/// let fetched = env.get_project("urn:kpar:first", version1).unwrap();
+/// let definition = fetched.get_project().unwrap().unwrap();
+/// assert_eq!(definition.publisher(), Some("acme"));
+/// let fetched = env.get_project("urn:kpar:first", version2).unwrap();
+/// let definition = fetched.get_project().unwrap().unwrap();
+/// assert_eq!(definition.publisher(), Some("bravo"));
 /// ```
 impl<Project: ProjectRead + Clone, const N: usize> From<[(String, String, Project); N]>
     for MemoryStorageEnvironment<Project>
@@ -226,6 +223,7 @@ impl<Project: ProjectRead + Clone, const N: usize> From<[(String, String, Projec
 /// # use sysand_core::env::memory::MemoryStorageEnvironment;
 /// # use sysand_core::env::ReadEnvironment;
 /// # use sysand_core::project::memory::InMemoryProject;
+/// # use sysand_core::project::ProjectRead;
 /// let version1 = "0.0.1".to_string();
 /// let version2 = "0.1.0".to_string();
 /// # let sysml = || "https://www.omg.org/spec/SysML/20250201".to_owned();
@@ -236,14 +234,12 @@ impl<Project: ProjectRead + Clone, const N: usize> From<[(String, String, Projec
 ///     ("urn:kpar:first".into(), version2.clone(), project2.clone()),
 /// ]);
 ///
-/// assert_eq!(
-///     project1,
-///     env.get_project("urn:kpar:first", version1).unwrap()
-/// );
-/// assert_eq!(
-///     project2,
-///     env.get_project("urn:kpar:first", version2).unwrap()
-/// );
+/// let fetched = env.get_project("urn:kpar:first", version1).unwrap();
+/// let definition = fetched.get_project().unwrap().unwrap();
+/// assert_eq!(definition.publisher(), Some("acme"));
+/// let fetched = env.get_project("urn:kpar:first", version2).unwrap();
+/// let definition = fetched.get_project().unwrap().unwrap();
+/// assert_eq!(definition.publisher(), Some("bravo"));
 /// ```
 impl<Project: ProjectRead + Clone> From<Vec<(String, String, Project)>>
     for MemoryStorageEnvironment<Project>

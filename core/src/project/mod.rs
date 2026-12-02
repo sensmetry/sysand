@@ -317,21 +317,6 @@ pub struct ManifestSnapshot {
     documents: ManifestDocuments,
 }
 
-/// Snapshots are equal when their documents are: the definition is the
-/// resolution of the document.
-impl PartialEq for ManifestSnapshot {
-    fn eq(&self, other: &Self) -> bool {
-        match (&self.documents, &other.documents) {
-            (ManifestDocuments::Toml(a), ManifestDocuments::Toml(b)) => a.text() == b.text(),
-            (ManifestDocuments::Json(a), ManifestDocuments::Json(b)) => a == b,
-            (ManifestDocuments::Toml(_), ManifestDocuments::Json(_))
-            | (ManifestDocuments::Json(_), ManifestDocuments::Toml(_)) => false,
-        }
-    }
-}
-
-impl Eq for ManifestSnapshot {}
-
 /// The documents of a [`ManifestSnapshot`], in the format of its
 /// definition.
 #[derive(Clone, Debug)]

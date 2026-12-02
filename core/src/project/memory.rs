@@ -27,7 +27,7 @@ use crate::{
 use super::ProjectChecksum;
 
 /// Project held in memory
-#[derive(Clone, Eq, Default, Debug, PartialEq)]
+#[derive(Clone, Default, Debug)]
 pub struct InMemoryProject {
     pub info: Option<InterchangeProjectInfoRaw>,
     pub meta: Option<InterchangeProjectMetadataRaw>,
