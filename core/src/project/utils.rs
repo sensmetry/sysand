@@ -702,8 +702,8 @@ impl Identifier {
     /// projects.
     pub fn from_project(publisher: &ProjectPublisher, name: &ProjectName) -> Self {
         if let (Ok(publisher), Ok(name)) = (
-            IndexPublisher::parse(publisher.as_str().to_owned()),
-            IndexName::parse(name.as_str().to_owned()),
+            IndexPublisher::try_from(publisher),
+            IndexName::try_from(name),
         ) {
             return Self::from_index(&publisher, &name);
         }

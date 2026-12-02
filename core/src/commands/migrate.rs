@@ -31,7 +31,7 @@ use crate::{
     model::{
         IndexName, IndexPublisher, InterchangeProjectInfo, InterchangeProjectInfoRaw,
         InterchangeProjectMetadata, InterchangeProjectMetadataRaw, InterchangeProjectUsage,
-        KnownMetamodel, Metamodel, PROJECT_JSON_FILE, ProjectPublisher,
+        KnownMetamodel, Metamodel, PROJECT_JSON_FILE,
     },
     purl::parse_sysand_purl,
     symbols::Language,
@@ -107,7 +107,7 @@ pub fn migrate_project(
     };
     let mut report = Diagnostics::new();
 
-    let name = parse_or_report(IndexName::parse(info.name.as_str()), "name", &mut report);
+    let name = parse_or_report(IndexName::try_from(&info.name), "name", &mut report);
     let publisher = migrate_publisher(&info, options, &mut report);
 
     // The metamodel decides whether the project lists `sources` and which
@@ -194,18 +194,17 @@ fn migrate_publisher(
     options: &MigrateOptions,
     report: &mut Diagnostics,
 ) -> Option<IndexPublisher> {
-    let raw = info
-        .publisher
-        .as_ref()
-        .map(ProjectPublisher::as_str)
-        .or(options.publisher.as_deref());
-    let Some(raw) = raw else {
-        report.push(Diagnostic::error(
-            "the project declares no `publisher` and none was given; `[project]` requires one",
-        ));
-        return None;
+    let parsed = match (&info.publisher, &options.publisher) {
+        (Some(declared), _) => IndexPublisher::try_from(declared),
+        (None, Some(given)) => IndexPublisher::parse(given.as_str()),
+        (None, None) => {
+            report.push(Diagnostic::error(
+                "the project declares no `publisher` and none was given; `[project]` requires one",
+            ));
+            return None;
+        }
     };
-    parse_or_report(IndexPublisher::parse(raw), "publisher", report)
+    parse_or_report(parsed, "publisher", report)
 }
 
 /// The union of `index`'s values and `checksum`'s keys.

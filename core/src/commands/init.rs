@@ -301,15 +301,13 @@ pub fn plan_init_toml<E: ErrorBound>(
         (MetaProperty::Inherited(inherited), kind.clone())
     };
     let publisher = publisher
-        .map(|publisher| {
-            IndexPublisher::parse(publisher.into_string()).map_err(InitError::Identifier)
-        })
+        .map(|publisher| IndexPublisher::try_from(&publisher).map_err(InitError::Identifier))
         .transpose()?;
     let publisher = given_or_inherited(publisher, InheritableKey::Publisher, workspace, |group| {
         group.publisher.as_ref()
     })?
     .ok_or(InitError::Missing(RequiredKey::Publisher))?;
-    let name = IndexName::parse(name.into_string()).map_err(InitError::Identifier)?;
+    let name = IndexName::try_from(&name).map_err(InitError::Identifier)?;
     let version = given_or_inherited(version, InheritableKey::Version, workspace, |group| {
         group.version.as_ref()
     })?

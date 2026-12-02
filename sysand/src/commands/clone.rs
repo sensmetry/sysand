@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 // SPDX-FileCopyrightText: © 2026 Sysand contributors <opensource@sensmetry.com>
 
-use anyhow::{Context as _, Result, anyhow, bail};
+use anyhow::{Result, anyhow, bail};
 use camino::{Utf8Path, Utf8PathBuf};
 use clap::builder::styling::Style;
 use fluent_uri::Iri;
@@ -359,12 +359,10 @@ fn clone_local<P: ProjectRead>(
     remote_project: P,
 ) -> Result<JsonDefinition, anyhow::Error> {
     if let Some(vc) = version_constraint {
-        let version = remote_project
+        let project_version = remote_project
             .get_project()?
             .ok_or_else(|| anyhow!("missing project info"))?
-            .version();
-        let project_version = Version::parse(&version)
-            .with_context(|| format!("project at `{path}` has invalid version `{version}`"))?;
+            .semantic_version();
         if !vc.matches(&project_version) {
             bail!(
                 "project version {project_version} does not match the given version constraint `{vc}`"
