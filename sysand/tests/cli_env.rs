@@ -48,14 +48,56 @@ fn env_init_empty_env() -> Result<(), Box<dyn std::error::Error>> {
     Ok(())
 }
 
+/// A second `sysand env` refuses to overwrite the environment the first
+/// created, and leaves it as it was.
+#[test]
+fn env_refuses_an_existing_env() -> Result<(), Box<dyn std::error::Error>> {
+    let (_temp_dir, cwd, out) = run_sysand(["env"], None)?;
+    out.assert().success();
+    let metadata = cwd.join(DEFAULT_ENV_NAME).join(METADATA_PATH);
+    std::fs::write(&metadata, "# kept\nversion = \"0.2\"\n")?;
+
+    run_sysand_in(&cwd, ["env"], None)?
+        .assert()
+        .failure()
+        .stderr(predicate::str::contains(format!(
+            "refusing to overwrite `{}`",
+            cwd.join(DEFAULT_ENV_NAME)
+        )));
+    assert_eq!(
+        std::fs::read_to_string(&metadata)?,
+        "# kept\nversion = \"0.2\"\n"
+    );
+
+    Ok(())
+}
+
+/// The old `sysand_env` directory is reported once when `sysand env`
+/// creates the environment.
+#[test]
+fn env_warns_once_about_an_old_sysand_env() -> Result<(), Box<dyn std::error::Error>> {
+    let (_temp_dir, cwd) = new_temp_cwd()?;
+    std::fs::create_dir(cwd.join("sysand_env"))?;
+
+    let out = run_sysand_in(&cwd, ["env"], None)?;
+
+    let stderr = String::from_utf8(out.assert().success().get_output().stderr.clone())?;
+    assert_eq!(
+        stderr.matches("`sysand_env` directory was found").count(),
+        1
+    );
+
+    Ok(())
+}
+
 /// An environment of a format version this release does not know is a newer
 /// release's. It is read before any command runs, so every command fails,
 /// says so, and the hint names the way out
 #[test]
 fn every_command_refuses_an_environment_a_newer_release_wrote()
 -> Result<(), Box<dyn std::error::Error>> {
-    let (_temp_dir, cwd, out) = run_sysand(["env"], None)?;
-    out.assert().success();
+    let (_temp_dir, cwd) = cli_init_project_checked(None, "acme", "app", "1.0.0", None)?;
+    run_sysand_in(&cwd, ["env"], None)?.assert().success();
     std::fs::write(
         cwd.join(DEFAULT_ENV_NAME).join(METADATA_PATH),
         "version = \"99.0\"\n",

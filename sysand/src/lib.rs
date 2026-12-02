@@ -620,13 +620,9 @@ fn run_cli_with(
             }
             None => (None, None, None, None, false),
         };
-    let (lock_root, config_root, config_start) = match &ctx {
-        Some(ctx) => (
-            ctx.state_root(),
-            ctx.config_root.clone(),
-            ctx.current_directory.clone(),
-        ),
-        None => (cwd.clone(), config_root_of(&cwd)?, cwd.clone()),
+    let (config_root, config_start) = match &ctx {
+        Some(ctx) => (ctx.config_root.clone(), ctx.current_directory.clone()),
+        None => (config_root_of(&cwd)?, cwd.clone()),
     };
     let model_workspace_root = ctx
         .as_ref()
@@ -729,10 +725,7 @@ fn run_cli_with(
         }
         Command::Env { command } => match command {
             None => {
-                // The workspace root first, so a member's `sysand env`
-                // does not create a second environment beside the
-                // workspace's single `.sysand`.
-                command_env(lock_root.join(DEFAULT_ENV_NAME))?;
+                command_env(&required(ctx))?;
 
                 Ok(())
             }
@@ -1286,7 +1279,7 @@ pub fn get_or_create_env(ctx: &mut ProjectContext) -> Result<LocalDirectoryEnvir
     if let Some(env) = ctx.env.take() {
         return Ok(env);
     }
-    let mut env = command_env(ctx.state_root().join(DEFAULT_ENV_NAME))?;
+    let mut env = command_env(ctx)?;
     if let Some(lock) = ctx.workspace_lock.clone().and_then(ExclusiveLock::new) {
         env.hold(lock)?;
     }
@@ -1485,7 +1478,10 @@ fn command_traits(command: &Command) -> CommandTraits<'_> {
         Command::Lock { resolution_opts: _ } => T::new()
             .locking(LockNeed::Exclusive)
             .reading_configuration()
-            .in_context(Needs::acting(Selector::Current, false)),
+            .in_context(Needs {
+                needs_a_project: true,
+                ..Needs::acting(Selector::Current, false)
+            }),
         Command::Sync {
             resolution_opts: _,
             no_prune: _,
@@ -1498,7 +1494,10 @@ fn command_traits(command: &Command) -> CommandTraits<'_> {
                 LockNeed::Exclusive
             })
             .reading_configuration()
-            .in_context(Needs::acting(Selector::Current, false)),
+            .in_context(Needs {
+                needs_a_project: true,
+                ..Needs::acting(Selector::Current, false)
+            }),
         // A bare `env` creates the environment; the subcommands read it
         Command::Env { command } => match command {
             None => T::new().locking(LockNeed::Exclusive),

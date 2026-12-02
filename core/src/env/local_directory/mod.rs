@@ -76,8 +76,6 @@ impl LocalDirectoryEnvironment {
     pub fn create<P: AsRef<Utf8Path>>(root_dir: P) -> Result<Self, Box<FsIoError>> {
         let root_dir = wrapfs::canonicalize(root_dir)?;
 
-        Self::warn_if_old_sysand_env_present(&root_dir);
-
         let metadata = EnvMetadata::default();
         let path = root_dir.join(METADATA_PATH);
         let mut file = wrapfs::File::create_new(&path)?;

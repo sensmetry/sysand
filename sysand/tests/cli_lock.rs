@@ -55,6 +55,24 @@ fn lock_trivial() -> Result<(), Box<dyn std::error::Error>> {
     Ok(())
 }
 
+/// Outside both a project and a workspace, `lock` and `sync` fail before
+/// creating a lockfile or `.sysand` (its advisory lock included).
+#[test]
+fn lock_and_sync_outside_a_project_create_nothing() -> Result<(), Box<dyn std::error::Error>> {
+    let (_temp_dir, cwd) = new_temp_cwd()?;
+
+    for command in ["lock", "sync"] {
+        run_sysand_in(&cwd, [command], None)?
+            .assert()
+            .failure()
+            .stderr(contains("is not inside a project"));
+        assert!(!exists(cwd.join(DEFAULT_LOCKFILE_NAME)), "`{command}`");
+        assert!(!exists(cwd.join(DEFAULT_ENV_NAME)), "`{command}`");
+    }
+
+    Ok(())
+}
+
 #[test]
 fn lock_local_source() -> Result<(), Box<dyn std::error::Error>> {
     // A `--as-local-src` or config `LocalSrc` source is installed, which needs a

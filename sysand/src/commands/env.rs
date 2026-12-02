@@ -5,14 +5,14 @@ use std::{collections::HashMap, sync::Arc};
 
 use anyhow::{Result, anyhow, bail};
 
-use camino::{Utf8Path, Utf8PathBuf};
+use camino::Utf8PathBuf;
 use fluent_uri::Iri;
 
 use semver::VersionReq;
 use sysand_core::{
     auth::HTTPAuthentication,
     commands::{
-        env::{self, do_env_local_dir},
+        env::{self, do_env_at_state_root},
         lock::{self, DeclaredBy},
         sync::SyncOutcome,
     },
@@ -36,8 +36,8 @@ use crate::{
     commands::{clone, lock::create_resolver_with_env, sync::command_sync},
 };
 
-pub fn command_env<P: AsRef<Utf8Path>>(path: P) -> Result<LocalDirectoryEnvironment> {
-    let env = do_env_local_dir(path)?;
+pub fn command_env(ctx: &ProjectContext) -> Result<LocalDirectoryEnvironment> {
+    let env = do_env_at_state_root(ctx)?;
     Ok(env)
 }
 

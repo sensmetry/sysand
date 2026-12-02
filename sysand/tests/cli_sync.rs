@@ -130,7 +130,7 @@ fn repeated_sync_keeps_lockfile_and_env_toml_stable() -> Result<(), Box<dyn std:
 
 #[test]
 fn sync_to_local() -> Result<(), Box<dyn std::error::Error>> {
-    let (_temp_dir, cwd) = new_temp_cwd()?;
+    let (_temp_dir, cwd) = cli_init_project_checked(None, "acme", "app", "1.0.0", None)?;
 
     // Create local project that can be referred to with src_path
     let lib_dir = cwd.join("lib");
@@ -214,7 +214,7 @@ src_cksum = "fd4566669f12f969e04aa970d27659057357d078d00530d442de21d517959f92"
 /// is computed from the directory and compared with the lockfile's
 #[test]
 fn sync_fails_on_an_edited_src_path_dependency() -> Result<(), Box<dyn std::error::Error>> {
-    let (_temp_dir, cwd) = new_temp_cwd()?;
+    let (_temp_dir, cwd) = cli_init_project_checked(None, "acme", "app", "1.0.0", None)?;
 
     let proj_dir = cwd.join("lib").join("edited");
     fs::create_dir_all(&proj_dir)?;
@@ -269,7 +269,7 @@ sources = [
 
 #[test]
 fn sync_to_remote() -> Result<(), Box<dyn std::error::Error>> {
-    let (_temp_dir, cwd) = new_temp_cwd()?;
+    let (_temp_dir, cwd) = cli_init_project_checked(None, "acme", "app", "1.0.0", None)?;
 
     let mut server = mockito::Server::new();
 
@@ -355,7 +355,7 @@ src_cksum = "94dd1f64dd871ba1216ceab5d60f7bb0ba232727f73aef3569c5074093131b16"
 
 #[test]
 fn sync_to_remote_auth() -> Result<(), Box<dyn std::error::Error>> {
-    let (_temp_dir, cwd) = new_temp_cwd()?;
+    let (_temp_dir, cwd) = cli_init_project_checked(None, "acme", "app", "1.0.0", None)?;
 
     let mut server = mockito::Server::new();
 
@@ -464,7 +464,7 @@ sources = [
 
 #[test]
 fn sync_to_remote_incorrect_auth() -> Result<(), Box<dyn std::error::Error>> {
-    let (_temp_dir, cwd) = new_temp_cwd()?;
+    let (_temp_dir, cwd) = cli_init_project_checked(None, "acme", "app", "1.0.0", None)?;
 
     let mut server = mockito::Server::new();
 

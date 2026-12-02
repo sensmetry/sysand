@@ -4,7 +4,11 @@
 use crate::env::utils::ErrorBound;
 #[cfg(feature = "filesystem")]
 use crate::{
-    env::local_directory::{LocalDirectoryEnvironment, LocalWriteError},
+    context::ProjectContext,
+    env::{
+        DEFAULT_ENV_NAME,
+        local_directory::{LocalDirectoryEnvironment, LocalWriteError},
+    },
     project::utils::wrapfs,
 };
 
@@ -32,6 +36,21 @@ pub enum EnvError<WriteError: ErrorBound> {
     AlreadyExists(Utf8PathBuf),
     #[error("environment write error")]
     Write(#[from] WriteError),
+}
+
+/// Create an empty environment at `ctx`'s state root.
+///
+/// `ctx` holds the environment discovery read there, if there is one,
+/// which is then [`EnvError::AlreadyExists`].
+#[cfg(feature = "filesystem")]
+pub fn do_env_at_state_root(
+    ctx: &ProjectContext,
+) -> Result<LocalDirectoryEnvironment, EnvError<LocalWriteError>> {
+    let path = ctx.state_root().join(DEFAULT_ENV_NAME);
+    if ctx.env.is_some() {
+        return Err(EnvError::AlreadyExists(path));
+    }
+    do_env_local_dir(path)
 }
 
 #[cfg(feature = "filesystem")]
