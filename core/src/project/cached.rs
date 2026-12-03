@@ -4,6 +4,7 @@
 use thiserror::Error;
 
 use crate::project::VersionAndUsage;
+use crate::utils::Sha256HexDigest;
 use crate::{
     context::ProjectContext,
     lock::Source,
@@ -81,7 +82,9 @@ impl<Local: ProjectRead, Remote: ProjectRead> ProjectRead for CachedProject<Loca
         self.local.is_definitely_invalid()
     }
 
-    fn checksum_canonical_hex(&self) -> Result<Option<String>, CanonicalizationError<Self::Error>> {
+    fn checksum_canonical_hex(
+        &self,
+    ) -> Result<Option<Sha256HexDigest>, CanonicalizationError<Self::Error>> {
         // Delegate to `local`, whose checksum matches the remote's, so a
         // leaf's own override is picked up.
         self.local

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 // SPDX-FileCopyrightText: © 2025 Sysand contributors <opensource@sensmetry.com>
 
-use crate::paths::RelativizePathError;
+use crate::paths::{FilePath, LockfilePathError};
 use crate::project::VersionAndUsage;
 use std::{
     cell::OnceCell,
@@ -26,7 +26,7 @@ use crate::{
         self, KparMeta, ProjectChecksum, ProjectDefinition, ProjectRead, hash_reader,
         utils::ZipArchiveError,
     },
-    utils::{lowercase_hex, sha256_lowercase_hex},
+    utils::{Sha256HexDigest, sha256_lowercase_hex},
 };
 
 use super::utils::{
@@ -63,7 +63,7 @@ pub struct LocalKParProject {
     /// to the lockfile.
     // TODO: Consider removing this and replacing it with some way of
     // relativizing `archive_path` at the call site of .sources().
-    nominal_path: Option<Utf8UnixPathBuf>,
+    nominal_path: Option<FilePath>,
     /// Path used when locating the project archive internally.
     /// Should be absolute.
     archive_path: Utf8PathBuf,
@@ -107,12 +107,12 @@ pub enum LocalKParError {
         "cannot construct a relative path from the workspace/project
         directory to one of its dependencies' directory"
     )]
-    ImpossibleRelativePath(#[from] RelativizePathError),
+    ImpossibleRelativePath(#[from] LockfilePathError),
     #[error("kpar at `{path}` has sha256 `{computed}` but the expected digest was `{expected}`")]
     DigestMismatch {
         path: Box<str>,
-        expected: String,
-        computed: String,
+        expected: Sha256HexDigest,
+        computed: Sha256HexDigest,
     },
     #[error("kpar at `{path}` has size {actual} bytes but the expected size was {expected} bytes")]
     SizeMismatch {
@@ -141,7 +141,7 @@ impl LocalKParProject {
     pub fn new_access(
         path: impl Into<Utf8PathBuf>,
         root: KparInnerPath,
-        nominal_path: Option<Utf8UnixPathBuf>,
+        nominal_path: Option<FilePath>,
     ) -> Self {
         Self {
             nominal_path,
@@ -157,7 +157,7 @@ impl LocalKParProject {
     pub fn new_with_expected(
         path: impl Into<Utf8PathBuf>,
         root: KparInnerPath,
-        nominal_path: Option<Utf8UnixPathBuf>,
+        nominal_path: Option<FilePath>,
         expected: KparMeta,
     ) -> Self {
         Self {
@@ -240,10 +240,8 @@ impl ProjectRead for LocalKParProject {
     fn sources(&self, ctx: &ProjectContext) -> Result<Vec<Source>, Self::Error> {
         match self.ensure_initialized() {
             Ok((inner, meta)) => {
-                let kpar_path = ctx
-                    .lockfile_path(self.nominal_path.as_ref(), &inner.archive_path)?
-                    .into_string()
-                    .into();
+                let kpar_path =
+                    ctx.lockfile_path(self.nominal_path.as_ref(), &inner.archive_path)?;
                 Ok(vec![Source::LocalKpar {
                     kpar_path,
                     kpar_size: meta.size_bytes,
@@ -286,7 +284,7 @@ impl LocalKParProjectRaw {
         };
         let mut archive = wrapfs::File::open(path)?;
         let sha256_hex = match hash_reader(&mut archive) {
-            Ok(digest) => lowercase_hex(digest),
+            Ok(digest) => Sha256HexDigest::from_hash(digest),
             Err(e) => {
                 return Err(LocalKParError::Io(
                     FsIoError::ReadFile(path.to_owned(), e).into(),
@@ -383,7 +381,7 @@ impl LocalKParProjectRaw {
         Ok(wrapfs::metadata(&self.archive_path)?.len())
     }
 
-    pub fn digest_sha256(&self) -> Result<String, LocalKParError> {
+    pub fn digest_sha256(&self) -> Result<Sha256HexDigest, LocalKParError> {
         let mut file = self.open_archive_file()?;
         let mut buf = [0; 1024];
         let mut hasher = Sha256::new();
@@ -397,7 +395,7 @@ impl LocalKParProjectRaw {
                 break;
             }
         }
-        Ok(lowercase_hex(hasher.finalize()))
+        Ok(Sha256HexDigest::from_hash(hasher.finalize()))
     }
 
     fn open_archive_file(&self) -> Result<File, LocalKParError> {

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 // SPDX-FileCopyrightText: © 2026 Sysand contributors <opensource@sensmetry.com>
 
-use crate::paths::RelativizePathError;
+use crate::paths::LockfilePathError;
 use std::num::NonZero;
 
 use camino::Utf8PathBuf;
@@ -63,7 +63,7 @@ pub enum GixDownloadedError {
         "cannot construct a relative path from the workspace/project
         directory to one of its dependencies' directory"
     )]
-    ImpossibleRelativePath(#[from] RelativizePathError),
+    ImpossibleRelativePath(#[from] LockfilePathError),
     #[error("project is missing metadata file `.meta.json`")]
     MissingMeta,
     #[error("{0}")]

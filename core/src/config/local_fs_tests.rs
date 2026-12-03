@@ -14,6 +14,10 @@ use crate::{
     project::utils::wrapfs,
 };
 
+fn checked_dir(path: &str) -> crate::paths::DirectoryPath {
+    crate::paths::DirectoryPath::parse(path).unwrap()
+}
+
 fn iri(iri: &str) -> Iri<String> {
     Iri::parse(iri).unwrap().into()
 }
@@ -96,7 +100,7 @@ fn add_project_source_to_config() -> Result<(), Box<dyn Error>> {
     let config_path = dir.path().join(local_fs::CONFIG_FILE);
     let iri = iri("urn:kpar:test");
     let source = OverrideSource::LocalSrc {
-        src_path: "local/test".into(),
+        src_path: checked_dir("local/test"),
     };
 
     local_fs::add_project_source_to_config(&config_path, iri.borrow(), &source)?;
@@ -124,7 +128,7 @@ fn remove_project_source_from_config() -> Result<(), Box<dyn Error>> {
     let mut config_file = wrapfs::File::create(&config_path)?;
     let iri = iri("urn:kpar:test");
     let source = OverrideSource::LocalSrc {
-        src_path: "local/test".into(),
+        src_path: checked_dir("local/test"),
     };
     let config = Config {
         indexes: vec![],
@@ -150,7 +154,7 @@ fn adding_a_project_source_refuses_an_invalid_config() -> Result<(), Box<dyn Err
     wrapfs::write(&path, invalid)?;
 
     let source = OverrideSource::Editable {
-        editable: ".".into(),
+        editable: checked_dir("local/dep"),
     };
     let result =
         local_fs::add_project_source_to_config(&path, Iri::parse("urn:kpar:b").unwrap(), &source);

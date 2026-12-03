@@ -8,8 +8,6 @@ use std::sync::Arc;
 use camino::{Utf8Path, Utf8PathBuf};
 #[cfg(feature = "filesystem")]
 use thiserror::Error;
-#[cfg(feature = "filesystem")]
-use typed_path::Utf8UnixPathBuf;
 
 use crate::cancel::CancellationToken;
 #[cfg(feature = "filesystem")]
@@ -19,7 +17,9 @@ use crate::{
         MODEL_TOML_FILE,
         edit::{self, DocumentMut, TomlEdit},
     },
-    paths::{RelativizePathError, relativize_path},
+    paths::{
+        CheckedUnixPath, DirectoryPath, EditablePath, LockfilePathError, PathRules, relativize_path,
+    },
     project::{
         JsonDocuments, JsonEdit, ManifestDocuments, ManifestSnapshot, ProjectDefinition,
         ProjectMut as _,
@@ -237,7 +237,7 @@ impl ProjectContext {
     pub fn project_at_path(
         &self,
         path: impl Into<Utf8PathBuf>,
-        nominal_path: Option<Utf8UnixPathBuf>,
+        nominal_path: Option<EditablePath>,
     ) -> Result<LocalSrcProject, DiscoverError> {
         let path = path.into();
         if let Some(workspace) = &self.workspace
@@ -281,18 +281,19 @@ impl ProjectContext {
     /// # Panics
     ///
     /// If there is neither a `nominal` path nor a sources root.
-    pub fn lockfile_path(
+    pub fn lockfile_path<K: PathRules>(
         &self,
-        nominal: Option<&Utf8UnixPathBuf>,
+        nominal: Option<&CheckedUnixPath<K>>,
         path: &Utf8Path,
-    ) -> Result<Utf8UnixPathBuf, RelativizePathError> {
+    ) -> Result<CheckedUnixPath<K>, LockfilePathError> {
         if let Some(nominal) = nominal {
             return Ok(nominal.clone());
         }
         let root = self
             .sources_root()
             .expect("a local project without a nominal path has no lockfile path");
-        relativize_path(path, root)
+        let relative = relativize_path(path, root)?;
+        Ok(CheckedUnixPath::parse(relative.into_string())?)
     }
 
     /// Where `sysand-lock.toml` and `.sysand` live: the workspace root,
@@ -304,7 +305,7 @@ impl ProjectContext {
 
     /// The `members` of the workspace the command runs in, relative to its
     /// root; none outside one.
-    pub fn workspace_members(&self) -> Vec<Utf8UnixPathBuf> {
+    pub fn workspace_members(&self) -> Vec<DirectoryPath> {
         self.workspace.as_ref().map_or_default(|workspace| {
             workspace
                 .config()
@@ -318,10 +319,14 @@ impl ProjectContext {
     /// The projects this command's lockfile is made for, as the lockfile
     /// names them in their `editable` sources: the workspace's `members`,
     /// or else the one project at the state root, which is `.`.
-    pub fn lock_roots(&self) -> Vec<Utf8UnixPathBuf> {
+    pub fn lock_roots(&self) -> Vec<EditablePath> {
         match &self.workspace {
-            Some(_) => self.workspace_members(),
-            None => vec![Utf8UnixPathBuf::from(".")],
+            Some(_) => self
+                .workspace_members()
+                .into_iter()
+                .map(EditablePath::from)
+                .collect(),
+            None => vec![EditablePath::current()],
         }
     }
 

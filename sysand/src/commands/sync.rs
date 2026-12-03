@@ -6,7 +6,6 @@ use std::{num::NonZeroU64, sync::Arc};
 use camino::{Utf8Path, Utf8PathBuf};
 use fluent_uri::Iri;
 use thiserror::Error;
-use typed_path::Utf8UnixPathBuf;
 use url::ParseError;
 
 use sysand_core::{
@@ -23,6 +22,7 @@ use sysand_core::{
         local_directory::{LocalDirectoryEnvironment, LocalWriteError},
     },
     lock::{Lock, Lockfile},
+    paths::{DirectoryPath, EditablePath, FilePath},
     project::{
         AsSyncProjectTokio, KparMeta, ProjectReadAsync as _,
         gix_git_download::{GixDownloadedError, GixDownloadedProject},
@@ -34,7 +34,7 @@ use sysand_core::{
         reqwest_src::ReqwestSrcProjectAsync,
         utils::{FsIoError, wrapfs},
     },
-    utils::ProvidedProjects,
+    utils::{ProvidedProjects, Sha256HexDigest},
     workspace::model_toml::Workspace,
 };
 
@@ -376,7 +376,7 @@ pub fn command_sync<P: AsRef<Utf8Path>, Policy: HTTPAuthentication>(
     // `project_root` is the root the lockfile's `src_path`s are relative
     // to: the workspace root for a workspace's lockfile.
     let relative_root = project_root.as_ref();
-    let members: Vec<Utf8UnixPathBuf> = workspace.map_or_default(|workspace| {
+    let members: Vec<DirectoryPath> = workspace.map_or_default(|workspace| {
         workspace
             .members()
             .iter()
@@ -388,13 +388,13 @@ pub fn command_sync<P: AsRef<Utf8Path>, Policy: HTTPAuthentication>(
         env,
         // A workspace member is read with the manifest its workspace
         // resolved.
-        Some(|editable: Utf8UnixPathBuf| {
+        Some(|editable: EditablePath| {
             let path = relative_root.join(editable.as_str());
             let member = workspace.and_then(|workspace| {
                 workspace
                     .members()
                     .iter()
-                    .find(|member| member.path.path == editable)
+                    .find(|member| member.path.path.as_str() == editable.as_str())
             });
             Ok::<_, !>(match member {
                 Some(member) => {
@@ -403,12 +403,15 @@ pub fn command_sync<P: AsRef<Utf8Path>, Policy: HTTPAuthentication>(
                 None => LocalSrcProject::new_access(path, Some(editable)),
             })
         }),
-        Some(|src_path: Utf8UnixPathBuf| -> LocalSrcProject {
-            LocalSrcProject::new_access(relative_root.join(src_path.as_str()), Some(src_path))
+        Some(|src_path: DirectoryPath| -> LocalSrcProject {
+            LocalSrcProject::new_access(
+                relative_root.join(src_path.as_str()),
+                Some(src_path.into()),
+            )
         }),
         Some(
             |remote_src: &Iri<String>,
-             checksum: String|
+             checksum: Sha256HexDigest|
              -> Result<AsSyncProjectTokio<ReqwestSrcProjectAsync<Policy>>, ParseError> {
                 Ok(ReqwestSrcProjectAsync {
                     client: client.clone(),
@@ -420,9 +423,9 @@ pub fn command_sync<P: AsRef<Utf8Path>, Policy: HTTPAuthentication>(
             },
         ),
         Some(
-            |kpar_path: Utf8UnixPathBuf,
+            |kpar_path: FilePath,
              kpar_size: NonZeroU64,
-             kpar_digest: String|
+             kpar_digest: Sha256HexDigest|
              -> LocalKParProject {
                 LocalKParProject::new_with_expected(
                     relative_root.join(kpar_path.as_str()),
@@ -438,7 +441,7 @@ pub fn command_sync<P: AsRef<Utf8Path>, Policy: HTTPAuthentication>(
         Some(
             |remote_kpar: &Iri<String>,
              kpar_size: NonZeroU64,
-             kpar_digest: String|
+             kpar_digest: Sha256HexDigest|
              -> Result<
                 AsSyncProjectTokio<ReqwestRemoteKparDownloadedProject<Policy>>,
                 ParseError,
@@ -458,7 +461,7 @@ pub fn command_sync<P: AsRef<Utf8Path>, Policy: HTTPAuthentication>(
         Some(
             |index_kpar: &Iri<String>,
              index_kpar_size: NonZeroU64,
-             index_kpar_digest: String|
+             index_kpar_digest: Sha256HexDigest|
              -> Result<
                 AsSyncProjectTokio<ReqwestIndexKparDownloadedProject<Policy>>,
                 ParseError,

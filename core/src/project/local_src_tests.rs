@@ -16,6 +16,14 @@ use crate::manifest::project::ResolvedProject;
 use crate::model::{InterchangeProjectInfoRaw, InterchangeProjectMetadataRaw};
 use crate::project::{FormatError, MODEL_TOML_FILE, ProjectRead as _};
 
+fn checked_dir(path: &str) -> crate::paths::DirectoryPath {
+    crate::paths::DirectoryPath::parse(path).unwrap()
+}
+
+fn checked_editable(path: &str) -> crate::paths::EditablePath {
+    crate::paths::EditablePath::parse(path).unwrap()
+}
+
 fn write_project_json(dir: &camino::Utf8Path, content: &str) {
     std::fs::write(dir.join(".project.json"), content).expect("write .project.json");
 }
@@ -310,7 +318,7 @@ fn reading_a_model_toml_project_reads_no_source() {
 fn a_model_toml_project_has_no_project_checksum() {
     let dir = tempdir().expect("a temporary directory");
     write_model_toml(dir.path(), TOML_REQUIRED);
-    let project = LocalSrcProject::new_access(dir.path(), Some("lib".into()));
+    let project = LocalSrcProject::new_access(dir.path(), Some(checked_editable("lib")));
 
     assert_matches!(
         project.checksum_canonical_variant(),
@@ -501,10 +509,7 @@ fn an_editable_project_reports_the_format_of_what_it_wraps() {
 
     let dir = tempdir().expect("a temporary directory");
     write_model_toml(dir.path(), TOML_REQUIRED);
-    let wrapped = EditableProject::new(
-        typed_path::Utf8UnixPathBuf::from("lib"),
-        toml_project(dir.path()),
-    );
+    let wrapped = EditableProject::new(checked_editable("lib"), toml_project(dir.path()));
     assert_eq!(wrapped.format().expect("readable"), ProjectFormat::Toml);
 }
 
@@ -619,10 +624,7 @@ fn an_editable_project_forwards_the_manifest() {
 
     let dir = tempdir().expect("a temporary directory");
     write_model_toml(dir.path(), TOML_REQUIRED);
-    let wrapped = EditableProject::new(
-        typed_path::Utf8UnixPathBuf::from("lib"),
-        toml_project(dir.path()),
-    );
+    let wrapped = EditableProject::new(checked_editable("lib"), toml_project(dir.path()));
     assert_matches!(
         wrapped.get_project(),
         Ok(Some(crate::project::ProjectDefinition::Toml(manifest)))
@@ -791,7 +793,7 @@ fn a_member_project_reads_the_manifest_its_workspace_resolved() {
     let config = WorkspaceConfig {
         members: vec![MemberPath {
             raw: "widgets".to_owned(),
-            path: "widgets".into(),
+            path: checked_dir("widgets"),
             at: None,
         }],
         default_group: GroupProperties {

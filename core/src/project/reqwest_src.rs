@@ -11,6 +11,7 @@ use thiserror::Error;
 use typed_path::Utf8UnixPath;
 
 use crate::project::{FormatError, VersionAndUsage};
+use crate::utils::Sha256HexDigest;
 use crate::{
     auth::HTTPAuthentication,
     context::ProjectContext,
@@ -44,7 +45,7 @@ pub struct ReqwestSrcProjectAsync<Policy> {
     /// Base-url of the project
     pub url: reqwest::Url,
     pub auth_policy: Arc<Policy>,
-    pub expected_checksum: Option<String>,
+    pub expected_checksum: Option<Sha256HexDigest>,
 }
 
 impl<Policy> ReqwestSrcProjectAsync<Policy> {

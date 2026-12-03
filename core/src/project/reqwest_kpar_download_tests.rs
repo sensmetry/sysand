@@ -24,6 +24,10 @@ use crate::{
 
 use super::ReqwestRemoteKparDownloadedProject;
 
+fn digest(hex: &str) -> crate::utils::Sha256HexDigest {
+    crate::utils::Sha256HexDigest::parse(hex.to_owned()).unwrap()
+}
+
 impl<Policy: HTTPAuthentication> ReqwestRemoteKparDownloadedProject<Policy> {
     /// True iff the archive has been downloaded and verified against the
     /// expected digest and size (if present).
@@ -150,7 +154,7 @@ fn concurrent_downloads_fan_in_to_single_fetch() -> Result<(), Box<dyn std::erro
         Arc::new(Unauthenticated {}),
         Some(KparMeta {
             size_bytes: NonZeroU64::new(kpar_bytes.len() as u64).unwrap(),
-            sha256_hex: expected_digest,
+            sha256_hex: digest(&expected_digest),
         }),
     ));
 
@@ -216,7 +220,7 @@ fn expected_size_mismatch_rejects_download() -> Result<(), Box<dyn std::error::E
         Arc::new(Unauthenticated {}),
         Some(KparMeta {
             size_bytes: wrong_size,
-            sha256_hex: expected_digest,
+            sha256_hex: digest(&expected_digest),
         }),
     );
 
@@ -258,7 +262,7 @@ fn index_kpar_source_roundtrips_digest_and_size() -> Result<(), Box<dyn std::err
         create_reqwest_client()?,
         Arc::new(Unauthenticated {}),
         index_kpar_size,
-        index_kpar_digest.clone(),
+        digest(&index_kpar_digest),
     );
 
     let runtime = tokio::runtime::Builder::new_current_thread()
@@ -271,7 +275,7 @@ fn index_kpar_source_roundtrips_digest_and_size() -> Result<(), Box<dyn std::err
         vec![Source::IndexKpar {
             index_kpar: fluent_uri::Iri::parse(index_kpar).unwrap().into(),
             kpar_size: index_kpar_size,
-            kpar_digest: index_kpar_digest,
+            kpar_digest: digest(&index_kpar_digest),
         }]
     );
 
@@ -293,7 +297,7 @@ fn remote_kpar_sources_keep_userinfo_verbatim() -> Result<(), Box<dyn std::error
         Arc::new(Unauthenticated {}),
         Some(KparMeta {
             size_bytes: kpar_size,
-            sha256_hex: kpar_digest.clone(),
+            sha256_hex: digest(&kpar_digest),
         }),
     );
 
@@ -307,7 +311,7 @@ fn remote_kpar_sources_keep_userinfo_verbatim() -> Result<(), Box<dyn std::error
         vec![Source::RemoteKpar {
             remote_kpar: fluent_uri::Iri::parse(remote_kpar).unwrap().into(),
             kpar_size,
-            kpar_digest,
+            kpar_digest: digest(&kpar_digest),
         }]
     );
     Ok(())

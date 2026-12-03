@@ -229,7 +229,7 @@ impl LocalIndexEnvironment {
                 status: advertised.status,
                 expected: KparMeta {
                     size_bytes: advertised.kpar_size,
-                    sha256_hex: advertised.kpar_digest.as_hex().to_owned(),
+                    sha256_hex: advertised.kpar_digest,
                 },
             })
             .collect();

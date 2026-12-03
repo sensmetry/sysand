@@ -17,57 +17,53 @@ editable = {editable}
     )
 }
 
+/// The text of the TOML error `toml` fails to parse with.
+fn parse_error_text(toml: &str) -> String {
+    let err = EnvMetadata::from_str(toml).unwrap_err();
+    let ParseError::Toml(source) = err else {
+        panic!("expected a TOML error, got: {err}");
+    };
+    source.to_string()
+}
+
 #[test]
 fn non_editable_parent_dir_component_is_rejected() {
     let toml = minimal_toml("../escape", false);
-    let err = EnvMetadata::from_str(&toml).unwrap_err();
-    assert_matches!(
-        err,
-        ParseError::InvalidProjectPath {
-            source: UnixPathError::ContainsParent { path: _ },
-            path: _
-        },
-        "unexpected error: {err}"
-    );
+    let text = parse_error_text(&toml);
+    let reason = UnixPathError::ContainsParent {
+        path: "../escape".to_owned(),
+    };
+    assert!(text.contains(&reason.to_string()), "{text}");
 }
 
 #[test]
 fn non_editable_cur_dir_component_is_rejected() {
     let toml = minimal_toml("./subdir", false);
-    let err = EnvMetadata::from_str(&toml).unwrap_err();
-    assert_matches!(
-        err,
-        ParseError::InvalidProjectPath {
-            source: UnixPathError::ContainsCurrent { path: _ },
-            path: _
-        },
-        "unexpected error: {err}"
-    );
+    let text = parse_error_text(&toml);
+    let reason = UnixPathError::ContainsCurrent {
+        path: "./subdir".to_owned(),
+    };
+    assert!(text.contains(&reason.to_string()), "{text}");
 }
 
 #[test]
 fn non_editable_absolute_path_is_rejected() {
     let toml = minimal_toml("/absolute/path", false);
-    let err = EnvMetadata::from_str(&toml).unwrap_err();
-    assert_matches!(
-        err,
-        ParseError::InvalidProjectPath {
-            source: UnixPathError::Absolute { path: _ },
-            path: _
-        },
-        "unexpected error: {err}"
-    );
+    let text = parse_error_text(&toml);
+    let reason = UnixPathError::Absolute {
+        path: "/absolute/path".to_owned(),
+    };
+    assert!(text.contains(&reason.to_string()), "{text}");
 }
 
 #[test]
 fn non_editable_unnormalized_paths_are_rejected() {
     for path in ["a//b", "a/./b", "a\\\\b", "."] {
         let toml = minimal_toml(path, false);
-        let err = EnvMetadata::from_str(&toml).unwrap_err();
-        assert_matches!(
-            err,
-            ParseError::InvalidProjectPath { path: _, source: _ },
-            "`{path}`: {err}"
+        let text = parse_error_text(&toml);
+        assert!(
+            text.contains("project has invalid path"),
+            "`{path}`: {text}"
         );
     }
 }
@@ -92,11 +88,10 @@ fn editable_project_in_env_parent_is_accepted() {
 #[test]
 fn editable_unnormalized_paths_are_rejected() {
     for path in ["a/../b", "../a/./b", "a/..", "../a/../b"] {
-        let err = EnvMetadata::from_str(&minimal_toml(path, true)).unwrap_err();
-        assert_matches!(
-            err,
-            ParseError::InvalidProjectPath { path: _, source: _ },
-            "`{path}`: unexpected error: {err}"
+        let text = parse_error_text(&minimal_toml(path, true));
+        assert!(
+            text.contains("project has invalid path"),
+            "`{path}`: unexpected error: {text}"
         );
     }
 }
@@ -245,7 +240,7 @@ fn version_0_1_is_migrated_to_current_version() {
         ]
     );
     // Installed projects stay where they are
-    assert_eq!(meta.projects[1].path, "lib/ACME Inc..Lib_1.0.0");
+    assert_eq!(meta.projects[1].path.as_str(), "lib/ACME Inc..Lib_1.0.0");
 
     // Found by the new identifier, and written as the current version
     assert!(

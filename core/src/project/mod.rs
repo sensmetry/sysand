@@ -38,7 +38,7 @@ use crate::{
         META_JSON_FILE, Metamodel, PROJECT_JSON_FILE, ProjectHash, ProjectName, ProjectPublisher,
         project_hash_hex,
     },
-    utils::{SP, lowercase_hex},
+    utils::{SP, Sha256HexDigest, lowercase_hex},
 };
 
 use self::utils::ProjectDeserializationError;
@@ -73,7 +73,7 @@ pub mod utils;
 #[derive(Debug, Clone)]
 pub struct KparMeta {
     pub size_bytes: NonZeroU64,
-    pub sha256_hex: String,
+    pub sha256_hex: Sha256HexDigest,
 }
 
 /// Produce a SHA-256 digest by hashing all the contents of `reader`
@@ -144,9 +144,9 @@ impl<E: ErrorBound> CanonicalizationError<E> {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ProjectChecksum {
     /// Same as `.checksum_canonical_hex()`
-    Project(String),
+    Project(Sha256HexDigest),
     /// SHA256 hex digest of the original KPAR
-    Kpar(String),
+    Kpar(Sha256HexDigest),
 }
 
 /// A project's version and usages: what the solver reads of a candidate.
@@ -936,7 +936,7 @@ pub trait ProjectRead {
     /// # Panics
     ///
     /// On a `model.toml` project, which has no project hash.
-    fn checksum_non_canonical_hex(&self) -> Result<Option<String>, Self::Error> {
+    fn checksum_non_canonical_hex(&self) -> Result<Option<Sha256HexDigest>, Self::Error> {
         Ok(self.get_project()?.map(|definition| {
             let (info, meta) = hashable_json(definition);
             project_hash_hex(&info, &meta)
@@ -951,7 +951,9 @@ pub trait ProjectRead {
     /// # Panics
     ///
     /// On a `model.toml` project, which has no project hash.
-    fn checksum_canonical_hex(&self) -> Result<Option<String>, CanonicalizationError<Self::Error>> {
+    fn checksum_canonical_hex(
+        &self,
+    ) -> Result<Option<Sha256HexDigest>, CanonicalizationError<Self::Error>> {
         let Some(definition) = self
             .get_project()
             .map_err(CanonicalizationError::ProjectRead)?
@@ -1014,11 +1016,13 @@ impl<T: ProjectRead> ProjectRead for &T {
         (*self).version_and_usage()
     }
 
-    fn checksum_non_canonical_hex(&self) -> Result<Option<String>, Self::Error> {
+    fn checksum_non_canonical_hex(&self) -> Result<Option<Sha256HexDigest>, Self::Error> {
         (*self).checksum_non_canonical_hex()
     }
 
-    fn checksum_canonical_hex(&self) -> Result<Option<String>, CanonicalizationError<Self::Error>> {
+    fn checksum_canonical_hex(
+        &self,
+    ) -> Result<Option<Sha256HexDigest>, CanonicalizationError<Self::Error>> {
         (*self).checksum_canonical_hex()
     }
 
@@ -1070,11 +1074,13 @@ impl<T: ProjectRead> ProjectRead for &mut T {
         (**self).version_and_usage()
     }
 
-    fn checksum_non_canonical_hex(&self) -> Result<Option<String>, Self::Error> {
+    fn checksum_non_canonical_hex(&self) -> Result<Option<Sha256HexDigest>, Self::Error> {
         (**self).checksum_non_canonical_hex()
     }
 
-    fn checksum_canonical_hex(&self) -> Result<Option<String>, CanonicalizationError<Self::Error>> {
+    fn checksum_canonical_hex(
+        &self,
+    ) -> Result<Option<Sha256HexDigest>, CanonicalizationError<Self::Error>> {
         (**self).checksum_canonical_hex()
     }
 
@@ -1153,7 +1159,7 @@ pub trait ProjectReadAsync {
     /// On a `model.toml` project, which has no project hash.
     fn checksum_non_canonical_hex_async(
         &self,
-    ) -> impl Future<Output = Result<Option<String>, Self::Error>> {
+    ) -> impl Future<Output = Result<Option<Sha256HexDigest>, Self::Error>> {
         async {
             Ok(self.get_project_async().await?.map(|definition| {
                 let (info, meta) = hashable_json(definition);
@@ -1169,7 +1175,8 @@ pub trait ProjectReadAsync {
     /// On a `model.toml` project, which has no project hash.
     fn checksum_canonical_hex_async(
         &self,
-    ) -> impl Future<Output = Result<Option<String>, CanonicalizationError<Self::Error>>> {
+    ) -> impl Future<Output = Result<Option<Sha256HexDigest>, CanonicalizationError<Self::Error>>>
+    {
         async {
             let Some(definition) = self
                 .get_project_async()
@@ -1257,13 +1264,14 @@ impl<T: ProjectReadAsync> ProjectReadAsync for &T {
 
     fn checksum_non_canonical_hex_async(
         &self,
-    ) -> impl Future<Output = Result<Option<String>, Self::Error>> {
+    ) -> impl Future<Output = Result<Option<Sha256HexDigest>, Self::Error>> {
         (**self).checksum_non_canonical_hex_async()
     }
 
     fn checksum_canonical_hex_async(
         &self,
-    ) -> impl Future<Output = Result<Option<String>, CanonicalizationError<Self::Error>>> {
+    ) -> impl Future<Output = Result<Option<Sha256HexDigest>, CanonicalizationError<Self::Error>>>
+    {
         (**self).checksum_canonical_hex_async()
     }
 
@@ -1326,13 +1334,14 @@ impl<T: ProjectReadAsync> ProjectReadAsync for &mut T {
 
     fn checksum_non_canonical_hex_async(
         &self,
-    ) -> impl Future<Output = Result<Option<String>, Self::Error>> {
+    ) -> impl Future<Output = Result<Option<Sha256HexDigest>, Self::Error>> {
         (**self).checksum_non_canonical_hex_async()
     }
 
     fn checksum_canonical_hex_async(
         &self,
-    ) -> impl Future<Output = Result<Option<String>, CanonicalizationError<Self::Error>>> {
+    ) -> impl Future<Output = Result<Option<Sha256HexDigest>, CanonicalizationError<Self::Error>>>
+    {
         (**self).checksum_canonical_hex_async()
     }
 
@@ -1487,7 +1496,7 @@ where
 
     async fn checksum_canonical_hex_async(
         &self,
-    ) -> Result<Option<String>, CanonicalizationError<Self::Error>> {
+    ) -> Result<Option<Sha256HexDigest>, CanonicalizationError<Self::Error>> {
         self.inner.checksum_canonical_hex()
     }
 
@@ -1593,7 +1602,9 @@ impl<T: ProjectReadAsync> ProjectRead for AsSyncProjectTokio<T> {
             .unwrap_or(false)
     }
 
-    fn checksum_canonical_hex(&self) -> Result<Option<String>, CanonicalizationError<Self::Error>> {
+    fn checksum_canonical_hex(
+        &self,
+    ) -> Result<Option<Sha256HexDigest>, CanonicalizationError<Self::Error>> {
         match self
             .bridge
             .run_value(self.inner.checksum_canonical_hex_async())

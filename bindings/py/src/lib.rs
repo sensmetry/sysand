@@ -2280,9 +2280,9 @@ fn env_project_fields_guard(project: EnvProject) {
         name,
         version,
         path,
+        // `editable` is `path.is_editable()`
         identifiers,
         usages,
-        editable,
         workspace,
         checksum,
     } = project;

@@ -15,6 +15,10 @@ use crate::{
     resolve::net_utils::create_reqwest_client,
 };
 
+fn digest(hex: &str) -> crate::utils::Sha256HexDigest {
+    crate::utils::Sha256HexDigest::parse(hex.to_owned()).unwrap()
+}
+
 #[test]
 fn empty_remote_definitely_invalid_http_src() -> Result<(), Box<dyn std::error::Error>> {
     let server = mockito::Server::new();
@@ -138,7 +142,7 @@ fn sources_keep_userinfo_verbatim() -> Result<(), Box<dyn std::error::Error>> {
         client: create_reqwest_client()?,
         url: reqwest::Url::parse(remote_src)?,
         auth_policy: Arc::new(Unauthenticated {}),
-        expected_checksum: Some(checksum.clone()),
+        expected_checksum: Some(digest(&checksum)),
     };
 
     let sources = tokio::runtime::Builder::new_current_thread()
@@ -150,7 +154,7 @@ fn sources_keep_userinfo_verbatim() -> Result<(), Box<dyn std::error::Error>> {
         sources,
         vec![Source::RemoteSrc {
             remote_src: fluent_uri::Iri::parse(remote_src).unwrap().into(),
-            checksum,
+            checksum: digest(&checksum),
         }]
     );
     Ok(())

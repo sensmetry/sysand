@@ -3,8 +3,9 @@
 
 // Resolver for file:// URLs
 
-use crate::paths::{RelativizePathError, join_lexical, relativize_path};
+use crate::paths::{LockfilePathError, join_lexical};
 use crate::project::VersionAndUsage;
+use crate::utils::Sha256HexDigest;
 use std::{
     io::{self, ErrorKind, Read},
     path::PathBuf,
@@ -251,12 +252,12 @@ pub enum FileResolverProjectError {
         "cannot construct a relative path from the workspace/project
         directory to one of its dependencies' directory"
     )]
-    ImpossibleRelativePath(#[from] RelativizePathError),
+    ImpossibleRelativePath(#[from] LockfilePathError),
     #[error("kpar at `{path}` has sha256 `{computed}` but the expected digest was `{expected}`")]
     DigestMismatch {
         path: Box<str>,
-        expected: String,
-        computed: String,
+        expected: Sha256HexDigest,
+        computed: Sha256HexDigest,
     },
     #[error("kpar at `{path}` has size {actual} bytes but the expected size was {expected} bytes")]
     SizeMismatch {
@@ -388,13 +389,7 @@ impl ProjectRead for FileResolverProject {
     fn sources(&self, ctx: &ProjectContext) -> Result<Vec<Source>, Self::Error> {
         match self {
             Self::LocalSrcProject(proj) => {
-                let editable = if let Some(nominal) = proj.nominal_path() {
-                    nominal.as_str().into()
-                } else if let Some(root) = ctx.sources_root() {
-                    relativize_path(proj.path(), &root)?.into_string().into()
-                } else {
-                    panic!("a directory without `nominal_path` has no lockfile source");
-                };
+                let editable = ctx.lockfile_path(proj.nominal_path(), proj.path())?;
                 Ok(vec![Source::Editable { editable }])
             }
             Self::LocalKParProject(proj) => Ok(proj.sources(ctx)?),

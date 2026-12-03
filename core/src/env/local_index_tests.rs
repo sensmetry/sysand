@@ -116,7 +116,7 @@ fn structured_index_lists_versions_and_reads_archive() {
         } => {
             assert_eq!(kpar_path.as_str(), "index/mock/dep/0.2.0/project.kpar");
             assert_eq!(kpar_size.get(), bytes.len() as u64);
-            assert_eq!(kpar_digest, &sha256_lowercase_hex(&bytes));
+            assert_eq!(kpar_digest.as_str(), sha256_lowercase_hex(&bytes));
         }
         other => panic!("expected a local kpar source, got {other:?}"),
     }

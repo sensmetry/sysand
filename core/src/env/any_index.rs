@@ -14,6 +14,7 @@ use thiserror::Error;
 use typed_path::Utf8UnixPath;
 
 use crate::project::VersionAndUsage;
+use crate::utils::Sha256HexDigest;
 use crate::{
     auth::HTTPAuthentication,
     context::ProjectContext,
@@ -124,7 +125,9 @@ impl<Policy: HTTPAuthentication> ProjectReadAsync for AnyIndexProject<Policy> {
         }
     }
 
-    async fn checksum_non_canonical_hex_async(&self) -> Result<Option<String>, Self::Error> {
+    async fn checksum_non_canonical_hex_async(
+        &self,
+    ) -> Result<Option<Sha256HexDigest>, Self::Error> {
         match self {
             Self::Remote(p) => p
                 .checksum_non_canonical_hex_async()
@@ -139,7 +142,7 @@ impl<Policy: HTTPAuthentication> ProjectReadAsync for AnyIndexProject<Policy> {
 
     async fn checksum_canonical_hex_async(
         &self,
-    ) -> Result<Option<String>, CanonicalizationError<Self::Error>> {
+    ) -> Result<Option<Sha256HexDigest>, CanonicalizationError<Self::Error>> {
         match self {
             Self::Remote(p) => p
                 .checksum_canonical_hex_async()

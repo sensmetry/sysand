@@ -13,7 +13,7 @@ use thiserror::Error;
 
 use serde::{Deserialize, Serialize};
 
-use crate::{model::InterchangeProjectUsageRaw, utils::is_lowercase_sha256_hex};
+use crate::{model::InterchangeProjectUsageRaw, utils::Sha256HexDigest};
 
 /// Top-level `index.json`: the list of every project IRI the index knows
 /// about. Used by `uris_async` for list-all enumeration. Per-project version
@@ -84,29 +84,12 @@ fn is_default<T: Default + PartialEq>(t: &T) -> bool {
     *t == T::default()
 }
 
-/// A validated sha256 hex digest: 64 lowercase hex characters, with the
-/// `"sha256:"` prefix already stripped. Validated once on construction, so
-/// users of this type need no second "is this hex?" check. Uppercase hex
-/// is rejected, not normalized.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct Sha256HexDigest(String);
-
-impl Sha256HexDigest {
-    pub(crate) fn as_hex(&self) -> &str {
-        &self.0
-    }
-}
-
-impl TryFrom<&str> for Sha256HexDigest {
-    type Error = ();
-
-    fn try_from(raw: &str) -> Result<Self, Self::Error> {
-        let hex = raw.strip_prefix("sha256:").ok_or(())?;
-        if !is_lowercase_sha256_hex(hex) {
-            return Err(());
-        }
-        Ok(Self(hex.to_owned()))
-    }
+/// The digest in `raw`, which a `versions.json` writes as `sha256:<hex>`;
+/// `None` for any other value, which the caller reports whole.
+fn parse_prefixed_digest(raw: &str) -> Option<Sha256HexDigest> {
+    let hex = raw.strip_prefix("sha256:")?;
+    // ast-grep-ignore: dot-ok
+    Sha256HexDigest::parse(hex.to_owned()).ok()
 }
 
 /// A `versions.json` entry after ingest-time validation: `version` is parsed
@@ -200,15 +183,14 @@ pub(crate) fn validate_versions(
                     value: entry.version,
                 });
             }
-            let kpar_digest =
-                Sha256HexDigest::try_from(entry.kpar_digest.as_str()).map_err(|()| {
-                    VersionsJsonError::InvalidVersionEntry {
-                        location: location.into(),
-                        version: entry.version.clone(),
-                        field: "kpar_digest",
-                        value: entry.kpar_digest.clone(),
-                    }
-                })?;
+            let kpar_digest = parse_prefixed_digest(&entry.kpar_digest).ok_or_else(|| {
+                VersionsJsonError::InvalidVersionEntry {
+                    location: location.into(),
+                    version: entry.version.clone(),
+                    field: "kpar_digest",
+                    value: entry.kpar_digest.clone(),
+                }
+            })?;
             Ok(AdvertisedVersion {
                 version,
                 usage: entry.usage,

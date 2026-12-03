@@ -30,6 +30,10 @@ use sysand_core::{
 mod common;
 pub use common::*;
 
+fn digest(hex: &str) -> sysand_core::utils::Sha256HexDigest {
+    sysand_core::utils::Sha256HexDigest::parse(hex.to_owned()).unwrap()
+}
+
 const DEP: &str = "pkg:sysand/mock/dep";
 
 /// Every proxy variable at a closed port: any HTTP request fails.
@@ -140,7 +144,7 @@ fn lock_against_directory_index_network_denied() -> Result<(), Box<dyn Error>> {
         } => {
             assert_eq!(kpar_path.as_str(), "../index/mock/dep/0.2.0/project.kpar");
             assert_eq!(kpar_size.get(), newest.len() as u64);
-            assert_eq!(kpar_digest, sha256_lowercase_hex(&newest));
+            assert_eq!(kpar_digest, digest(&sha256_lowercase_hex(&newest)));
         }
         other => panic!("a filesystem index locks a local archive, got {other:?}"),
     }
@@ -176,7 +180,7 @@ fn sync_against_directory_index() -> Result<(), Box<dyn Error>> {
             kpar_size: _,
         } => {
             assert_eq!(kpar_path.as_str(), "../index/mock/dep/0.2.0/project.kpar");
-            assert_eq!(kpar_digest, sha256_lowercase_hex(&newest));
+            assert_eq!(kpar_digest, digest(&sha256_lowercase_hex(&newest)));
         }
         other => panic!("a filesystem index locks a local archive, got {other:?}"),
     }

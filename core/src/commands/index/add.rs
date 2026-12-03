@@ -30,7 +30,7 @@ use crate::{
         local_kpar::{LocalKParError, LocalKParProjectRaw},
         utils::{FsIoError, wrapfs},
     },
-    utils::to_pretty_json_string,
+    utils::{Sha256HexDigest, to_pretty_json_string},
 };
 
 #[derive(Error, Debug)]
@@ -509,6 +509,6 @@ fn check_spelling(
     }
 }
 
-fn to_explicit_digest(digest: &str) -> String {
+fn to_explicit_digest(digest: &Sha256HexDigest) -> String {
     format!("sha256:{digest}")
 }

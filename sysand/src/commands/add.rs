@@ -2,7 +2,7 @@
 // SPDX-FileCopyrightText: © 2025 Sysand contributors <opensource@sensmetry.com>
 
 use std::{assert_matches, sync::Arc};
-use sysand_core::paths::relativize_path;
+use sysand_core::paths::{CheckedUnixPath, DirectoryPath, FilePath, PathRules, relativize_path};
 
 use anyhow::{Result, anyhow, bail};
 use camino::{Utf8Path, Utf8PathBuf};
@@ -176,8 +176,10 @@ pub fn command_add<Policy: HTTPAuthentication>(
             let publisher = definition.validated_publisher().ok_or_else(|| {
                 CliError::MissingPublisherForUsage(project.root_path().to_string())
             })?;
+            let dir = DirectoryPath::parse(relative.into_string())
+                .map_err(|e| anyhow!("cannot add a usage of `{}`: {e}", project.root_path()))?;
             UsageToAdd::Ready(InterchangeProjectUsage::Directory {
-                dir: relative,
+                dir,
                 publisher,
                 name: definition.validated_name(),
             })
@@ -200,8 +202,10 @@ pub fn command_add<Policy: HTTPAuthentication>(
             let publisher = definition
                 .validated_publisher()
                 .ok_or_else(|| CliError::MissingPublisherForUsage(abs_path.to_string()))?;
+            let kpar_path = FilePath::parse(relative.into_string())
+                .map_err(|e| anyhow!("cannot add a usage of `{abs_path}`: {e}"))?;
             UsageToAdd::Ready(InterchangeProjectUsage::KparPath {
-                kpar_path: relative,
+                kpar_path,
                 publisher,
                 name: definition.validated_name(),
             })
@@ -434,11 +438,11 @@ fn process_overrides<Policy: HTTPAuthentication>(
         // A local directory is used in place, as a `dir` usage is locked.
         if metadata.is_dir() {
             Some(OverrideSource::Editable {
-                editable: get_relative(path, project_root)?.as_str().into(),
+                editable: get_relative(path, project_root)?,
             })
         } else if metadata.is_file() {
             Some(OverrideSource::LocalKpar {
-                kpar_path: get_relative(path, project_root)?.as_str().into(),
+                kpar_path: get_relative(path, project_root)?,
             })
         } else {
             bail!("path `{path}` is neither a directory nor a file");
@@ -462,7 +466,12 @@ fn process_overrides<Policy: HTTPAuthentication>(
                 for candidate in alternatives {
                     match candidate {
                         Ok(project) => {
-                            source = Some(project.sources(ctx)?[0].to_override());
+                            source =
+                                Some(project.sources(ctx)?[0].to_override().ok_or_else(|| {
+                                    anyhow!(
+                                        "{resolve} is the current project, which cannot be a source"
+                                    )
+                                })?);
                             break;
                         }
                         Err(err) => {
@@ -487,15 +496,15 @@ fn process_overrides<Policy: HTTPAuthentication>(
         source
     } else if let Some(editable) = source_overrides.as_editable {
         Some(OverrideSource::Editable {
-            editable: get_relative(editable, project_root)?.as_str().into(),
+            editable: get_relative(editable, project_root)?,
         })
     } else if let Some(src_path) = source_overrides.as_local_src {
         Some(OverrideSource::LocalSrc {
-            src_path: get_relative(src_path, project_root)?.as_str().into(),
+            src_path: get_relative(src_path, project_root)?,
         })
     } else if let Some(kpar_path) = source_overrides.as_local_kpar {
         Some(OverrideSource::LocalKpar {
-            kpar_path: get_relative(kpar_path, project_root)?.as_str().into(),
+            kpar_path: get_relative(kpar_path, project_root)?,
         })
     } else if let Some(remote_src) = source_overrides.as_remote_src {
         Some(OverrideSource::RemoteSrc { remote_src })
@@ -690,12 +699,15 @@ pub fn resolve_deps<Policy: HTTPAuthentication>(
 ///
 /// `project_root` must be absolute. On Windows, its kind (DOS/UNC)
 /// must match the kind of `current_dir()`
-fn get_relative<P: AsRef<Utf8Path>>(src_path: P, project_root: &Utf8Path) -> Result<Utf8PathBuf> {
+fn get_relative<K: PathRules, P: AsRef<Utf8Path>>(
+    src_path: P,
+    project_root: &Utf8Path,
+) -> Result<CheckedUnixPath<K>> {
     let path = relativize_path(wrapfs::canonicalize(src_path.as_ref())?, project_root)?;
     if path == "." {
         bail!("cannot add current project as usage of itself");
     }
-    Ok(path.into_string().into())
+    Ok(CheckedUnixPath::parse(path.into_string())?)
 }
 
 fn assert_no_overrides(source_overrides: &ProjectSourceOptions) {

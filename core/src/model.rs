@@ -7,7 +7,7 @@
 //! IMPORTANT: when updating any of these types, update the corresponding
 //! bindings' types (in `_model.py` for Python and various Java classes)
 
-use crate::paths::{PathKind, UnixPathError, parse_unix_path};
+use crate::paths::{DirectoryPath, FilePath, PathKind, UnixPathError, parse_unix_path};
 use std::{clone::Clone, collections::HashSet, fmt::Display, hash::Hash};
 
 use digest::array::{Array, typenum};
@@ -31,8 +31,8 @@ use crate::purl::parse_sysand_purl;
 use crate::symbols::Language;
 use crate::utils::{
     CASE_MAPPER, GENERAL_CATEGORY, IGNORABLE, NFKC_NORMALIZER, NFKD_NORMALIZER,
-    PROJECT_FIELD_ASCII_PUNCTUATION, PURL_NAME_SEPARATOR, PURL_SEPARATOR,
-    UNNORMALIZED_PURL_SEPARATOR, XID_CONTINUE, lowercase_hex,
+    PROJECT_FIELD_ASCII_PUNCTUATION, PURL_NAME_SEPARATOR, PURL_SEPARATOR, Sha256HexDigest,
+    UNNORMALIZED_PURL_SEPARATOR, XID_CONTINUE,
 };
 
 /// The two families of `metamodel` values Sysand recognizes: the OMG
@@ -443,9 +443,18 @@ pub fn omg_stdlib_stem(iri: &str) -> Option<&str> {
 )]
 #[serde(
     untagged,
-    from = "Usage<Iri, VersionReq, Path, Publisher, Name, IdxPublisher, IdxName>"
+    from = "Usage<Iri, VersionReq, DirPath, ArchivePath, Publisher, Name, IdxPublisher, IdxName>"
 )]
-pub enum InterchangeProjectUsageG<Iri, VersionReq, Path, Publisher, Name, IdxPublisher, IdxName> {
+pub enum InterchangeProjectUsageG<
+    Iri,
+    VersionReq,
+    DirPath,
+    ArchivePath,
+    Publisher,
+    Name,
+    IdxPublisher,
+    IdxName,
+> {
     /// Untyped usage, the only shape KerML 1.0 specifies. Kept for
     /// compatibility with the spec. `resource` serves two roles at once: it is
     /// the project's identity (i.e. directly used as its `Identifier`), and,
@@ -475,7 +484,7 @@ pub enum InterchangeProjectUsageG<Iri, VersionReq, Path, Publisher, Name, IdxPub
     // TODO: should absolute paths also be supported (like Cargo)?
     #[cfg_attr(feature = "python", pyo3(from_item_all))]
     Directory {
-        dir: Path,
+        dir: DirPath,
         publisher: Publisher,
         name: Name,
     },
@@ -485,7 +494,7 @@ pub enum InterchangeProjectUsageG<Iri, VersionReq, Path, Publisher, Name, IdxPub
     #[serde(rename_all = "camelCase")]
     #[cfg_attr(feature = "python", pyo3(from_item_all))]
     KparPath {
-        kpar_path: Path,
+        kpar_path: ArchivePath,
         publisher: Publisher,
         name: Name,
     },
@@ -580,10 +589,10 @@ pub fn parse_index_usage_spelling(
 /// A resource usage, the shape KerML specifies, ignores unknown keys.
 #[derive(Deserialize)]
 #[serde(untagged)]
-enum Usage<Iri, VersionReq, Path, Publisher, Name, IdxPublisher, IdxName> {
+enum Usage<Iri, VersionReq, DirPath, ArchivePath, Publisher, Name, IdxPublisher, IdxName> {
     Resource(ResourceUsage<Iri, VersionReq>),
-    Directory(DirectoryUsage<Path, Publisher, Name>),
-    KparPath(KparPathUsage<Path, Publisher, Name>),
+    Directory(DirectoryUsage<DirPath, Publisher, Name>),
+    KparPath(KparPathUsage<ArchivePath, Publisher, Name>),
     RemoteKpar(RemoteKparUsage<Iri, Publisher, Name>),
     Index(IndexUsage<VersionReq, IdxPublisher, IdxName>),
 }
@@ -627,11 +636,22 @@ struct IndexUsage<VersionReq, IdxPublisher, IdxName> {
     version_constraint: VersionReq,
 }
 
-impl<Iri, VersionReq, Path, Publisher, Name, IdxPublisher, IdxName>
-    From<Usage<Iri, VersionReq, Path, Publisher, Name, IdxPublisher, IdxName>>
-    for InterchangeProjectUsageG<Iri, VersionReq, Path, Publisher, Name, IdxPublisher, IdxName>
+impl<Iri, VersionReq, DirPath, ArchivePath, Publisher, Name, IdxPublisher, IdxName>
+    From<Usage<Iri, VersionReq, DirPath, ArchivePath, Publisher, Name, IdxPublisher, IdxName>>
+    for InterchangeProjectUsageG<
+        Iri,
+        VersionReq,
+        DirPath,
+        ArchivePath,
+        Publisher,
+        Name,
+        IdxPublisher,
+        IdxName,
+    >
 {
-    fn from(usage: Usage<Iri, VersionReq, Path, Publisher, Name, IdxPublisher, IdxName>) -> Self {
+    fn from(
+        usage: Usage<Iri, VersionReq, DirPath, ArchivePath, Publisher, Name, IdxPublisher, IdxName>,
+    ) -> Self {
         match usage {
             Usage::Resource(ResourceUsage {
                 resource,
@@ -681,11 +701,12 @@ impl<Iri, VersionReq, Path, Publisher, Name, IdxPublisher, IdxName>
 }
 
 pub type InterchangeProjectUsageRaw =
-    InterchangeProjectUsageG<String, String, String, String, String, String, String>;
+    InterchangeProjectUsageG<String, String, String, String, String, String, String, String>;
 pub type InterchangeProjectUsage = InterchangeProjectUsageG<
     Iri<String>,
     semver::VersionReq,
-    Utf8UnixPathBuf,
+    DirectoryPath,
+    FilePath,
     ProjectPublisher,
     ProjectName,
     IndexPublisher,
@@ -740,11 +761,11 @@ impl InterchangeProjectUsageRaw {
                 dir: path,
                 publisher,
                 name,
-            } => match parse_unix_path(path, PathKind::Directory) {
-                Ok(p) => {
+            } => match DirectoryPath::parse(path.as_str()) {
+                Ok(dir) => {
                     let (publisher, name) = parse_project_usage_spelling(publisher, name)?;
                     Ok(InterchangeProjectUsage::Directory {
-                        dir: p.to_owned(),
+                        dir,
                         publisher,
                         name,
                     })
@@ -759,11 +780,11 @@ impl InterchangeProjectUsageRaw {
                 kpar_path,
                 publisher,
                 name,
-            } => match parse_unix_path(kpar_path, PathKind::File) {
-                Ok(p) => {
+            } => match FilePath::parse(kpar_path.as_str()) {
+                Ok(kpar_path) => {
                     let (publisher, name) = parse_project_usage_spelling(publisher, name)?;
                     Ok(InterchangeProjectUsage::KparPath {
-                        kpar_path: p.to_owned(),
+                        kpar_path,
                         publisher,
                         name,
                     })
@@ -842,8 +863,17 @@ impl InterchangeProjectUsageRaw {
     }
 }
 
-impl<Iri, VersionReq, Path, Publisher, Name, IdxPublisher, IdxName>
-    InterchangeProjectUsageG<Iri, VersionReq, Path, Publisher, Name, IdxPublisher, IdxName>
+impl<Iri, VersionReq, DirPath, ArchivePath, Publisher, Name, IdxPublisher, IdxName>
+    InterchangeProjectUsageG<
+        Iri,
+        VersionReq,
+        DirPath,
+        ArchivePath,
+        Publisher,
+        Name,
+        IdxPublisher,
+        IdxName,
+    >
 {
     /// Typed usages (all non-`Resource`) are treated specially in some places,
     /// as e.g. if they resolve to invalid projects, it can't be ignored
@@ -1011,13 +1041,23 @@ impl From<InterchangeProjectUsage> for InterchangeProjectUsageRaw {
 impl<
     Iri: Display,
     VersionReq: Display,
-    Path: Display,
+    DirPath: Display,
+    ArchivePath: Display,
     Publisher: Display,
     Name: Display,
     IdxPublisher: Display,
     IdxName: Display,
 > Display
-    for InterchangeProjectUsageG<Iri, VersionReq, Path, Publisher, Name, IdxPublisher, IdxName>
+    for InterchangeProjectUsageG<
+        Iri,
+        VersionReq,
+        DirPath,
+        ArchivePath,
+        Publisher,
+        Name,
+        IdxPublisher,
+        IdxName,
+    >
 {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
@@ -1076,7 +1116,8 @@ pub struct InterchangeProjectInfoG<
     Version,
     License,
     VersionReq,
-    Path,
+    DirPath,
+    ArchivePath,
     Name,
     Publisher,
     IdxPublisher,
@@ -1109,7 +1150,16 @@ pub struct InterchangeProjectInfoG<
     #[serde(skip_serializing_if = "Vec::is_empty")]
     #[serde(default)]
     pub usage: Vec<
-        InterchangeProjectUsageG<Iri, VersionReq, Path, Publisher, Name, IdxPublisher, IdxName>,
+        InterchangeProjectUsageG<
+            Iri,
+            VersionReq,
+            DirPath,
+            ArchivePath,
+            Publisher,
+            Name,
+            IdxPublisher,
+            IdxName,
+        >,
     >,
 }
 
@@ -1194,14 +1244,25 @@ impl InterchangeProjectInfoPartial {
     }
 }
 
-pub type InterchangeProjectInfoRaw =
-    InterchangeProjectInfoG<String, String, String, String, String, String, String, String, String>;
+pub type InterchangeProjectInfoRaw = InterchangeProjectInfoG<
+    String,
+    String,
+    String,
+    String,
+    String,
+    String,
+    String,
+    String,
+    String,
+    String,
+>;
 pub type InterchangeProjectInfo = InterchangeProjectInfoG<
     Iri<String>,
     semver::Version,
     spdx::Expression,
     semver::VersionReq,
-    Utf8UnixPathBuf,
+    DirectoryPath,
+    FilePath,
     ProjectName,
     ProjectPublisher,
     IndexPublisher,
@@ -1247,7 +1308,8 @@ impl UsageRef<'_> {
     pub fn matches<
         Iri: AsRef<str>,
         VersionReq,
-        Path,
+        DirPath,
+        ArchivePath,
         Publisher: AsRef<str>,
         Name: AsRef<str>,
         IdxPublisher: AsRef<str>,
@@ -1257,7 +1319,8 @@ impl UsageRef<'_> {
         usage: &InterchangeProjectUsageG<
             Iri,
             VersionReq,
-            Path,
+            DirPath,
+            ArchivePath,
             Publisher,
             Name,
             IdxPublisher,
@@ -1311,7 +1374,8 @@ impl<
     Version,
     License,
     VersionReq: Clone,
-    Path,
+    DirPath,
+    ArchivePath,
     Name,
     Publisher,
     IdxPublisher,
@@ -1322,7 +1386,8 @@ impl<
         Version,
         License,
         VersionReq,
-        Path,
+        DirPath,
+        ArchivePath,
         Name,
         Publisher,
         IdxPublisher,
@@ -2300,8 +2365,8 @@ pub fn project_hash_raw(
 pub fn project_hash_hex(
     info: &InterchangeProjectInfoRaw,
     meta: &InterchangeProjectMetadataRaw,
-) -> String {
-    lowercase_hex(project_hash_raw(info, meta))
+) -> Sha256HexDigest {
+    Sha256HexDigest::from_hash(project_hash_raw(info, meta))
 }
 
 // Impose basic requirements on publisher/name

@@ -21,15 +21,16 @@ use sysand_core::{
     env::local_directory::LocalDirectoryEnvironment,
     lock::Lock,
     model::InterchangeProjectUsage,
+    paths::EditablePath,
     project::{
         ProjectDefinition, ProjectRead as _,
+        editable::EditableProject,
         local_kpar::{KparInnerPath, LocalKParProject},
         utils::{Identifier, wrapfs},
     },
     resolve::{ResolutionInfo, file::FileResolverProject},
     utils::SP,
 };
-use typed_path::Utf8UnixPathBuf;
 
 use crate::{
     cli::{InstallOptions, ResolutionOptions},
@@ -188,17 +189,12 @@ pub fn command_env_install_path<Policy: HTTPAuthentication>(
 
     let metadata = wrapfs::metadata(&path)?;
     let project = if metadata.is_dir() {
-        FileResolverProject::LocalSrcProject(ctx.project_at_path(
-            path.as_str(),
-            // Provide an empty nominal path to satisfy lock. It won't be used for actual
-            // syncing, as the project is installed manually
-            Some(Utf8UnixPathBuf::new()),
-        )?)
+        FileResolverProject::LocalSrcProject(ctx.project_at_path(path.as_str(), None)?)
     } else if metadata.is_file() {
         FileResolverProject::LocalKParProject(LocalKParProject::new_access(
             &path,
             KparInnerPath::Guess,
-            Some(path.as_str().into()),
+            None,
         ))
     } else {
         bail!("path `{path}` is neither a directory nor a file");
@@ -257,8 +253,11 @@ pub fn command_env_install_path<Policy: HTTPAuthentication>(
             runtime.clone(),
             auth_policy.clone(),
         )?;
+        // Locked as the editable project at `.`, as its source is dropped
+        // from the lock below
+        let root = EditableProject::new(EditablePath::current(), project);
         let mut lock = lock::do_lock_projects(
-            [(Some(vec![Identifier::from_iri_owned(iri)]), &project)],
+            [(Some(vec![Identifier::from_iri_owned(iri)]), &root)],
             resolver,
             &provided_usages,
             &ctx,

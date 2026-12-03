@@ -21,6 +21,10 @@ use crate::{
     utils::lowercase_hex,
 };
 
+fn digest(hex: &str) -> crate::utils::Sha256HexDigest {
+    crate::utils::Sha256HexDigest::parse(hex.to_owned()).unwrap()
+}
+
 #[test]
 fn str_hash_agrees_with_shell() {
     // cat <(echo -n "foobar") <(echo -n "bazbum") | sha256sum | cut -f 1 -d ' '
@@ -1654,10 +1658,10 @@ fn an_omg_document_with_an_empty_index_round_trips_and_hashes_the_same() {
     let info: InterchangeProjectInfoRaw = serde_json::from_str(info_text).expect("info");
     assert_eq!(
         project_hash_hex(&info, &raw),
-        lowercase_hex(super::project_hash_str(
+        digest(&lowercase_hex(super::project_hash_str(
             serde_json::to_string(&info).expect("info"),
             meta_text
-        ))
+        )))
     );
 }
 

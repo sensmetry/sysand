@@ -4,13 +4,20 @@
 use std::assert_matches;
 
 use fluent_uri::Iri;
-use typed_path::Utf8UnixPathBuf;
 
 use super::*;
 use crate::manifest::view::TableView;
 
 use crate::manifest::MODEL_TOML_FILE;
 use crate::manifest::workspace_config::{GroupProperties, MemberPath, WorkspaceConfig};
+
+fn checked_dir(path: &str) -> crate::paths::DirectoryPath {
+    crate::paths::DirectoryPath::parse(path).unwrap()
+}
+
+fn checked_file(path: &str) -> crate::paths::FilePath {
+    crate::paths::FilePath::parse(path).unwrap()
+}
 /// The manifest form of `raw`, a usage the json reader accepts.
 fn of_json(raw: &InterchangeProjectUsageRaw, file: &str) -> Result<Usage, NoManifestForm> {
     usage_of_validated(&raw.validate().expect("a valid json usage"), file)
@@ -36,7 +43,7 @@ fn dir(raw_publisher: &str, raw_name: &str, path: &str) -> Usage {
     Usage::SourcePath {
         publisher: publisher(raw_publisher),
         name: name(raw_name),
-        dir: Utf8UnixPathBuf::from(path),
+        dir: checked_dir(path),
     }
 }
 
@@ -44,7 +51,7 @@ fn kpar_path(raw_publisher: &str, raw_name: &str, path: &str) -> Usage {
     Usage::KparPath {
         publisher: publisher(raw_publisher),
         name: name(raw_name),
-        kpar_path: Utf8UnixPathBuf::from(path),
+        kpar_path: checked_file(path),
     }
 }
 
@@ -726,7 +733,7 @@ fn resolve_member_text_follows_the_config() {
     let config = WorkspaceConfig {
         members: vec![MemberPath {
             raw: "apps/member".to_owned(),
-            path: Utf8UnixPathBuf::from("apps/member"),
+            path: checked_dir("apps/member"),
             at: None,
         }],
         default_group: GroupProperties {

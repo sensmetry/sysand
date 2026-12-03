@@ -11,7 +11,7 @@ use crate::workspace::model_toml::Workspace;
 use crate::{
     cancel::{Bridge, Cancellable, CancellationToken},
     env::{SyncStreamIter, utils::ErrorBound},
-    model::InterchangeProjectUsage,
+    model::{InterchangeProjectUsage, ProjectName, ProjectPublisher},
     project::{
         AsAsyncProject, AsSyncProjectTokio, ProjectRead, ProjectReadAsync,
         utils::{Identifier, wrapfs},
@@ -21,6 +21,7 @@ use crate::{
 use camino::{Utf8Path, Utf8PathBuf};
 use fluent_uri::Iri;
 use futures::stream::StreamExt as _;
+use typed_path::Utf8UnixPath;
 
 pub mod combined;
 pub mod env;
@@ -250,6 +251,26 @@ impl ResolutionInfo {
     }
 }
 
+impl ResolutionInfo {
+    /// A local usage of `publisher`/`name` at `path`, relative to the base
+    /// path when it is known.
+    fn fmt_local(
+        &self,
+        f: &mut std::fmt::Formatter<'_>,
+        publisher: &ProjectPublisher,
+        name: &ProjectName,
+        path: &Utf8UnixPath,
+    ) -> std::fmt::Result {
+        if let Some(bp) = &self.base_path {
+            let abs_path = bp.join(path.as_str());
+            let abs_path = wrapfs::absolute(&abs_path).unwrap_or(abs_path);
+            write!(f, "`{publisher}/{name}` from `{abs_path}`")
+        } else {
+            write!(f, "`{publisher}/{name}` from `{path}` (base path unknown)")
+        }
+    }
+}
+
 impl Display for ResolutionInfo {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match &self.usage {
@@ -263,23 +284,15 @@ impl Display for ResolutionInfo {
                 }
             }
             InterchangeProjectUsage::Directory {
-                dir: path,
+                dir,
                 publisher,
                 name,
-            }
-            | InterchangeProjectUsage::KparPath {
-                kpar_path: path,
+            } => self.fmt_local(f, publisher, name, dir)?,
+            InterchangeProjectUsage::KparPath {
+                kpar_path,
                 publisher,
                 name,
-            } => {
-                if let Some(bp) = &self.base_path {
-                    let abs_path = bp.join(path.as_str());
-                    let abs_path = wrapfs::absolute(&abs_path).unwrap_or(abs_path);
-                    write!(f, "`{publisher}/{name}` from `{abs_path}`")?;
-                } else {
-                    write!(f, "`{publisher}/{name}` from `{path}` (base path unknown)")?;
-                }
-            }
+            } => self.fmt_local(f, publisher, name, kpar_path)?,
             InterchangeProjectUsage::RemoteKpar {
                 kpar_url: _,
                 publisher: _,

@@ -7,6 +7,7 @@ use futures::AsyncRead;
 use thiserror::Error;
 
 use crate::project::VersionAndUsage;
+use crate::utils::Sha256HexDigest;
 use crate::{
     auth::HTTPAuthentication,
     context::ProjectContext,
@@ -157,7 +158,7 @@ impl<Policy: HTTPAuthentication> ProjectReadAsync for HTTPProjectAsync<Policy> {
 
     async fn checksum_canonical_hex_async(
         &self,
-    ) -> Result<Option<String>, CanonicalizationError<Self::Error>> {
+    ) -> Result<Option<Sha256HexDigest>, CanonicalizationError<Self::Error>> {
         match self {
             Self::HTTPSrcProject(proj) => proj
                 .checksum_canonical_hex_async()

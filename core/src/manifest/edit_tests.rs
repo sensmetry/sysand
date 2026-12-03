@@ -26,6 +26,14 @@ use crate::manifest::workspace_config::{GroupProperties, MemberPath, WorkspaceCo
 use crate::manifest::{ModelToml, SUPPORTED_MANIFEST_VERSION};
 use crate::model::{IndexName, IndexPublisher, KnownMetamodel};
 
+fn checked_dir(path: &str) -> crate::paths::DirectoryPath {
+    crate::paths::DirectoryPath::parse(path).unwrap()
+}
+
+fn checked_file(path: &str) -> crate::paths::FilePath {
+    crate::paths::FilePath::parse(path).unwrap()
+}
+
 const METAMODEL: &str = "https://www.omg.org/spec/SysML/20250201";
 
 fn publisher(raw: &str) -> IndexPublisher {
@@ -118,12 +126,12 @@ fn maximal() -> ModelToml {
             MemberUsage::Declared(Usage::SourcePath {
                 publisher: publisher("acme"),
                 name: name("local"),
-                dir: "../local".into(),
+                dir: checked_dir("../local"),
             }),
             MemberUsage::Declared(Usage::KparPath {
                 publisher: publisher("acme"),
                 name: name("packed"),
-                kpar_path: "vendor/packed.kpar".into(),
+                kpar_path: checked_file("vendor/packed.kpar"),
             }),
             MemberUsage::Declared(Usage::RemoteKpar {
                 publisher: Some(publisher("acme")),
@@ -480,7 +488,12 @@ const KERML: &str = "https://www.omg.org/spec/KerML/20250201";
 fn member(raw: &str) -> MemberPath {
     MemberPath {
         raw: raw.to_owned(),
-        path: crate::paths::normalize_relative(raw).expect("a valid member path"),
+        path: crate::paths::DirectoryPath::parse(
+            crate::paths::normalize_relative(raw)
+                .expect("a valid member path")
+                .to_string(),
+        )
+        .expect("a valid member path"),
         at: None,
     }
 }
@@ -1241,7 +1254,7 @@ fn offering(usage: Usage) -> WorkspaceConfig {
 /// The group entry `WITH_USAGES`' `local` opts into.
 fn local_usage() -> Usage {
     Usage::SourcePath {
-        dir: Utf8UnixPathBuf::from("local"),
+        dir: checked_dir("local"),
         publisher: publisher("acme"),
         name: name("local"),
     }

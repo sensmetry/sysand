@@ -246,16 +246,20 @@ fn print_removed(usages: &[InterchangeProjectUsage]) {
                 }
             },
             InterchangeProjectUsage::Directory {
-                dir: path,
-                publisher,
-                name,
-            }
-            | InterchangeProjectUsage::KparPath {
-                kpar_path: path,
+                dir,
                 publisher,
                 name,
             } => {
-                log::info!("{header}{removed:>12}{header:#} `{publisher}/{name}` (path `{path}`)");
+                log::info!("{header}{removed:>12}{header:#} `{publisher}/{name}` (path `{dir}`)");
+            }
+            InterchangeProjectUsage::KparPath {
+                kpar_path,
+                publisher,
+                name,
+            } => {
+                log::info!(
+                    "{header}{removed:>12}{header:#} `{publisher}/{name}` (path `{kpar_path}`)"
+                );
             }
             InterchangeProjectUsage::RemoteKpar {
                 kpar_url,

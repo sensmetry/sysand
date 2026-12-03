@@ -7,6 +7,7 @@ use reqwest_middleware::ClientWithMiddleware;
 use thiserror::Error;
 use typed_path::Utf8UnixPath;
 
+use crate::paths::EditablePath;
 use crate::{
     auth::HTTPAuthentication,
     config::OverrideSource,
@@ -73,13 +74,13 @@ impl<Policy: HTTPAuthentication> AnyProject<Policy> {
             OverrideSource::Editable { editable } => {
                 // An `[override]` may name a workspace member, whose manifest
                 // resolves only against its table; this reads it as a member.
+                let editable = EditablePath::from(editable);
                 let project = ctx.project_at_path(
                     project_root.join(editable.as_str()),
-                    Some(editable.to_string().into()),
+                    Some(editable.clone()),
                 )?;
                 Ok(Self::Editable(EditableProject::<LocalSrcProject>::new(
-                    editable.as_str().into(),
-                    project,
+                    editable, project,
                 )))
             }
             OverrideSource::LocalKpar { kpar_path } => {
@@ -93,7 +94,7 @@ impl<Policy: HTTPAuthentication> AnyProject<Policy> {
                 // Read as a member, as for `Editable`.
                 let project_path = project_root.join(src_path.as_str());
                 Ok(Self::LocalSrc(
-                    ctx.project_at_path(project_path, Some(src_path))?,
+                    ctx.project_at_path(project_path, Some(src_path.into()))?,
                 ))
             }
             // TODO: use expected size

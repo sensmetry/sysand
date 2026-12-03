@@ -1,7 +1,10 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 // SPDX-FileCopyrightText: © 2025 Sysand contributors <opensource@sensmetry.com>
 
-use crate::paths::{PathKind, UnixPathError, is_absolute_on_any_os, parse_unix_path};
+use crate::paths::{
+    AbsoluteDirectoryPath, EditablePath, SubDirectoryPath, UnixPathError, is_absolute_on_any_os,
+};
+use crate::utils::Sha256HexDigest;
 use std::{fmt::Display, str::FromStr};
 
 use camino::{Utf8Path, Utf8PathBuf};
@@ -10,7 +13,6 @@ use pyo3::IntoPyObject;
 use serde::Deserialize;
 use thiserror::Error;
 use toml_edit::{ArrayOfTables, DocumentMut, Item, Table, Value, value};
-use typed_path::Utf8UnixPathBuf;
 
 use crate::{
     env::ProjectChecksum,
@@ -19,7 +21,7 @@ use crate::{
     project::{
         ProjectRead as _,
         local_src::{LocalSrcError, LocalSrcProject},
-        utils::{FsIoError, Identifier, deserialize_unix_path, wrapfs},
+        utils::{FsIoError, Identifier, wrapfs},
     },
     utils::{is_newer_format_version, multiline_array},
 };
@@ -73,12 +75,6 @@ pub enum ParseError {
         current = CURRENT_METADATA_VERSION
     )]
     NewerVersion(String),
-    #[error("project has invalid path `{path}`")]
-    InvalidProjectPath {
-        path: Utf8UnixPathBuf,
-        #[source]
-        source: UnixPathError,
-    },
 }
 
 impl Display for EnvMetadata {
@@ -118,34 +114,6 @@ impl FromStr for EnvMetadata {
             &mut metadata.projects,
         );
         CURRENT_METADATA_VERSION.clone_into(&mut metadata.version);
-
-        for project in &metadata.projects {
-            let path = project.path.as_str();
-            let checked = if project.editable {
-                // `.` is the directory the environment sits in
-                if path == "." {
-                    Ok(())
-                } else {
-                    let kind = if is_absolute_on_any_os(path) {
-                        PathKind::AbsoluteDirectory
-                    } else {
-                        PathKind::Directory
-                    };
-                    parse_unix_path(path, kind).map(|_| ())
-                }
-            } else if path == "." {
-                // `.` is the env directory itself, which is no project
-                Err(UnixPathError::ContainsCurrent {
-                    path: path.to_owned(),
-                })
-            } else {
-                parse_unix_path(path, PathKind::SubDirectory).map(|_| ())
-            };
-            checked.map_err(|source| ParseError::InvalidProjectPath {
-                path: project.path.clone(),
-                source,
-            })?;
-        }
 
         Ok(metadata)
     }
@@ -257,13 +225,12 @@ impl EnvMetadata {
         }
     }
 
-    /// Add `LocalSrcProject` to env. Must have `nominal_path` set.
-    pub(super) fn add_local_project(
+    /// Add `project`, installed at `path`, to env.
+    pub(super) fn add_installed_project(
         &mut self,
         identifiers: Vec<String>,
         project: &LocalSrcProject,
-        editable: bool,
-        workspace: bool,
+        path: SubDirectoryPath,
         checksum: Option<ProjectChecksum>,
     ) -> Result<(), AddProjectError> {
         let definition = project
@@ -274,14 +241,10 @@ impl EnvMetadata {
             publisher: definition.validated_publisher(),
             name: definition.validated_name(),
             version: definition.semantic_version(),
-            path: project
-                .nominal_path()
-                .expect("BUG: no nominal path for project")
-                .to_owned(),
+            path: EnvProjectPath::Installed(path),
             identifiers,
             usages: usages.into_iter().map(Identifier::into_string).collect(),
-            editable,
-            workspace,
+            workspace: false,
             checksum: checksum.map(Into::into),
         };
         self.add_project(project);
@@ -292,45 +255,28 @@ impl EnvMetadata {
 
 /// Metadata describing a project belonging to an environment.
 #[derive(Debug, Deserialize, Clone)]
-#[cfg_attr(feature = "python", derive(IntoPyObject))]
+#[serde(try_from = "EnvProjectRaw")]
 pub struct EnvProject {
     /// Publisher of the project.
     pub publisher: Option<ProjectPublisher>,
     /// Name of the project.
     pub name: ProjectName,
     /// Version of the project.
-    #[serde(deserialize_with = "crate::project::utils::deserialize_version")]
-    #[cfg_attr(
-        feature = "python",
-        pyo3(into_py_with = crate::project::utils::version_to_py)
-    )]
     pub version: semver::Version,
-    /// Path to the root directory of the project.
-    /// If the project is not `editable` this should be relative
-    /// to the env directory and otherwise it should be relative
-    /// to the workspace root.
-    #[serde(deserialize_with = "deserialize_unix_path")]
-    #[cfg_attr(feature = "python", pyo3(into_py_with = unix_path_to_py))]
-    pub path: Utf8UnixPathBuf,
+    /// Path to the root directory of the project, which also tells
+    /// whether the project is editable.
+    pub path: EnvProjectPath,
     /// List of identifiers (IRIs) used for the project.
     /// The first identifier is considered the canonical
     /// identifier, and if the project is not `editable` this
     /// is the IRI it is installed as. The rest are considered
     /// as aliases. Can only be empty for `editable` projects.
-    #[serde(default)]
     pub identifiers: Vec<String>,
     /// Usages of the project. Intended for tools needing to
     /// track the interdependence of project in the environment.
-    #[serde(default)]
     pub usages: Vec<String>,
-    /// Whether the project is located outside the environment instead of
-    /// being installed in it.
-    #[serde(default)]
-    pub editable: bool,
     /// Indicator of whether the project is part of a workspace.
-    #[serde(default)]
     pub workspace: bool,
-    #[serde(flatten, skip_serializing_if = "Option::is_none")]
     pub checksum: Option<EnvProjectChecksum>,
 }
 
@@ -343,17 +289,144 @@ pub struct EnvProject {
 #[cfg_attr(feature = "python", derive(IntoPyObject))]
 #[serde(untagged)]
 pub enum EnvProjectChecksum {
-    Kpar { kpar_cksum: String },
-    Project { src_cksum: String },
+    Kpar { kpar_cksum: Sha256HexDigest },
+    Project { src_cksum: Sha256HexDigest },
 }
 
+/// Where an environment's project is, as `env.toml` records it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum EnvProjectPath {
+    /// A copy installed in the environment, relative to the environment
+    /// directory. Never `.`, the environment directory itself.
+    Installed(SubDirectoryPath),
+    /// An editable project, relative to the directory the environment sits
+    /// in (the workspace or project root); `.` is that directory.
+    Editable(EditablePath),
+    /// An editable project at an absolute path.
+    EditableAbsolute(AbsoluteDirectoryPath),
+}
+
+impl EnvProjectPath {
+    /// The path as `env.toml` writes it.
+    pub fn as_str(&self) -> &str {
+        match self {
+            Self::Installed(path) => path.as_str(),
+            Self::Editable(path) => path.as_str(),
+            Self::EditableAbsolute(path) => path.as_str(),
+        }
+    }
+
+    /// Whether the project is located outside the environment instead of
+    /// being installed in it.
+    pub fn is_editable(&self) -> bool {
+        match self {
+            Self::Installed(_) => false,
+            Self::Editable(_) | Self::EditableAbsolute(_) => true,
+        }
+    }
+
+    /// `path` as an entry with the `editable` flag `editable` records it.
+    fn parse(path: String, editable: bool) -> Result<Self, UnixPathError> {
+        if !editable {
+            // `.` is the env directory itself, which is no project
+            if path == "." {
+                return Err(UnixPathError::ContainsCurrent { path });
+            }
+            Ok(Self::Installed(SubDirectoryPath::parse(path)?))
+        } else if is_absolute_on_any_os(&path) {
+            Ok(Self::EditableAbsolute(AbsoluteDirectoryPath::parse(path)?))
+        } else {
+            Ok(Self::Editable(EditablePath::parse(path)?))
+        }
+    }
+}
+
+impl Display for EnvProjectPath {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(self.as_str())
+    }
+}
+
+/// An `env.toml` project entry as written, before its path is validated.
+#[derive(Deserialize)]
+struct EnvProjectRaw {
+    publisher: Option<ProjectPublisher>,
+    name: ProjectName,
+    #[serde(deserialize_with = "crate::project::utils::deserialize_version")]
+    version: semver::Version,
+    path: String,
+    #[serde(default)]
+    identifiers: Vec<String>,
+    #[serde(default)]
+    usages: Vec<String>,
+    #[serde(default)]
+    editable: bool,
+    #[serde(default)]
+    workspace: bool,
+    #[serde(flatten)]
+    checksum: Option<EnvProjectChecksum>,
+}
+
+/// An `env.toml` project entry whose path breaks the rules for its kind.
+#[derive(Debug, Error)]
+#[error("project has invalid path `{path}`: {source}")]
+pub struct InvalidEnvProjectPath {
+    path: String,
+    source: UnixPathError,
+}
+
+impl TryFrom<EnvProjectRaw> for EnvProject {
+    type Error = InvalidEnvProjectPath;
+
+    fn try_from(raw: EnvProjectRaw) -> Result<Self, Self::Error> {
+        let EnvProjectRaw {
+            publisher,
+            name,
+            version,
+            path,
+            identifiers,
+            usages,
+            editable,
+            workspace,
+            checksum,
+        } = raw;
+        let path = EnvProjectPath::parse(path.clone(), editable)
+            .map_err(|source| InvalidEnvProjectPath { path, source })?;
+        Ok(Self {
+            publisher,
+            name,
+            version,
+            path,
+            identifiers,
+            usages,
+            workspace,
+            checksum,
+        })
+    }
+}
+
+/// A dict with the keys of `env.toml`'s project entries.
 #[cfg(feature = "python")]
-fn unix_path_to_py<'py>(
-    path: std::borrow::Cow<'_, Utf8UnixPathBuf>,
-    py: pyo3::Python<'py>,
-) -> pyo3::PyResult<pyo3::Bound<'py, pyo3::PyAny>> {
-    use pyo3::IntoPyObjectExt as _;
-    path.as_str().into_bound_py_any(py)
+impl<'py> IntoPyObject<'py> for EnvProject {
+    type Target = pyo3::types::PyDict;
+    type Output = pyo3::Bound<'py, Self::Target>;
+    type Error = pyo3::PyErr;
+
+    fn into_pyobject(self, py: pyo3::Python<'py>) -> Result<Self::Output, Self::Error> {
+        use pyo3::types::PyDictMethods as _;
+
+        let dict = pyo3::types::PyDict::new(py);
+        dict.set_item("publisher", self.publisher)?;
+        dict.set_item("name", self.name)?;
+        dict.set_item("version", self.version.to_string())?;
+        dict.set_item("path", self.path.as_str())?;
+        dict.set_item("identifiers", self.identifiers)?;
+        dict.set_item("usages", self.usages)?;
+        dict.set_item("editable", self.path.is_editable())?;
+        dict.set_item("workspace", self.workspace)?;
+        dict.set_item("checksum", self.checksum)?;
+        Ok(dict)
+    }
 }
 
 impl From<ProjectChecksum> for EnvProjectChecksum {
@@ -387,7 +460,7 @@ impl EnvProject {
     /// The canonical project checksum of the source this was installed from,
     /// when that is the form that was recorded (a `kpar_cksum` digests the
     /// archive, so it is not one).
-    pub fn src_checksum(&self) -> Option<&str> {
+    pub fn src_checksum(&self) -> Option<&Sha256HexDigest> {
         match &self.checksum {
             Some(EnvProjectChecksum::Project { src_cksum }) => Some(src_cksum),
             Some(EnvProjectChecksum::Kpar { kpar_cksum: _ }) | None => None,
@@ -411,7 +484,7 @@ impl EnvProject {
         if !self.usages.is_empty() {
             table.insert("usages", value(multiline_array(self.usages.iter())));
         }
-        if self.editable {
+        if self.path.is_editable() {
             table.insert("editable", value(true));
         }
         if self.workspace {
@@ -420,10 +493,10 @@ impl EnvProject {
         if let Some(cksum) = &self.checksum {
             match cksum {
                 EnvProjectChecksum::Kpar { kpar_cksum } => {
-                    table.insert("kpar_cksum", value(kpar_cksum));
+                    table.insert("kpar_cksum", value(kpar_cksum.as_str()));
                 }
                 EnvProjectChecksum::Project { src_cksum } => {
-                    table.insert("src_cksum", value(src_cksum));
+                    table.insert("src_cksum", value(src_cksum.as_str()));
                 }
             }
         }

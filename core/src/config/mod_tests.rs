@@ -7,6 +7,10 @@ use url::Url;
 use crate::config::{Config, ConfigProject, Index, OverrideSource};
 use crate::index_location::{IndexLocation, IndexSource};
 
+fn checked_dir(path: &str) -> crate::paths::DirectoryPath {
+    crate::paths::DirectoryPath::parse(path).unwrap()
+}
+
 fn iri(iri: &str) -> Iri<String> {
     Iri::parse(iri).unwrap().into()
 }
@@ -31,7 +35,7 @@ fn merge() {
         projects: vec![ConfigProject {
             identifiers: vec![iri("urn:kpar:test")],
             sources: vec![OverrideSource::LocalSrc {
-                src_path: "./path/to project".into(),
+                src_path: checked_dir("path/to project"),
             }],
         }],
     };

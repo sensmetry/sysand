@@ -27,6 +27,10 @@ mod common;
 pub use common::*;
 use serde_json::json;
 
+fn checked_dir(path: &str) -> sysand_core::paths::DirectoryPath {
+    sysand_core::paths::DirectoryPath::parse(path).unwrap()
+}
+
 /// `sysand init` should create valid, minimal, .project.json
 /// and .meta.json files in the current working directory. (Non-interactive use)
 #[test]
@@ -96,7 +100,7 @@ fn lock_local_source() -> Result<(), Box<dyn std::error::Error>> {
         projects: vec![ConfigProject {
             identifiers: vec![fluent_uri::Iri::parse("urn:kpar:local-dep".to_owned()).unwrap()],
             sources: vec![OverrideSource::LocalSrc {
-                src_path: "local-dep".into(),
+                src_path: checked_dir("local-dep"),
             }],
         }],
     })?;
@@ -147,7 +151,7 @@ fn lock_local_source_with_a_prerelease_version() -> Result<(), Box<dyn std::erro
         projects: vec![ConfigProject {
             identifiers: vec![fluent_uri::Iri::parse("urn:kpar:local-dep".to_owned()).unwrap()],
             sources: vec![OverrideSource::LocalSrc {
-                src_path: "local-dep".into(),
+                src_path: checked_dir("local-dep"),
             }],
         }],
     })?;
@@ -214,7 +218,7 @@ fn lock_purl_local_source_override_with_a_prerelease_version()
         projects: vec![ConfigProject {
             identifiers: vec![fluent_uri::Iri::parse("pkg:sysand/acme/widget".to_owned()).unwrap()],
             sources: vec![OverrideSource::LocalSrc {
-                src_path: "local-dep".into(),
+                src_path: checked_dir("local-dep"),
             }],
         }],
     })?;
@@ -297,7 +301,7 @@ fn lock_std_lib() -> Result<(), Box<dyn std::error::Error>> {
         projects: vec![ConfigProject {
             identifiers: vec![fluent_uri::Iri::parse("urn:kpar:local-dep".to_owned()).unwrap()],
             sources: vec![OverrideSource::LocalSrc {
-                src_path: "local-dep".into(),
+                src_path: checked_dir("local-dep"),
             }],
         }],
     })?;
@@ -617,7 +621,7 @@ fn lock_and_sync_against_mock_index() -> Result<(), Box<dyn std::error::Error>> 
                 Source::IndexKpar {
                     kpar_digest,
                     index_kpar: _, kpar_size: _
-                } if kpar_digest == &kpar_sha256_hex
+                } if kpar_digest.as_str() == kpar_sha256_hex
             )
         }),
         "lockfile must retain the advertised kpar_digest for sync-time verification"
@@ -728,7 +732,7 @@ fn sync_hard_fails_on_kpar_digest_drift_from_lockfile() -> Result<(), Box<dyn st
                 Source::IndexKpar {
                     kpar_digest,
                     index_kpar: _, kpar_size: _
-                } if kpar_digest == &kpar_digest_hex
+                } if kpar_digest.as_str() == kpar_digest_hex
             )
         }),
         "lockfile must retain the advertised kpar_digest for sync-time verification"

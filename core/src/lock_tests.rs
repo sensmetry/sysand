@@ -8,7 +8,6 @@ use crate::model::{InterchangeProjectUsage, ProjectName, ProjectPublisher};
 use fluent_uri::Iri;
 
 use toml_edit::DocumentMut;
-use typed_path::Utf8UnixPathBuf;
 
 use crate::utils::format_err;
 use crate::{
@@ -20,6 +19,22 @@ use crate::{
     },
     project::ProjectChecksum,
 };
+
+fn checked_dir(path: &str) -> crate::paths::DirectoryPath {
+    crate::paths::DirectoryPath::parse(path).unwrap()
+}
+
+fn checked_file(path: &str) -> crate::paths::FilePath {
+    crate::paths::FilePath::parse(path).unwrap()
+}
+
+fn digest(hex: &str) -> crate::utils::Sha256HexDigest {
+    crate::utils::Sha256HexDigest::parse(hex.to_owned()).unwrap()
+}
+
+fn checked_editable(path: &str) -> crate::paths::EditablePath {
+    crate::paths::EditablePath::parse(path).unwrap()
+}
 
 fn iri(iri: &str) -> Iri<String> {
     Iri::parse(iri).unwrap().into()
@@ -123,32 +138,29 @@ sources = [{{ index_kpar = "https://example.org/project.kpar", kpar_size = 0, kp
 #[test]
 fn a_local_source_path_follows_the_usage_path_rule() {
     const DIGEST: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
-    let lockfile = |source: &str| {
-        format!(
-            r#"{LOCKFILE_PREFIX}lock_version = "{CURRENT_LOCK_VERSION}"
-
-[[project]]
-name = "dep"
-version = "1.0.0"
-sources = [{{ {source} }}]
-"#
-        )
-    };
-    for source in [
-        r#"editable = "./dep""#.to_owned(),
-        format!(r#"kpar_path = "../a.kpar/", kpar_size = 1, kpar_digest = "{DIGEST}""#),
-        format!(r#"src_path = "../a/../dep", checksum = "{DIGEST}""#),
-        format!(r#"kpar_path = "../aaa/.././a.kpar", kpar_size = 1, kpar_digest = "{DIGEST}""#),
-        format!(r#"kpar_path = "/abs/a.kpar", kpar_size = 1, kpar_digest = "{DIGEST}""#),
+    for (source, bad_path) in [
+        (r#"editable = "./dep""#.to_owned(), "./dep"),
+        (
+            format!(r#"kpar_path = "../a.kpar/", kpar_size = 1, kpar_digest = "{DIGEST}""#),
+            "../a.kpar/",
+        ),
+        (
+            format!(r#"src_path = "../a/../dep", checksum = "{DIGEST}""#),
+            "../a/../dep",
+        ),
+        (
+            format!(r#"kpar_path = "../aaa/.././a.kpar", kpar_size = 1, kpar_digest = "{DIGEST}""#),
+            "../aaa/.././a.kpar",
+        ),
+        (
+            format!(r#"kpar_path = "/abs/a.kpar", kpar_size = 1, kpar_digest = "{DIGEST}""#),
+            "/abs/a.kpar",
+        ),
     ] {
-        assert_matches!(
-            Lock::parse(&lockfile(&source)),
-            Err(ParseError::Validation(ValidationError::InvalidSourcePath {
-                name: _,
-                source: _
-            })),
-            "{source}"
-        );
+        let Err(ParseError::Toml(err)) = Lock::parse(&lockfile_with_source(&source)) else {
+            panic!("expected a TOML parse error for `{source}`");
+        };
+        assert!(err.to_string().contains(bad_path), "{source}: {err}");
     }
     for source in [
         r#"editable = ".""#.to_owned(),
@@ -156,7 +168,7 @@ sources = [{{ {source} }}]
         r#"editable = "../dep""#.to_owned(),
         format!(r#"kpar_path = "../a.kpar", kpar_size = 1, kpar_digest = "{DIGEST}""#),
     ] {
-        Lock::parse(&lockfile(&source)).expect(&source);
+        Lock::parse(&lockfile_with_source(&source)).expect(&source);
     }
 }
 
@@ -360,7 +372,7 @@ fn one_source_to_toml() {
             identifiers: vec![],
             usages: vec![],
             sources: vec![Source::Editable {
-                editable: Utf8UnixPathBuf::from("."),
+                editable: checked_editable("."),
             }],
         }],
         r#"
@@ -386,35 +398,40 @@ fn many_sources_to_toml() {
             usages: vec![],
             sources: vec![
                 Source::Editable {
-                    editable: Utf8UnixPathBuf::from("example/path"),
+                    editable: checked_editable("example/path"),
                 },
                 Source::LocalKpar {
-                    kpar_path: Utf8UnixPathBuf::from("example.kpar"),
+                    kpar_path: checked_file("example.kpar"),
                     kpar_size: NonZeroU64::new(64).unwrap(),
-                    kpar_digest: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
-                        .to_owned(),
+                    kpar_digest: digest(
+                        "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+                    ),
                 },
                 Source::LocalSrc {
-                    src_path: Utf8UnixPathBuf::from("example/path"),
-                    checksum: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
-                        .to_owned(),
+                    src_path: checked_dir("example/path"),
+                    checksum: digest(
+                        "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+                    ),
                 },
                 Source::RemoteKpar {
                     remote_kpar: iri("https://www.example.com/remote.kpar"),
                     kpar_size: NonZeroU64::new(64).unwrap(),
-                    kpar_digest: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
-                        .to_owned(),
+                    kpar_digest: digest(
+                        "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+                    ),
                 },
                 Source::IndexKpar {
                     index_kpar: iri("https://www.example.com/index.kpar"),
                     kpar_size: NonZeroU64::new(128).unwrap(),
-                    kpar_digest: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
-                        .to_owned(),
+                    kpar_digest: digest(
+                        "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+                    ),
                 },
                 Source::RemoteSrc {
                     remote_src: iri("https://www.example.com/remote"),
-                    checksum: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
-                        .to_owned(),
+                    checksum: digest(
+                        "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+                    ),
                 },
                 Source::RemoteGit {
                     remote_git: iri("https://github.com/example/remote.git"),
@@ -791,104 +808,52 @@ fn validate_unsatisfied_usage() {
     assert_eq!(name, "a");
 }
 
+/// The lockfile text with one project whose only source is `source`.
+fn lockfile_with_source(source: &str) -> String {
+    format!(
+        r#"{LOCKFILE_PREFIX}lock_version = "{CURRENT_LOCK_VERSION}"
+
+[[project]]
+name = "a"
+version = "0.0.1"
+sources = [{{ {source} }}]
+"#
+    )
+}
+
 #[test]
-fn validate_checksum_invalid_digest_all_source_types() {
+fn a_lockfile_source_with_an_invalid_digest_fails_to_parse() {
     // 64 chars but contains 'X': right length, wrong character.
     const INVALID: &str = "dA8747a6f27A32f10Ba393113bCE29fX88181037a71f093f90e0ad5829D2b780";
 
-    let cases: Vec<(&str, Source)> = vec![
-        (
-            "LocalSrc",
-            Source::LocalSrc {
-                src_path: Utf8UnixPathBuf::from("../path/to/the/project"),
-                checksum: INVALID.to_owned(),
-            },
+    for source in [
+        format!(r#"src_path = "../path/to/the/project", checksum = "{INVALID}""#),
+        format!(r#"remote_src = "https://example.com/src", checksum = "{INVALID}""#),
+        format!(r#"kpar_path = "project.kpar", kpar_size = 1, kpar_digest = "{INVALID}""#),
+        format!(
+            r#"remote_kpar = "https://example.com/project.kpar", kpar_size = 1, kpar_digest = "{INVALID}""#
         ),
-        (
-            "RemoteSrc",
-            Source::RemoteSrc {
-                remote_src: iri("https://example.com/src"),
-                checksum: INVALID.to_owned(),
-            },
+        format!(
+            r#"index_kpar = "https://example.com/indexed.kpar", kpar_size = 1, kpar_digest = "{INVALID}""#
         ),
-        (
-            "LocalKpar",
-            Source::LocalKpar {
-                kpar_path: Utf8UnixPathBuf::from("project.kpar"),
-                kpar_size: NonZeroU64::new(1).unwrap(),
-                kpar_digest: INVALID.to_owned(),
-            },
-        ),
-        (
-            "RemoteKpar",
-            Source::RemoteKpar {
-                remote_kpar: iri("https://example.com/project.kpar"),
-                kpar_size: NonZeroU64::new(1).unwrap(),
-                kpar_digest: INVALID.to_owned(),
-            },
-        ),
-        (
-            "IndexKpar",
-            Source::IndexKpar {
-                index_kpar: iri("https://example.com/indexed.kpar"),
-                kpar_size: NonZeroU64::new(1).unwrap(),
-                kpar_digest: INVALID.to_owned(),
-            },
-        ),
-    ];
-
-    for (label, source) in cases {
-        let Err(err) = Lock {
-            lock_version: CURRENT_LOCK_VERSION.to_owned(),
-            projects: vec![Project {
-                name: ProjectName::parse("a".to_owned()).unwrap(),
-                publisher: None,
-                version: "0.0.1".parse().unwrap(),
-                exports: vec![],
-                identifiers: vec![],
-                usages: vec![],
-                sources: vec![source],
-            }],
-        }
-        .validate() else {
-            panic!("expected InvalidDigestFormat for {label}")
+    ] {
+        let Err(ParseError::Toml(err)) = Lock::parse(&lockfile_with_source(&source)) else {
+            panic!("expected a TOML parse error for `{source}`");
         };
-        let ValidationError::InvalidDigestFormat { digest, name, kind } = err else {
-            panic!("wrong error variant for {label}: {err:?}")
-        };
-        assert_eq!(digest, INVALID, "{label}");
-        assert_eq!(name, "a", "{label}");
-        assert_matches!(kind, "kpar" | "project canonical", "{label}");
+        assert!(err.to_string().contains(INVALID), "{source}: {err}");
     }
 }
 
 #[test]
-fn validate_kpar_digest_rejects_uppercase() {
-    let invalid_digest = "dA8747a6f27A32f10Ba393113bCe29f788181037a71f093f90e0ad5829d2b780";
-    let err = Lock {
-        lock_version: CURRENT_LOCK_VERSION.to_owned(),
-        projects: vec![Project {
-            name: ProjectName::parse("Indexed".to_owned()).unwrap(),
-            publisher: None,
-            version: "0.0.1".parse().unwrap(),
-            exports: vec![],
-            identifiers: vec!["urn:kpar:indexed".to_owned()],
-            usages: vec![],
-            sources: vec![Source::IndexKpar {
-                index_kpar: iri("https://example.com/indexed.kpar"),
-                kpar_size: NonZeroU64::new(123).unwrap(),
-                kpar_digest: invalid_digest.to_owned(),
-            }],
-        }],
-    }
-    .validate()
-    .unwrap_err();
-    let ValidationError::InvalidDigestFormat { digest, kind, name } = err else {
-        panic!()
+fn an_uppercase_digest_is_refused_on_read() {
+    let uppercase = "DA8747A6F27A32F10BA393113BCE29F788181037A71F093F90E0AD5829D2B780";
+    let source = format!(
+        r#"index_kpar = "https://example.com/indexed.kpar", kpar_size = 123, kpar_digest = "{uppercase}""#
+    );
+    let Err(ParseError::Toml(err)) = Lock::parse(&lockfile_with_source(&source)) else {
+        panic!("expected a TOML parse error");
     };
-    assert_eq!(digest, invalid_digest);
-    assert_eq!(name, "Indexed");
-    assert_eq!(kind, "kpar");
+    assert!(err.to_string().contains(uppercase), "{err}");
 }
 
 #[test]
@@ -1097,115 +1062,6 @@ fn sort_projects_by_version() {
     assert_eq!(projects, vec![project1, project2]);
 }
 
-#[test]
-fn canonicalize_checksums() {
-    const MIXED: &str = "dA8747a6f27A32f10Ba393113bCE29f788181037a71f093f90e0ad5829D2b780";
-    const LOWER: &str = "da8747a6f27a32f10ba393113bce29f788181037a71f093f90e0ad5829d2b780";
-
-    let mut lock = Lock {
-        lock_version: CURRENT_LOCK_VERSION.to_owned(),
-        projects: vec![Project {
-            name: ProjectName::parse("a".to_owned()).unwrap(),
-            publisher: None,
-            version: "0.0.1".parse().unwrap(),
-            exports: vec![],
-            identifiers: vec!["urn:kpar:a".to_owned()],
-            usages: vec![],
-            sources: vec![
-                Source::LocalSrc {
-                    src_path: Utf8UnixPathBuf::from("../path/to/the/project"),
-                    checksum: MIXED.to_owned(),
-                },
-                Source::RemoteSrc {
-                    remote_src: iri("https://example.com/src"),
-                    checksum: MIXED.to_owned(),
-                },
-                Source::LocalKpar {
-                    kpar_path: Utf8UnixPathBuf::from("project.kpar"),
-                    kpar_size: NonZeroU64::new(1).unwrap(),
-                    kpar_digest: MIXED.to_owned(),
-                },
-                Source::RemoteKpar {
-                    remote_kpar: iri("https://example.com/project.kpar"),
-                    kpar_size: NonZeroU64::new(1).unwrap(),
-                    kpar_digest: MIXED.to_owned(),
-                },
-                Source::IndexKpar {
-                    index_kpar: iri("https://example.com/indexed.kpar"),
-                    kpar_size: NonZeroU64::new(1).unwrap(),
-                    kpar_digest: MIXED.to_owned(),
-                },
-                Source::Editable {
-                    editable: Utf8UnixPathBuf::from("editable/path"),
-                },
-                Source::RemoteGit {
-                    remote_git: iri("https://github.com/example/example.git"),
-                },
-            ],
-        }],
-    };
-    lock.canonicalize_checksums();
-    let Lock {
-        projects,
-        lock_version: _,
-    } = lock;
-    let [project] = projects.as_slice() else {
-        panic!()
-    };
-
-    let Source::LocalSrc {
-        checksum,
-        src_path: _,
-    } = &project.sources[0]
-    else {
-        panic!()
-    };
-    assert_eq!(checksum, LOWER);
-
-    let Source::RemoteSrc {
-        checksum,
-        remote_src: _,
-    } = &project.sources[1]
-    else {
-        panic!()
-    };
-    assert_eq!(checksum, LOWER);
-
-    let Source::LocalKpar {
-        kpar_digest,
-        kpar_path: _,
-        kpar_size: _,
-    } = &project.sources[2]
-    else {
-        panic!()
-    };
-    assert_eq!(kpar_digest, LOWER);
-
-    let Source::RemoteKpar {
-        kpar_digest,
-        remote_kpar: _,
-        kpar_size: _,
-    } = &project.sources[3]
-    else {
-        panic!()
-    };
-    assert_eq!(kpar_digest, LOWER);
-
-    let Source::IndexKpar {
-        kpar_digest,
-        index_kpar: _,
-        kpar_size: _,
-    } = &project.sources[4]
-    else {
-        panic!()
-    };
-    assert_eq!(kpar_digest, LOWER);
-
-    // Editable and RemoteGit carry no checksum.
-    assert_matches!(&project.sources[5], Source::Editable { editable: _ });
-    assert_matches!(&project.sources[6], Source::RemoteGit { remote_git: _ });
-}
-
 // --- Lock identifiers ---
 
 #[test]
@@ -1222,7 +1078,7 @@ fn usage_from_resource_usage_is_its_iri() {
 #[test]
 fn usage_from_directory_usage_is_sysand_purl() {
     let interchange = InterchangeProjectUsage::Directory {
-        dir: Utf8UnixPathBuf::from("dep"),
+        dir: checked_dir("dep"),
         publisher: ProjectPublisher::parse("acme-corp".to_owned()).unwrap(),
         name: ProjectName::parse("my-lib".to_owned()).unwrap(),
     };
@@ -1234,7 +1090,7 @@ fn usage_from_directory_usage_is_sysand_purl() {
 fn usage_from_directory_usage_with_short_publisher_is_urn_sysand() {
     // Short publisher → Arbitrary form → urn:sysand: (non-PURL, non-URL)
     let interchange = InterchangeProjectUsage::Directory {
-        dir: Utf8UnixPathBuf::from("dep"),
+        dir: checked_dir("dep"),
         publisher: ProjectPublisher::parse("ab".to_owned()).unwrap(),
         name: ProjectName::parse("my-lib".to_owned()).unwrap(),
     };
@@ -1340,7 +1196,7 @@ version = "1.0.0"
 #[test]
 fn source_to_checksum_editable_is_none() {
     let source = Source::Editable {
-        editable: Utf8UnixPathBuf::from("."),
+        editable: checked_editable("."),
     };
     assert!(source.to_checksum().is_none());
 }
@@ -1357,12 +1213,12 @@ fn source_to_checksum_remote_git_is_none() {
 fn source_to_checksum_local_src_is_project_variant() {
     let checksum = "a".repeat(64);
     let source = Source::LocalSrc {
-        src_path: Utf8UnixPathBuf::from("path/to/src"),
-        checksum: checksum.clone(),
+        src_path: checked_dir("path/to/src"),
+        checksum: digest(&checksum),
     };
     assert_eq!(
         source.to_checksum(),
-        Some(ProjectChecksum::Project(checksum))
+        Some(ProjectChecksum::Project(digest(&checksum)))
     );
 }
 
@@ -1371,45 +1227,54 @@ fn source_to_checksum_remote_src_is_project_variant() {
     let checksum = "b".repeat(64);
     let source = Source::RemoteSrc {
         remote_src: iri("https://example.com/src"),
-        checksum: checksum.clone(),
+        checksum: digest(&checksum),
     };
     assert_eq!(
         source.to_checksum(),
-        Some(ProjectChecksum::Project(checksum))
+        Some(ProjectChecksum::Project(digest(&checksum)))
     );
 }
 
 #[test]
 fn source_to_checksum_local_kpar_is_kpar_variant() {
-    let digest = "c".repeat(64);
+    let hex = "c".repeat(64);
     let source = Source::LocalKpar {
-        kpar_path: Utf8UnixPathBuf::from("project.kpar"),
+        kpar_path: checked_file("project.kpar"),
         kpar_size: NonZeroU64::new(1).unwrap(),
-        kpar_digest: digest.clone(),
+        kpar_digest: digest(&hex),
     };
-    assert_eq!(source.to_checksum(), Some(ProjectChecksum::Kpar(digest)));
+    assert_eq!(
+        source.to_checksum(),
+        Some(ProjectChecksum::Kpar(digest(&hex)))
+    );
 }
 
 #[test]
 fn source_to_checksum_remote_kpar_is_kpar_variant() {
-    let digest = "d".repeat(64);
+    let hex = "d".repeat(64);
     let source = Source::RemoteKpar {
         remote_kpar: iri("https://example.com/project.kpar"),
         kpar_size: NonZeroU64::new(1).unwrap(),
-        kpar_digest: digest.clone(),
+        kpar_digest: digest(&hex),
     };
-    assert_eq!(source.to_checksum(), Some(ProjectChecksum::Kpar(digest)));
+    assert_eq!(
+        source.to_checksum(),
+        Some(ProjectChecksum::Kpar(digest(&hex)))
+    );
 }
 
 #[test]
 fn source_to_checksum_index_kpar_is_kpar_variant() {
-    let digest = "e".repeat(64);
+    let hex = "e".repeat(64);
     let source = Source::IndexKpar {
         index_kpar: iri("https://example.com/indexed.kpar"),
         kpar_size: NonZeroU64::new(1).unwrap(),
-        kpar_digest: digest.clone(),
+        kpar_digest: digest(&hex),
     };
-    assert_eq!(source.to_checksum(), Some(ProjectChecksum::Kpar(digest)));
+    assert_eq!(
+        source.to_checksum(),
+        Some(ProjectChecksum::Kpar(digest(&hex)))
+    );
 }
 
 // ---- `Lock::is_root` and `Lock::remove_usage` ----
@@ -1449,7 +1314,7 @@ fn workspace_root_project(
             .map(|u| Usage::from_str_unchecked(u))
             .collect(),
         sources: vec![Source::Editable {
-            editable: Utf8UnixPathBuf::from(subpath),
+            editable: checked_editable(subpath),
         }],
     }
 }
@@ -1483,21 +1348,21 @@ fn project_names(lock: &Lock) -> Vec<String> {
 }
 
 /// The roots of a lockfile made outside a workspace.
-fn single_root() -> Vec<Utf8UnixPathBuf> {
-    vec![Utf8UnixPathBuf::from(".")]
+fn single_root() -> Vec<crate::paths::EditablePath> {
+    vec![crate::paths::EditablePath::current()]
 }
 
 fn editable(path: &str) -> Source {
     Source::Editable {
-        editable: Utf8UnixPathBuf::from(path),
+        editable: checked_editable(path),
     }
 }
 
 #[test]
 fn is_root_true_for_a_listed_editable() {
     let roots = [
-        Utf8UnixPathBuf::from("."),
-        Utf8UnixPathBuf::from("packages/foo"),
+        crate::paths::EditablePath::current(),
+        checked_editable("packages/foo"),
     ];
     assert!(Lock::is_root(
         &project_with_sources(vec![editable(".")]),
@@ -1637,7 +1502,7 @@ fn remove_usage_keeps_dependency_needed_by_sibling_root() {
     };
 
     let RemoveUsageOutcome::Removed { pruned: removed } = lock.remove_usage(
-        &[Utf8UnixPathBuf::from("app"), Utf8UnixPathBuf::from("lib")],
+        &[checked_editable("app"), checked_editable("lib")],
         Some("me"),
         "app",
         "urn:shared",
@@ -1743,7 +1608,7 @@ fn lockfile_write_then_read_roundtrips() {
             identifiers: vec![],
             usages: vec![],
             sources: vec![Source::Editable {
-                editable: ".".into(),
+                editable: checked_editable("."),
             }],
         }],
     };

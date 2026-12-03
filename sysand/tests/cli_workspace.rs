@@ -76,7 +76,7 @@ fn write_config_for(
         projects: vec![ConfigProject {
             identifiers: vec![fluent_uri::Iri::parse(identifier.to_owned()).unwrap()],
             sources: vec![OverrideSource::LocalSrc {
-                src_path: src_path.into(),
+                src_path: sysand_core::paths::DirectoryPath::parse(src_path)?,
             }],
         }],
     })?;

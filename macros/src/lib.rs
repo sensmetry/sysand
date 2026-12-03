@@ -326,7 +326,7 @@ pub fn project_read_derive(input: TokenStream) -> TokenStream {
             fn checksum_canonical_hex(
                 &self,
             ) -> ::std::result::Result<
-                ::std::option::Option<::std::string::String>,
+                ::std::option::Option<::sysand_core::utils::Sha256HexDigest>,
                 ::sysand_core::project::CanonicalizationError<Self::Error>,
             > {
                 match self {

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 // SPDX-FileCopyrightText: © 2025 Sysand contributors <opensource@sensmetry.com>
 
-use typed_path::Utf8UnixPathBuf;
+use crate::paths::EditablePath;
 
 use crate::project::VersionAndUsage;
 use crate::{
@@ -20,13 +20,12 @@ use crate::{
 pub struct EditableProject<P: ProjectRead> {
     inner: P,
     /// Resolved relative to workspace root
-    nominal_path: Utf8UnixPathBuf,
+    nominal_path: EditablePath,
     include_original_sources: bool,
 }
 
 impl<P: ProjectRead> EditableProject<P> {
-    pub fn new(nominal_path: Utf8UnixPathBuf, project: P) -> Self {
-        debug_assert!(nominal_path.is_relative());
+    pub fn new(nominal_path: EditablePath, project: P) -> Self {
         Self {
             inner: project,
             nominal_path,
@@ -72,7 +71,7 @@ impl<P: ProjectRead> ProjectRead for EditableProject<P> {
         inner_sources.insert(
             0,
             Source::Editable {
-                editable: self.nominal_path.as_str().into(),
+                editable: self.nominal_path.clone(),
             },
         );
 

@@ -104,7 +104,7 @@ impl<Policy: HTTPAuthentication> IndexEntryProject<Policy> {
                 client,
                 auth_policy,
                 advertised.kpar_size,
-                advertised.kpar_digest.as_hex().to_owned(),
+                advertised.kpar_digest.clone(),
             ),
             advertised,
             project_json_url,
@@ -191,7 +191,7 @@ impl<Policy: HTTPAuthentication> ProjectReadAsync for IndexEntryProject<Policy> 
             // unescaped and an IRI does not allow, such as `|`.
             index_kpar: Iri::parse(self.archive.url().to_string()).unwrap(),
             kpar_size: self.advertised.kpar_size,
-            kpar_digest: self.advertised.kpar_digest.as_hex().to_owned(),
+            kpar_digest: self.advertised.kpar_digest.clone(),
         }])
     }
 
@@ -222,9 +222,7 @@ impl<Policy: HTTPAuthentication> ProjectReadAsync for IndexEntryProject<Policy> 
     // as it will be verified on sync, and the actual verification of e.g. projects being downloaded
     // against a lockfile, or verifying that the correct ones are installed in env
     async fn checksum_canonical_variant_async(&self) -> Result<ProjectChecksum, Self::Error> {
-        Ok(ProjectChecksum::Kpar(
-            self.advertised.kpar_digest.as_hex().to_owned(),
-        ))
+        Ok(ProjectChecksum::Kpar(self.advertised.kpar_digest.clone()))
     }
 
     fn project_root(&self) -> Option<&camino::Utf8Path> {

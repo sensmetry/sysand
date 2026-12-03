@@ -20,10 +20,10 @@ use std::{
 use sysand_core::{
     lock::{Lock, Lockfile, Project, Source, Usage},
     model::{ProjectName, ProjectPublisher},
+    paths::{DirectoryPath, EditablePath},
     project::{ProjectRead as _, local_src::LocalSrcProject, utils::wrapfs},
     utils::sha256_lowercase_hex,
 };
-use typed_path::Utf8UnixPathBuf;
 
 pub use sysand_core::test_fs::{exists, is_dir, is_file};
 
@@ -540,7 +540,7 @@ pub fn locked_app() -> Result<(Utf8TempDir, Utf8PathBuf), Box<dyn Error>> {
                 identifiers: vec![],
                 usages: vec![Usage::from_str_unchecked(DEP_IRI)],
                 sources: vec![Source::Editable {
-                    editable: Utf8UnixPathBuf::from("."),
+                    editable: EditablePath::current(),
                 }],
             },
             Project {
@@ -551,7 +551,7 @@ pub fn locked_app() -> Result<(Utf8TempDir, Utf8PathBuf), Box<dyn Error>> {
                 identifiers: vec![DEP_IRI.to_owned()],
                 usages: vec![],
                 sources: vec![Source::LocalSrc {
-                    src_path: Utf8UnixPathBuf::from("deps/dep"),
+                    src_path: DirectoryPath::parse("deps/dep").unwrap(),
                     checksum,
                 }],
             },

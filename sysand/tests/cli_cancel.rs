@@ -24,10 +24,17 @@ use sysand_core::{
     lock::{Lock, Lockfile, Project, Source, Usage},
     model::{ProjectName, ProjectPublisher},
 };
-use typed_path::Utf8UnixPathBuf;
 
 mod common;
 pub use common::*;
+
+fn checked_editable(path: &str) -> sysand_core::paths::EditablePath {
+    sysand_core::paths::EditablePath::parse(path).unwrap()
+}
+
+fn digest(hex: &str) -> sysand_core::utils::Sha256HexDigest {
+    sysand_core::utils::Sha256HexDigest::parse(hex.to_owned()).unwrap()
+}
 
 /// A server that accepts connections and never answers them.
 fn tarpit() -> Result<(String, thread::JoinHandle<()>), Box<dyn Error>> {
@@ -69,7 +76,7 @@ fn app_locked_against(url: &str) -> Result<(Utf8TempDir, Utf8PathBuf), Box<dyn E
                 identifiers: vec![],
                 usages: vec![Usage::from_str_unchecked("pkg:sysand/mock/dep")],
                 sources: vec![Source::Editable {
-                    editable: Utf8UnixPathBuf::from("."),
+                    editable: checked_editable("."),
                 }],
             },
             Project {
@@ -83,7 +90,7 @@ fn app_locked_against(url: &str) -> Result<(Utf8TempDir, Utf8PathBuf), Box<dyn E
                     index_kpar: fluent_uri::Iri::parse(format!("{url}mock/dep/1.0.0/project.kpar"))
                         .expect("a mock index URL"),
                     kpar_size: std::num::NonZeroU64::new(42).unwrap(),
-                    kpar_digest: "a".repeat(64),
+                    kpar_digest: digest(&"a".repeat(64)),
                 }],
             },
         ],

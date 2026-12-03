@@ -6,6 +6,7 @@ use std::str::FromStr as _;
 
 use super::*;
 use crate::context::ProjectContext;
+use crate::utils::Sha256HexDigest;
 
 fn env_with(projects: &[(&str, &str)]) -> LocalDirectoryEnvironment {
     use std::fmt::Write as _;
@@ -63,7 +64,7 @@ fn uris_lists_a_project_once_however_many_versions_are_installed() {
 fn env_with_installed_project(
     root: &Utf8Path,
     recorded_checksum: Option<&str>,
-) -> (LocalDirectoryEnvironment, String) {
+) -> (LocalDirectoryEnvironment, Sha256HexDigest) {
     let env_dir = root.join(".sysand");
     let project_dir = env_dir.join("lib/example_1.0.0");
     fs::create_dir_all(&project_dir).unwrap();
@@ -103,7 +104,7 @@ identifiers = ["urn:kpar:example"]
     (env, computed)
 }
 
-fn src_checksum_of(env: &LocalDirectoryEnvironment) -> String {
+fn src_checksum_of(env: &LocalDirectoryEnvironment) -> Sha256HexDigest {
     let project = env
         .get_project("urn:kpar:example", &"1.0.0".parse().unwrap())
         .unwrap();
@@ -124,10 +125,12 @@ fn src_checksum_of(env: &LocalDirectoryEnvironment) -> String {
 #[test]
 fn installed_project_sources_reuse_the_recorded_src_checksum() {
     let dir = camino_tempfile::tempdir().unwrap();
+    let recorded = "a".repeat(64);
     let (env, computed) =
-        env_with_installed_project(dir.path(), Some(r#"src_cksum = "recorded-not-computed""#));
+        env_with_installed_project(dir.path(), Some(&format!(r#"src_cksum = "{recorded}""#)));
 
-    assert_eq!(src_checksum_of(&env), "recorded-not-computed");
+    assert_ne!(computed.as_str(), recorded);
+    assert_eq!(src_checksum_of(&env).as_str(), recorded);
 
     // The same fixture without a recorded checksum falls back to hashing, and
     // that is the value a correctly recorded `src_cksum` stands in for.
@@ -143,8 +146,11 @@ fn installed_project_sources_reuse_the_recorded_src_checksum() {
 #[test]
 fn installed_project_sources_ignore_a_recorded_kpar_checksum() {
     let dir = camino_tempfile::tempdir().unwrap();
-    let (env, computed) =
-        env_with_installed_project(dir.path(), Some(r#"kpar_cksum = "digest-of-the-archive""#));
+    let archive_digest = "b".repeat(64);
+    let (env, computed) = env_with_installed_project(
+        dir.path(),
+        Some(&format!(r#"kpar_cksum = "{archive_digest}""#)),
+    );
 
     assert_eq!(src_checksum_of(&env), computed);
 }
@@ -216,7 +222,7 @@ identifiers = ["urn:kpar:example"]
         let [existing] = env.projects() else {
             panic!("expected one project, got {:?}", env.projects());
         };
-        assert!(existing.editable);
+        assert!(existing.path.is_editable());
         assert_eq!(existing.path.as_str(), "../example");
     }
 }

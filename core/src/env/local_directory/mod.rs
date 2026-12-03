@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 // SPDX-FileCopyrightText: © 2025 Sysand contributors <opensource@sensmetry.com>
 
-use crate::paths::{RelativizePathError, join_lexical};
+use crate::paths::{
+    DirectoryPath, EditablePath, LockfilePathError, SubDirectoryPath, UnixPathError, join_lexical,
+};
 use std::{
     debug_assert_matches, fs,
     io::{ErrorKind, Write as _},
@@ -20,7 +22,7 @@ use crate::{
         local_directory::{
             metadata::{
                 AddProjectError, EnvMetadata, EnvMetadataError, EnvProject, EnvProjectChecksum,
-                load_env_metadata, parse_env_metadata,
+                EnvProjectPath, load_env_metadata, parse_env_metadata,
             },
             utils::clean_dir,
         },
@@ -129,7 +131,7 @@ impl LocalDirectoryEnvironment {
     /// An editable project at one of `workspace_members` (see
     /// [`crate::context::ProjectContext::workspace_members`]) is marked as a
     /// workspace project.
-    pub fn merge_lock(&mut self, lock: &Lock, workspace_members: &[Utf8UnixPathBuf]) {
+    pub fn merge_lock(&mut self, lock: &Lock, workspace_members: &[DirectoryPath]) {
         self.metadata.projects.retain(Self::holds_copy);
         for project in &lock.projects {
             // Projects that are installed in the environment are ignored, so only
@@ -145,15 +147,16 @@ impl LocalDirectoryEnvironment {
                     publisher: project.publisher.clone(),
                     name: project.name.clone(),
                     version: project.version.clone(),
-                    path: editable.as_str().into(),
+                    path: EnvProjectPath::Editable(editable.clone()),
                     identifiers: project
                         .identifiers
                         .iter()
                         .map(ToString::to_string)
                         .collect(),
                     usages,
-                    editable: true,
-                    workspace: workspace_members.contains(editable),
+                    workspace: workspace_members
+                        .iter()
+                        .any(|member| member.as_str() == editable.as_str()),
                     checksum: None,
                 });
             }
@@ -221,7 +224,7 @@ impl LocalDirectoryEnvironment {
                 .metadata
                 .projects
                 .iter()
-                .any(|project| project.path == relative)
+                .any(|project| project.path.as_str() == relative.as_str())
             {
                 unrecorded.push(relative);
             }
@@ -266,73 +269,104 @@ impl LocalDirectoryEnvironment {
         &self,
         project: &EnvProject,
     ) -> Result<LocalSrcProject, LocalReadError> {
-        let relative = project.path.as_str();
-        if project.editable {
-            // Assume that the relative path was constructed by us
-            // by diffing canonical paths of the project and env parent (i.e. workspace root)
-            // Otherwise canonicalization would be needed here to remove possible
-            // (internal) `../` of editable projects, which can reside anywhere.
-            // In principle thus it should be enough to strip however many `../` are
-            // at the start of `relative` from `parent`, and then join (stripped) relative
-            // to (stripped) parent.
-            let absolute =
-                join_lexical(self.parent_dir(), Utf8Path::new(relative)).ok_or_else(|| {
-                    LocalReadError::PathAboveRoot {
-                        file: self.root_dir.join(METADATA_PATH),
-                        path: relative.into(),
-                    }
-                })?;
-            // Editable projects must not have checksums
-            debug_assert_matches!(project.checksum, None);
-            Ok(LocalSrcProject::new_access(absolute, Some(relative.into())))
-        } else {
-            let absolute = self.root_dir.join(relative);
-            let relative = format!("{}/{relative}", self.root_dir.file_name().unwrap()).into();
-            Ok(match project.src_checksum() {
-                Some(checksum) => LocalSrcProject::new_access_with_checksum(
-                    absolute,
-                    Some(relative),
-                    checksum.to_owned(),
-                ),
-                None => LocalSrcProject::new_access(absolute, Some(relative)),
-            })
+        match &project.path {
+            EnvProjectPath::Editable(_) | EnvProjectPath::EditableAbsolute(_) => {
+                // Assume that the relative path was constructed by us
+                // by diffing canonical paths of the project and env parent (i.e. workspace root)
+                // Otherwise canonicalization would be needed here to remove possible
+                // (internal) `../` of editable projects, which can reside anywhere.
+                // In principle thus it should be enough to strip however many `../` are
+                // at the start of `relative` from `parent`, and then join (stripped) relative
+                // to (stripped) parent.
+                let path = project.path.as_str();
+                let absolute =
+                    join_lexical(self.parent_dir(), Utf8Path::new(path)).ok_or_else(|| {
+                        LocalReadError::PathAboveRoot {
+                            file: self.root_dir.join(METADATA_PATH),
+                            path: path.into(),
+                        }
+                    })?;
+                // Editable projects must not have checksums
+                debug_assert_matches!(project.checksum, None);
+                // An absolute path is no lockfile path, so such a project is
+                // locked by its path relative to the sources root.
+                let nominal = match &project.path {
+                    EnvProjectPath::Editable(relative) => Some(relative.clone()),
+                    EnvProjectPath::EditableAbsolute(_) | EnvProjectPath::Installed(_) => None,
+                };
+                Ok(LocalSrcProject::new_access(absolute, nominal))
+            }
+            EnvProjectPath::Installed(relative) => {
+                let absolute = self.root_dir.join(relative.as_str());
+                let env_dir = self.root_dir.file_name().unwrap();
+                let nominal =
+                    EditablePath::parse(format!("{env_dir}/{relative}")).map_err(|source| {
+                        LocalReadError::UnusablePath {
+                            file: self.root_dir.join(METADATA_PATH),
+                            source,
+                        }
+                    })?;
+                Ok(match project.src_checksum() {
+                    Some(checksum) => LocalSrcProject::new_access_with_checksum(
+                        absolute,
+                        Some(nominal),
+                        checksum.to_owned(),
+                    ),
+                    None => LocalSrcProject::new_access(absolute, Some(nominal)),
+                })
+            }
         }
     }
 
     /// The refusal to remove `project`, if it is not a copy the env holds.
     fn not_installed(identifier: &str, project: &EnvProject) -> Option<LocalWriteError> {
-        (project.editable || project.workspace).then(|| LocalWriteError::RemoveNotInstalled {
-            identifier: identifier.into(),
-            version: project.version.to_string().into(),
-            kind: if project.workspace {
-                "a workspace"
-            } else {
-                "an editable"
-            },
+        (project.path.is_editable() || project.workspace).then(|| {
+            LocalWriteError::RemoveNotInstalled {
+                identifier: identifier.into(),
+                version: project.version.to_string().into(),
+                kind: if project.workspace {
+                    "a workspace"
+                } else {
+                    "an editable"
+                },
+            }
         })
+    }
+
+    /// The directory name of the copy `p` installs under `lib/`, if any.
+    fn copy_name(p: &EnvProject) -> Option<&str> {
+        match &p.path {
+            EnvProjectPath::Installed(path) if path.starts_with(PROJECT_PATH_PREFIX) => {
+                path.file_name()
+            }
+            EnvProjectPath::Installed(_)
+            | EnvProjectPath::Editable(_)
+            | EnvProjectPath::EditableAbsolute(_) => None,
+        }
     }
 
     /// Whether `p` is installed in the environment, i.e. lives under `lib/`.
     fn holds_copy(p: &EnvProject) -> bool {
-        p.path.starts_with(PROJECT_PATH_PREFIX)
+        Self::copy_name(p).is_some()
     }
 
     /// Determine a path for a new project/version. Path will be relative to and under
     /// `self.root_path()`
-    fn compute_project_path(&self, iri: Iri<&str>, version: impl AsRef<str>) -> Utf8UnixPathBuf {
+    fn compute_project_path(&self, iri: Iri<&str>, version: impl AsRef<str>) -> SubDirectoryPath {
         let mut path_iter = IriVersionFilename::new(iri, version);
         let mut candidate = path_iter.next_candidate();
         while self
             .metadata
             .projects
             .iter()
-            .any(|p| Self::holds_copy(p) && p.path.file_name().unwrap() == candidate)
+            .any(|p| Self::copy_name(p) == Some(candidate))
         {
             candidate = path_iter.next_candidate();
         }
         let mut path = String::from(path_iter);
         path.insert_str(0, PROJECT_PATH_PREFIX);
-        path.into()
+        // The candidate is a single normal component.
+        SubDirectoryPath::built(path.into())
     }
 
     fn warn_if_old_sysand_env_present(root_dir: &Utf8Path) {
@@ -370,6 +404,13 @@ pub enum LocalReadError {
     ProjectNotFound(Box<str>),
     #[error("project path `{path}` in `{file}` climbs above the filesystem root")]
     PathAboveRoot { file: Utf8PathBuf, path: Box<str> },
+    #[error(
+        "a project path in `{file}` cannot be written relative to the workspace root: {source}"
+    )]
+    UnusablePath {
+        file: Utf8PathBuf,
+        source: UnixPathError,
+    },
     #[error(transparent)]
     Io(#[from] Box<FsIoError>),
 }
@@ -459,7 +500,7 @@ pub enum LocalWriteError {
         "cannot construct a relative path from the workspace/project
         directory to one of its dependencies' directory"
     )]
-    ImpossibleRelativePath(#[from] RelativizePathError),
+    ImpossibleRelativePath(#[from] LockfilePathError),
     #[error(
         "cannot install `{identifier}` {version}: the environment already has this version\n\
         as {kind} project, which cannot be overwritten"
@@ -507,7 +548,8 @@ impl From<LocalReadError> for LocalWriteError {
         match value {
             LocalReadError::Io(error) => Self::Io(error),
             LocalReadError::ProjectNotFound(_)
-            | LocalReadError::PathAboveRoot { file: _, path: _ } => Self::LocalRead(value),
+            | LocalReadError::PathAboveRoot { file: _, path: _ }
+            | LocalReadError::UnusablePath { file: _, source: _ } => Self::LocalRead(value),
         }
     }
 }
@@ -557,7 +599,7 @@ impl WriteEnvironment for LocalDirectoryEnvironment {
 
         if let Some(existing) = self.metadata.find_project_version_mut(identifier, version) {
             // Editable and workspace projects are not managed by the env
-            if existing.editable || existing.workspace {
+            if existing.path.is_editable() || existing.workspace {
                 return Err(PutProjectError::Write(
                     LocalWriteError::OverwriteNotInstalled {
                         identifier: identifier.into(),
@@ -613,14 +655,13 @@ impl WriteEnvironment for LocalDirectoryEnvironment {
                 .map_err(LocalWriteError::from)?;
 
             tentative_project.set_path(absolute_project_path);
-            tentative_project.set_nominal_path(Some(path));
+            tentative_project.set_nominal_path(Some(path.clone().into()));
 
             self.metadata
-                .add_local_project(
+                .add_installed_project(
                     vec![identifier.to_owned()],
                     &tentative_project,
-                    false,
-                    false,
+                    path,
                     checksum,
                 )
                 .map_err(LocalWriteError::from)?;

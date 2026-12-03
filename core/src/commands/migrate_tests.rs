@@ -19,6 +19,10 @@ use crate::{
     },
 };
 
+fn checked_dir(path: &str) -> crate::paths::DirectoryPath {
+    crate::paths::DirectoryPath::parse(path).unwrap()
+}
+
 /// The lookup for tests that have no `file:` usages: reaching it is a
 /// test's own bug.
 fn no_targets(target: Target<'_>) -> Result<Usage, String> {
@@ -571,7 +575,7 @@ fn a_local_path_is_written_as_declared() {
         name: "dep".to_owned(),
     });
     assert_eq!(
-        usage.local_path().map(|path| path.as_str()),
+        usage.local_path().map(typed_path::Utf8Path::as_str),
         Some("../libs/dep")
     );
 }
@@ -961,7 +965,7 @@ fn resolves_to(dir: &str, publisher: &str, name: &str) -> TomlUsage {
     TomlUsage::SourcePath {
         publisher: IndexPublisher::parse(publisher.to_owned()).expect("a publisher"),
         name: IndexName::parse(name.to_owned()).expect("a name"),
-        dir: typed_path::Utf8UnixPathBuf::from(dir),
+        dir: checked_dir(dir),
     }
 }
 

@@ -9,6 +9,7 @@ use std::{sync::Arc, time::Duration};
 use camino::{Utf8Path, Utf8PathBuf};
 use thiserror::Error;
 
+use crate::paths::EditablePath;
 use crate::{
     cancel::CancellationToken,
     context::ProjectContext,
@@ -228,7 +229,7 @@ fn discover_files(
     let current_project = acting_root.map(|root| match &member {
         Some((project, _)) => LocalSrcProject::new_member(root, None, project.clone()),
         // FIXME: assuming nominal path "." is incorrect
-        None => LocalSrcProject::new_access(root, Some(".".into())),
+        None => LocalSrcProject::new_access(root, Some(EditablePath::current())),
     });
 
     if needs_a_project && workspace.is_none() && current_project.is_none() {

@@ -13,12 +13,12 @@
 //! here is given directly. [`WorkspaceConfig::group_properties`] serves the
 //! groups to `[project]` once markers are resolved.
 
-use crate::paths::{NormalizeError, normalize_relative};
+use crate::paths::{DirectoryPath, NormalizeError, normalize_relative};
 use std::collections::BTreeMap;
 
 use semver::Version;
 use spdx::Expression;
-use typed_path::{Utf8UnixPath, Utf8UnixPathBuf};
+use typed_path::Utf8UnixPath;
 
 use crate::manifest::ModelToml;
 use crate::manifest::common::{
@@ -85,7 +85,7 @@ pub struct GroupProperties {
 #[derive(Clone, Debug, Eq)]
 pub struct MemberPath {
     pub raw: String,
-    pub path: Utf8UnixPathBuf,
+    pub path: DirectoryPath,
     /// Where the entry was written, for diagnostics about the directory
     /// raised after this table was read.
     ///
@@ -316,7 +316,7 @@ impl ResolveAsMember for ProjectManifest {
         let mut config = config.clone();
         config.members.push(MemberPath {
             raw: "apps/member".to_owned(),
-            path: Utf8UnixPathBuf::from("apps/member"),
+            path: DirectoryPath::parse("apps/member").unwrap(),
             at: None,
         });
         config.resolve_member(config.members.len() - 1, self)
@@ -395,7 +395,7 @@ fn member_paths(
     for (index, entry) in raw.iter().enumerate() {
         let at = || reader.at_element(key, index);
         let path = match normalize_relative(entry) {
-            Ok(path) if path.as_str() == *entry => path,
+            Ok(path) if path.as_str() == *entry => DirectoryPath::built(path),
             Ok(_) => {
                 report.push(
                     Diagnostic::error(format!(
@@ -421,9 +421,9 @@ fn member_paths(
                 continue;
             }
             if let Some((outer, inner)) = paths.iter().find_map(|other| {
-                if path.starts_with(&other.path) {
+                if path.starts_with(other.path.as_path()) {
                     Some((&other.path, &path))
-                } else if other.path.starts_with(&path) {
+                } else if other.path.starts_with(path.as_path()) {
                     Some((&path, &other.path))
                 } else {
                     None

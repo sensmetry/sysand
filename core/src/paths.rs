@@ -3,6 +3,8 @@
 
 //! Validation, normalization and relativization of file paths.
 
+use std::{marker::PhantomData, ops::Deref};
+
 use camino::{Utf8Component, Utf8Path, Utf8PathBuf};
 use thiserror::Error;
 use typed_path::{Utf8UnixComponent, Utf8UnixPath, Utf8UnixPathBuf, Utf8WindowsPath};
@@ -82,6 +84,8 @@ pub enum PathKind {
     File,
     /// [`Self::File`] that may have a trailing slash
     Directory,
+    /// [`Self::Directory`], or `.` for the directory it is relative to
+    Editable,
     /// Absolute (Unix or Windows), no `.` or `..` components, no trailing
     /// slash
     AbsoluteFile,
@@ -94,20 +98,24 @@ impl PathKind {
     fn is_file(self) -> bool {
         match self {
             Self::SubFile | Self::File | Self::AbsoluteFile => true,
-            Self::SubDirectory | Self::Directory | Self::AbsoluteDirectory => false,
+            Self::SubDirectory | Self::Directory | Self::Editable | Self::AbsoluteDirectory => {
+                false
+            }
         }
     }
 
     fn is_absolute(self) -> bool {
         match self {
             Self::AbsoluteFile | Self::AbsoluteDirectory => true,
-            Self::SubFile | Self::SubDirectory | Self::File | Self::Directory => false,
+            Self::SubFile | Self::SubDirectory | Self::File | Self::Directory | Self::Editable => {
+                false
+            }
         }
     }
 
     fn allows_leading_parent(self) -> bool {
         match self {
-            Self::File | Self::Directory => true,
+            Self::File | Self::Directory | Self::Editable => true,
             Self::SubFile | Self::SubDirectory | Self::AbsoluteFile | Self::AbsoluteDirectory => {
                 false
             }
@@ -135,7 +143,7 @@ pub fn parse_unix_path(path: &str, kind: PathKind) -> Result<&Utf8UnixPath, Unix
             path: path.to_owned(),
         });
     }
-    if kind == PathKind::SubDirectory && path == "." {
+    if (kind == PathKind::SubDirectory || kind == PathKind::Editable) && path == "." {
         return Ok(Utf8UnixPath::new(path));
     }
 
@@ -198,6 +206,258 @@ pub fn parse_unix_path(path: &str, kind: PathKind) -> Result<&Utf8UnixPath, Unix
     }
 
     Ok(Utf8UnixPath::new(path))
+}
+
+/// The rules a [`CheckedUnixPath`] is held to.
+pub trait PathRules {
+    const KIND: PathKind;
+}
+
+/// [`PathKind::Directory`]
+#[derive(Debug, Clone, Copy)]
+pub enum Directory {}
+
+/// [`PathKind::File`]
+#[derive(Debug, Clone, Copy)]
+pub enum File {}
+
+/// [`PathKind::Editable`]
+#[derive(Debug, Clone, Copy)]
+pub enum Editable {}
+
+/// [`PathKind::SubDirectory`]
+#[derive(Debug, Clone, Copy)]
+pub enum SubDirectory {}
+
+/// [`PathKind::AbsoluteDirectory`]
+#[derive(Debug, Clone, Copy)]
+pub enum AbsoluteDirectory {}
+
+impl PathRules for Directory {
+    const KIND: PathKind = PathKind::Directory;
+}
+
+impl PathRules for File {
+    const KIND: PathKind = PathKind::File;
+}
+
+impl PathRules for Editable {
+    const KIND: PathKind = PathKind::Editable;
+}
+
+impl PathRules for SubDirectory {
+    const KIND: PathKind = PathKind::SubDirectory;
+}
+
+impl PathRules for AbsoluteDirectory {
+    const KIND: PathKind = PathKind::AbsoluteDirectory;
+}
+
+/// A `/`-separated path that [`parse_unix_path`] accepts under `K`'s rules.
+pub struct CheckedUnixPath<K> {
+    path: Utf8UnixPathBuf,
+    rules: PhantomData<K>,
+}
+
+/// A path to a directory, relative to the directory it is written in.
+pub type DirectoryPath = CheckedUnixPath<Directory>;
+/// A path to a file, relative to the directory it is written in.
+pub type FilePath = CheckedUnixPath<File>;
+/// A [`DirectoryPath`], or `.` for the directory it is written in.
+pub type EditablePath = CheckedUnixPath<Editable>;
+/// A path to a directory inside the directory it is written in, or `.`
+/// for that directory.
+pub type SubDirectoryPath = CheckedUnixPath<SubDirectory>;
+/// An absolute path to a directory.
+pub type AbsoluteDirectoryPath = CheckedUnixPath<AbsoluteDirectory>;
+
+impl<K: PathRules> CheckedUnixPath<K> {
+    pub fn parse(path: impl Into<String>) -> Result<Self, UnixPathError> {
+        let path = path.into();
+        parse_unix_path(&path, K::KIND)?;
+        Ok(Self::unchecked(path.into()))
+    }
+
+    /// `path`, which the caller has built to satisfy `K`'s rules.
+    pub(crate) fn built(path: Utf8UnixPathBuf) -> Self {
+        debug_assert!(
+            parse_unix_path(path.as_str(), K::KIND).is_ok(),
+            "`{path}` breaks the rules of {:?}",
+            K::KIND
+        );
+        Self::unchecked(path)
+    }
+}
+
+impl<K> CheckedUnixPath<K> {
+    /// `path` must satisfy `K`'s rules.
+    fn unchecked(path: Utf8UnixPathBuf) -> Self {
+        Self {
+            path,
+            rules: PhantomData,
+        }
+    }
+
+    pub fn as_str(&self) -> &str {
+        self.path.as_str()
+    }
+
+    pub fn as_path(&self) -> &Utf8UnixPath {
+        &self.path
+    }
+
+    pub fn into_path_buf(self) -> Utf8UnixPathBuf {
+        self.path
+    }
+
+    pub fn into_string(self) -> String {
+        self.path.into_string()
+    }
+}
+
+impl EditablePath {
+    /// `.`, the directory the path is written in.
+    pub fn current() -> Self {
+        Self::unchecked(Utf8UnixPathBuf::from("."))
+    }
+
+    /// Whether this is `.`.
+    pub fn is_current(&self) -> bool {
+        self.as_str() == "."
+    }
+
+    /// The path as a [`DirectoryPath`], which every editable path but `.`
+    /// is.
+    pub fn into_directory(self) -> Result<DirectoryPath, UnixPathError> {
+        if self.is_current() {
+            Err(UnixPathError::ContainsCurrent {
+                path: self.into_string(),
+            })
+        } else {
+            Ok(DirectoryPath::unchecked(self.path))
+        }
+    }
+}
+
+impl From<DirectoryPath> for EditablePath {
+    fn from(value: DirectoryPath) -> Self {
+        Self::unchecked(value.path)
+    }
+}
+
+/// A subdirectory path has no `..` component, and is `.` or has no `.`
+/// component, so it is an editable path.
+impl From<SubDirectoryPath> for EditablePath {
+    fn from(value: SubDirectoryPath) -> Self {
+        Self::unchecked(value.path)
+    }
+}
+
+impl<K> Clone for CheckedUnixPath<K> {
+    fn clone(&self) -> Self {
+        Self::unchecked(self.path.clone())
+    }
+}
+
+impl<K> std::fmt::Debug for CheckedUnixPath<K> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        std::fmt::Debug::fmt(&self.path, f)
+    }
+}
+
+impl<K> std::fmt::Display for CheckedUnixPath<K> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(self.as_str())
+    }
+}
+
+impl<K> PartialEq for CheckedUnixPath<K> {
+    fn eq(&self, other: &Self) -> bool {
+        self.path == other.path
+    }
+}
+
+impl<K> Eq for CheckedUnixPath<K> {}
+
+impl<K> PartialOrd for CheckedUnixPath<K> {
+    fn partial_cmp(&self, other: &Self) -> Option<std::cmp::Ordering> {
+        Some(self.cmp(other))
+    }
+}
+
+impl<K> Ord for CheckedUnixPath<K> {
+    fn cmp(&self, other: &Self) -> std::cmp::Ordering {
+        self.path.cmp(&other.path)
+    }
+}
+
+impl<K> std::hash::Hash for CheckedUnixPath<K> {
+    fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
+        self.path.hash(state);
+    }
+}
+
+impl<K> Deref for CheckedUnixPath<K> {
+    type Target = Utf8UnixPath;
+
+    fn deref(&self) -> &Self::Target {
+        &self.path
+    }
+}
+
+impl<K> AsRef<Utf8UnixPath> for CheckedUnixPath<K> {
+    fn as_ref(&self) -> &Utf8UnixPath {
+        &self.path
+    }
+}
+
+impl<K> AsRef<str> for CheckedUnixPath<K> {
+    fn as_ref(&self) -> &str {
+        self.as_str()
+    }
+}
+
+impl<K: PathRules> TryFrom<String> for CheckedUnixPath<K> {
+    type Error = UnixPathError;
+
+    fn try_from(value: String) -> Result<Self, Self::Error> {
+        Self::parse(value)
+    }
+}
+
+impl<K> serde::Serialize for CheckedUnixPath<K> {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.serialize_str(self.as_str())
+    }
+}
+
+impl<'de, K: PathRules> serde::Deserialize<'de> for CheckedUnixPath<K> {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let path = String::deserialize(deserializer)?;
+        Self::parse(path).map_err(serde::de::Error::custom)
+    }
+}
+
+#[cfg(feature = "python")]
+impl<'py, K> pyo3::IntoPyObject<'py> for &CheckedUnixPath<K> {
+    type Target = pyo3::types::PyString;
+    type Output = pyo3::Bound<'py, Self::Target>;
+    type Error = !;
+
+    fn into_pyobject(self, py: pyo3::Python<'py>) -> Result<Self::Output, Self::Error> {
+        Ok(pyo3::types::PyString::new(py, self.as_str()))
+    }
+}
+
+#[cfg(feature = "python")]
+impl<'py, K> pyo3::IntoPyObject<'py> for CheckedUnixPath<K> {
+    type Target = pyo3::types::PyString;
+    type Output = pyo3::Bound<'py, Self::Target>;
+    type Error = !;
+
+    fn into_pyobject(self, py: pyo3::Python<'py>) -> Result<Self::Output, Self::Error> {
+        (&self).into_pyobject(py)
+    }
 }
 
 /// Lexically normalize a `/`-separated relative path: a leading `./` and
@@ -303,6 +563,15 @@ pub enum RelativizePathError {
         path: Box<Utf8Path>,
         root: Box<Utf8Path>,
     },
+}
+
+/// Why a project's path cannot be written in a lockfile.
+#[derive(Debug, Error, Clone)]
+pub enum LockfilePathError {
+    #[error(transparent)]
+    Relativize(#[from] RelativizePathError),
+    #[error("the path cannot be written in a lockfile: {0}")]
+    Unusable(#[from] UnixPathError),
 }
 
 // Note: `components()` ignores non-leading `CurDir` so paths like `/a/./b`

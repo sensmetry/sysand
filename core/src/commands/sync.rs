@@ -15,13 +15,15 @@ use semver::Version;
 use thiserror::Error;
 use typed_path::Utf8UnixPathBuf;
 
+use crate::paths::{DirectoryPath, EditablePath, FilePath};
+
 use crate::{
     commands::env::do_env_install_project,
     env::{ProjectChecksumResult, WriteEnvironment, utils::ErrorBound},
     lock::{Lock, Project, Source},
     model::ProjectPublisher,
     project::{ProjectChecksum, ProjectDefinition, ProjectRead},
-    utils::{ProvidedProjects, format_err},
+    utils::{ProvidedProjects, Sha256HexDigest, format_err},
 };
 
 #[derive(Error, Debug)]
@@ -429,19 +431,20 @@ pub fn do_sync<
 ) -> Result<(), SyncError<UrlParseError, GitError, Environment>>
 where
     Environment: WriteEnvironment,
-    CreateEditableStorage: Fn(Utf8UnixPathBuf) -> Result<EditableStorage, EditableError>,
+    CreateEditableStorage: Fn(EditablePath) -> Result<EditableStorage, EditableError>,
     EditableStorage: ProjectRead,
-    CreateSrcPathStorage: Fn(Utf8UnixPathBuf) -> SrcPathStorage,
+    CreateSrcPathStorage: Fn(DirectoryPath) -> SrcPathStorage,
     SrcPathStorage: ProjectRead,
-    CreateRemoteSrcStorage: Fn(&Iri<String>, String) -> Result<RemoteSrcStorage, UrlParseError>,
+    CreateRemoteSrcStorage:
+        Fn(&Iri<String>, Sha256HexDigest) -> Result<RemoteSrcStorage, UrlParseError>,
     RemoteSrcStorage: ProjectRead,
-    CreateKParPathStorage: Fn(Utf8UnixPathBuf, NonZeroU64, String) -> KParPathStorage,
+    CreateKParPathStorage: Fn(FilePath, NonZeroU64, Sha256HexDigest) -> KParPathStorage,
     KParPathStorage: ProjectRead,
     CreateRemoteKParStorage:
-        Fn(&Iri<String>, NonZeroU64, String) -> Result<RemoteKParStorage, UrlParseError>,
+        Fn(&Iri<String>, NonZeroU64, Sha256HexDigest) -> Result<RemoteKParStorage, UrlParseError>,
     RemoteKParStorage: ProjectRead,
     CreateIndexKParStorage:
-        Fn(&Iri<String>, NonZeroU64, String) -> Result<IndexKParStorage, UrlParseError>,
+        Fn(&Iri<String>, NonZeroU64, Sha256HexDigest) -> Result<IndexKParStorage, UrlParseError>,
     IndexKParStorage: ProjectRead,
     CreateRemoteGitStorage: Fn(&Iri<String>) -> Result<RemoteGitStorage, GitError>,
     RemoteGitStorage: ProjectRead,

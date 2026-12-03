@@ -25,6 +25,14 @@ use crate::{
     workspace::model_toml::Workspace,
 };
 
+fn checked_editable(path: &str) -> crate::paths::EditablePath {
+    crate::paths::EditablePath::parse(path).unwrap()
+}
+
+fn checked_dir(path: &str) -> crate::paths::DirectoryPath {
+    crate::paths::DirectoryPath::parse(path).unwrap()
+}
+
 fn trivial_memory_project<'a>(
     name: &str,
     version: &str,
@@ -252,7 +260,7 @@ fn directory_usage_env_single_version() -> Result<(), Box<dyn std::error::Error>
 
     let solution = solve(
         vec![InterchangeProjectUsage::Directory {
-            dir: "some/dir".into(),
+            dir: checked_dir("some/dir"),
             publisher: crate::model::ProjectPublisher::parse("acme".to_owned()).unwrap(),
             name: crate::model::ProjectName::parse("widget".to_owned()).unwrap(),
         }],
@@ -284,7 +292,7 @@ fn directory_usage_env_multiple_versions_selects_highest() -> Result<(), Box<dyn
 
     let solution = solve(
         vec![InterchangeProjectUsage::Directory {
-            dir: "some/dir".into(),
+            dir: checked_dir("some/dir"),
             publisher: crate::model::ProjectPublisher::parse("acme".to_owned()).unwrap(),
             name: crate::model::ProjectName::parse("widget".to_owned()).unwrap(),
         }],
@@ -373,7 +381,7 @@ fn directory_and_resource_usage_same_project() -> Result<(), Box<dyn std::error:
             },
             // Same project as `app` uses via its resource IRI
             InterchangeProjectUsage::Directory {
-                dir: "some/dir".into(),
+                dir: checked_dir("some/dir"),
                 publisher: crate::model::ProjectPublisher::parse("acme".to_owned()).unwrap(),
                 name: crate::model::ProjectName::parse("widget".to_owned()).unwrap(),
             },
@@ -692,7 +700,7 @@ where
 {
     let result = solve(
         vec![InterchangeProjectUsage::Directory {
-            dir: "some/dir".into(),
+            dir: checked_dir("some/dir"),
             publisher: crate::model::ProjectPublisher::parse("acme".to_owned()).unwrap(),
             name: crate::model::ProjectName::parse("widget".to_owned()).unwrap(),
         }],
@@ -764,7 +772,7 @@ where
 {
     let err = solve(
         vec![InterchangeProjectUsage::Directory {
-            dir: "some/dir".into(),
+            dir: checked_dir("some/dir"),
             publisher: crate::model::ProjectPublisher::parse("acme".to_owned()).unwrap(),
             name: crate::model::ProjectName::parse("widget".to_owned()).unwrap(),
         }],
@@ -888,7 +896,7 @@ fn directory_usage_candidate_rejection_reason_is_reported() -> Result<(), Box<dy
 
     let result = solve(
         vec![InterchangeProjectUsage::Directory {
-            dir: "widget".into(),
+            dir: checked_dir("widget"),
             publisher: crate::model::ProjectPublisher::parse("acme".to_owned()).unwrap(),
             name: crate::model::ProjectName::parse("widget".to_owned()).unwrap(),
         }],
@@ -936,7 +944,7 @@ fn directory_usage_copy_satisfies_constraints_of_other_dependents()
     let solution = solve(
         vec![
             InterchangeProjectUsage::Directory {
-                dir: "some/dir".into(),
+                dir: checked_dir("some/dir"),
                 publisher: crate::model::ProjectPublisher::parse("acme".to_owned()).unwrap(),
                 name: crate::model::ProjectName::parse("widget".to_owned()).unwrap(),
             },
@@ -991,7 +999,7 @@ fn directory_usage_copy_violating_constraints_is_an_error() -> Result<(), Box<dy
     let result = solve(
         vec![
             InterchangeProjectUsage::Directory {
-                dir: "some/dir".into(),
+                dir: checked_dir("some/dir"),
                 publisher: crate::model::ProjectPublisher::parse("acme".to_owned()).unwrap(),
                 name: crate::model::ProjectName::parse("widget".to_owned()).unwrap(),
             },
@@ -1033,7 +1041,7 @@ fn same_project_version_from_different_storages_and_usage_forms_installs_once()
             },
             // The same project, used via a directory usage
             InterchangeProjectUsage::Directory {
-                dir: "some/dir".into(),
+                dir: checked_dir("some/dir"),
                 publisher: crate::model::ProjectPublisher::parse("acme".to_owned()).unwrap(),
                 name: crate::model::ProjectName::parse("widget".to_owned()).unwrap(),
             },
@@ -1280,7 +1288,7 @@ fn a_retrieval_failure_gets_no_contradiction_summary() {
 
     let err = solve(
         vec![InterchangeProjectUsage::Directory {
-            dir: "some/dir".into(),
+            dir: checked_dir("some/dir"),
             publisher: crate::model::ProjectPublisher::parse("acme".to_owned()).unwrap(),
             name: crate::model::ProjectName::parse("widget".to_owned()).unwrap(),
         }],
@@ -1804,7 +1812,7 @@ fn directory_usage_admits_a_prerelease() -> Result<(), Box<dyn std::error::Error
 
     let solution = solve(
         vec![InterchangeProjectUsage::Directory {
-            dir: "some/dir".into(),
+            dir: checked_dir("some/dir"),
             publisher: crate::model::ProjectPublisher::parse("acme".to_owned()).unwrap(),
             name: crate::model::ProjectName::parse("widget".to_owned()).unwrap(),
         }],
@@ -2030,7 +2038,7 @@ mod index_usages {
 
     fn directory_usage() -> InterchangeProjectUsage {
         InterchangeProjectUsage::Directory {
-            dir: "lib".into(),
+            dir: checked_dir("lib"),
             publisher: crate::model::ProjectPublisher::parse("acme".to_owned()).unwrap(),
             name: crate::model::ProjectName::parse("lib".to_owned()).unwrap(),
         }
@@ -2255,10 +2263,7 @@ name = "lib"
 kpar-url = "https://example.com/lib.kpar"
 "#,
     )?;
-    let project = LocalSrcProject::new_access(
-        toml.path().to_owned(),
-        Some(typed_path::Utf8UnixPathBuf::from(".")),
-    );
+    let project = LocalSrcProject::new_access(toml.path().to_owned(), Some(checked_editable(".")));
     let resolver = RecordingResolver::new(MemoryResolver {
         iri_predicate: AcceptAll {},
         projects: [(Identifier::from_spelling("acme", "app"), vec![project])].into(),
@@ -2269,7 +2274,7 @@ kpar-url = "https://example.com/lib.kpar"
     // after the resolver has been asked for it
     solve(
         vec![InterchangeProjectUsage::Directory {
-            dir: "app".into(),
+            dir: checked_dir("app"),
             publisher: crate::model::ProjectPublisher::parse("acme".to_owned()).unwrap(),
             name: crate::model::ProjectName::parse("app".to_owned()).unwrap(),
         }],
@@ -2332,7 +2337,7 @@ fn project_dir(at: &camino::Utf8Path, name: &str) {
 #[cfg(feature = "filesystem")]
 fn dir_usage(dir: &str, name: &str) -> InterchangeProjectUsage {
     InterchangeProjectUsage::Directory {
-        dir: dir.into(),
+        dir: crate::paths::DirectoryPath::parse(dir).unwrap(),
         publisher: crate::model::ProjectPublisher::parse("acme".to_owned()).unwrap(),
         name: crate::model::ProjectName::parse(name.to_owned()).unwrap(),
     }

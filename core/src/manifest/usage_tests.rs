@@ -342,7 +342,7 @@ dir = "{path}"
 "#
         ));
         assert_eq!(
-            usage.local_path().map(|p| p.as_str()),
+            usage.local_path().map(typed_path::Utf8Path::as_str),
             Some(path),
             "`{path}` is taken as written"
         );
@@ -1221,6 +1221,7 @@ kpar-url = "https://www.omg.org/spec/KerML/20250201/Semantic-Library.kpar"
 /// to the member, still in the form a `dir` takes.
 #[test]
 fn an_inherited_path_is_rebased_onto_the_member() {
+    use crate::paths::DirectoryPath;
     use typed_path::Utf8UnixPath;
 
     for (path, member, rebased) in [
@@ -1234,16 +1235,19 @@ fn an_inherited_path_is_rebased_onto_the_member() {
         ("vendor/dep.kpar", "app", "../vendor/dep.kpar"),
     ] {
         assert_eq!(
-            super::rebase(Utf8UnixPath::new(path), Utf8UnixPath::new(member))
-                .as_ref()
-                .map(|rebased| rebased.as_str()),
+            super::rebase(
+                &DirectoryPath::parse(path).unwrap(),
+                Utf8UnixPath::new(member)
+            )
+            .as_ref()
+            .map(crate::paths::CheckedUnixPath::as_str),
             Some(rebased),
             "`{path}` from `{member}`"
         );
     }
     assert_eq!(
         super::rebase(
-            Utf8UnixPath::new("apps/core"),
+            &DirectoryPath::parse("apps/core").unwrap(),
             Utf8UnixPath::new("apps/core")
         ),
         None,

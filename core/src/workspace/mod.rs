@@ -8,6 +8,8 @@
 
 use camino::Utf8PathBuf;
 
+use crate::paths::EditablePath;
+
 use crate::discover::{Ancestry, DirManifest, ManifestCache, Seek};
 use crate::project::{
     ProjectFormat,
@@ -41,7 +43,7 @@ use model_toml::{DiscoverError, PathRegion};
 /// [`model_toml::PathRegion`].
 pub fn project_at_path(
     path: impl Into<Utf8PathBuf>,
-    nominal_path: Option<typed_path::Utf8UnixPathBuf>,
+    nominal_path: Option<EditablePath>,
 ) -> Result<LocalSrcProject, DiscoverError> {
     project_at_path_cached(path, nominal_path, &mut ManifestCache::default())
 }
@@ -50,7 +52,7 @@ pub fn project_at_path(
 /// `cache`, for paths whose walks share directories.
 pub fn project_at_path_cached(
     path: impl Into<Utf8PathBuf>,
-    nominal_path: Option<typed_path::Utf8UnixPathBuf>,
+    nominal_path: Option<EditablePath>,
     cache: &mut ManifestCache,
 ) -> Result<LocalSrcProject, DiscoverError> {
     let path = path.into();

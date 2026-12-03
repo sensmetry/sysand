@@ -7,7 +7,7 @@ use std::{
     io::{IsTerminal as _, Write as _},
     sync::Arc,
 };
-use sysand_core::paths::relativize_path;
+use sysand_core::paths::{DirectoryPath, FilePath, relativize_path};
 
 use anyhow::{Context as _, Result, bail};
 use camino::{Utf8Path, Utf8PathBuf};
@@ -138,7 +138,7 @@ pub fn command_migrate<Policy: HTTPAuthentication>(
         Target::File(iri) => {
             let usage = resolve_file_target(iri.as_str(), &dir, &manifests)?;
             if let Some(path) = usage.local_path() {
-                read_targets.borrow_mut().insert(path.clone());
+                read_targets.borrow_mut().insert(path.to_path_buf());
             }
             Ok(usage)
         }
@@ -235,19 +235,21 @@ fn resolve_file_target(
     let target =
         wrapfs::canonicalize(&target).map_err(|e| format!("cannot resolve `{target}`: {e}"))?;
     let relative = relativize_path(&target, &project)
-        .map_err(|e| format!("`{target}` cannot be written relative to `{project}`: {e}"))?;
+        .map_err(|e| format!("`{target}` cannot be written relative to `{project}`: {e}"))?
+        .into_string();
+    let unusable = |e| format!("`{target}` cannot be a usage of `{project}`: {e}");
 
     Ok(if is_kpar {
         Usage::KparPath {
             publisher,
             name,
-            kpar_path: relative,
+            kpar_path: FilePath::parse(relative).map_err(unusable)?,
         }
     } else {
         Usage::SourcePath {
             publisher,
             name,
-            dir: relative,
+            dir: DirectoryPath::parse(relative).map_err(unusable)?,
         }
     })
 }
@@ -428,15 +430,15 @@ fn spell_path_usages_as_targets(
                 dir,
                 publisher: _,
                 name: _,
-            } => dir.clone(),
+            } => dir.as_path(),
             Usage::KparPath {
                 kpar_path,
                 publisher: _,
                 name: _,
-            } => kpar_path.clone(),
+            } => kpar_path.as_path(),
             _ => continue,
         };
-        if read.contains(&relative) {
+        if read.contains(relative) {
             continue;
         }
         let target = dir.join(

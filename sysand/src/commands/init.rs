@@ -266,7 +266,7 @@ fn workspace_member(target: &Utf8Path, ctx: &ProjectContext) -> Result<Option<Me
 
     let relative = relativize_path(target, root)?;
     match table.region(&relative) {
-        Region::Member(_, entry) if relative == entry.path => bail!(
+        Region::Member(_, entry) if relative == entry.path.as_path() => bail!(
             "`{relative}` is already member `{}`;\n\
             {SP:>8} a member directory holds one project",
             entry.raw,

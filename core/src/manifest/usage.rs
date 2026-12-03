@@ -9,7 +9,7 @@
 //! ([`MemberUsage`]), or in a workspace group's array, where it is always
 //! declared ([`Usage`]).
 
-use crate::paths::{PathKind, parse_unix_path};
+use crate::paths::{CheckedUnixPath, DirectoryPath, FilePath, PathRules, UnixPathError};
 use std::collections::{BTreeMap, BTreeSet, HashMap, hash_map::Entry};
 use std::fmt::Display;
 use std::hash::Hash;
@@ -53,13 +53,13 @@ pub enum Usage {
     SourcePath {
         publisher: IndexPublisher,
         name: IndexName,
-        dir: Utf8UnixPathBuf,
+        dir: DirectoryPath,
     },
     /// `kpar path: kpar-path, publisher, name`.
     KparPath {
         publisher: IndexPublisher,
         name: IndexName,
-        kpar_path: Utf8UnixPathBuf,
+        kpar_path: FilePath,
     },
     /// `index: publisher, name, version constraint`: the entry that
     /// carries no kind key at all. It names no index.
@@ -141,7 +141,7 @@ impl Usage {
     }
 
     /// The `dir`/`kpar-path` of a local usage, as written.
-    pub fn local_path(&self) -> Option<&Utf8UnixPathBuf> {
+    pub fn local_path(&self) -> Option<&Utf8UnixPath> {
         match self {
             Self::SourcePath {
                 dir,
@@ -253,19 +253,26 @@ impl Usage {
     }
 }
 
-/// `path`, relative to the workspace root and in the form a `dir` takes,
-/// rewritten relative to the member at `member`, in that same form: the
-/// components the two share are dropped, and each remaining member
-/// component becomes a leading `..`. `None` when `path` is `member`.
-fn rebase(path: &Utf8UnixPath, member: &Utf8UnixPath) -> Option<Utf8UnixPathBuf> {
-    let mut path_parts = path.as_str().split('/').peekable();
+/// `path`, relative to the workspace root, rewritten relative to the
+/// member at `member`: the components the two share are dropped, each
+/// remaining member component becomes a leading `..`, and a trailing slash
+/// is dropped. `None` when `path` is `member`.
+///
+/// The result is in the form `path` takes: `path`'s `..` components lead,
+/// and `member` has normal components only, so every `..` in the result
+/// leads.
+fn rebase<K: PathRules>(
+    path: &CheckedUnixPath<K>,
+    member: &Utf8UnixPath,
+) -> Option<CheckedUnixPath<K>> {
+    let mut path_parts = path.as_str().trim_suffix('/').split('/').peekable();
     let mut member_parts = member.as_str().split('/').peekable();
     while path_parts.peek().is_some() && path_parts.peek() == member_parts.peek() {
         path_parts.next();
         member_parts.next();
     }
     let rebased: Vec<&str> = member_parts.map(|_| "..").chain(path_parts).collect();
-    (!rebased.is_empty()).then(|| Utf8UnixPathBuf::from(rebased.join("/")))
+    (!rebased.is_empty()).then(|| CheckedUnixPath::built(Utf8UnixPathBuf::from(rebased.join("/"))))
 }
 
 /// One `[[inline-usages]]` entry of a *project*.
@@ -793,30 +800,36 @@ impl UsageRaw {
             }
         };
 
-        let local_path =
-            |report: &mut Diagnostics, key: &str, raw: &str, kind: PathKind| match parse_unix_path(
-                raw, kind,
-            ) {
-                Ok(path) => Some(path.to_owned()),
-                Err(error) => {
-                    report.push(
-                        Diagnostic::error(format!(
-                            "usage `{label}` sets `{key} = \"{raw}\"`, which is not a valid local \
-                         path:\n{error}"
-                        ))
-                        .at_opt(site.key(key)),
-                    );
-                    None
-                }
+        let invalid_path =
+            |report: &mut Diagnostics, key: &str, raw: &str, error: UnixPathError| {
+                report.push(
+                    Diagnostic::error(format!(
+                        "usage `{label}` sets `{key} = \"{raw}\"`, which is not a valid local \
+                     path:\n{error}"
+                    ))
+                    .at_opt(site.key(key)),
+                );
             };
 
         if let Some(dir) = self.dir.as_deref() {
             reject_version(report, "dir");
-            return local_path(report, "dir", dir, PathKind::Directory).map(Kind::SourcePath);
+            return match DirectoryPath::parse(dir) {
+                Ok(dir) => Some(Kind::SourcePath(dir)),
+                Err(error) => {
+                    invalid_path(report, "dir", dir, error);
+                    None
+                }
+            };
         }
         if let Some(kpar_path) = self.kpar_path.as_deref() {
             reject_version(report, "kpar-path");
-            return local_path(report, "kpar-path", kpar_path, PathKind::File).map(Kind::KparPath);
+            return match FilePath::parse(kpar_path) {
+                Ok(kpar_path) => Some(Kind::KparPath(kpar_path)),
+                Err(error) => {
+                    invalid_path(report, "kpar-path", kpar_path, error);
+                    None
+                }
+            };
         }
         if let Some(url) = self.url.as_deref() {
             reject_version(report, "kpar-url");
@@ -875,8 +888,8 @@ impl UsageRaw {
 
 /// The kind an entry declares, before its identity is attached.
 enum Kind {
-    SourcePath(Utf8UnixPathBuf),
-    KparPath(Utf8UnixPathBuf),
+    SourcePath(DirectoryPath),
+    KparPath(FilePath),
     Index(semver::VersionReq),
     RemoteKpar(Iri<String>),
 }

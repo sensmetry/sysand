@@ -21,6 +21,10 @@ use sysand_core::{
 use sysand_core::{context::ProjectContext, lock::Source};
 use typed_path::Utf8UnixPath;
 
+fn digest(hex: &str) -> sysand_core::utils::Sha256HexDigest {
+    sysand_core::utils::Sha256HexDigest::parse(hex.to_owned()).unwrap()
+}
+
 #[derive(ProjectRead)]
 enum OneVariantProjectRead {
     Variant(InMemoryProject),
@@ -244,7 +248,7 @@ fn macro_generic_read() {
 /// info/meta/sources
 #[derive(Debug)]
 struct FixedDigestProject {
-    digest: String,
+    digest: sysand_core::utils::Sha256HexDigest,
 }
 
 impl ProjectRead for FixedDigestProject {
@@ -284,7 +288,10 @@ impl ProjectRead for FixedDigestProject {
         false
     }
 
-    fn checksum_canonical_hex(&self) -> Result<Option<String>, CanonicalizationError<Self::Error>> {
+    fn checksum_canonical_hex(
+        &self,
+    ) -> Result<Option<sysand_core::utils::Sha256HexDigest>, CanonicalizationError<Self::Error>>
+    {
         Ok(Some(self.digest.clone()))
     }
 
@@ -309,14 +316,14 @@ fn derive_forwards_checksum_canonical_hex() {
     // (like the remote-index project after versions.json lands) would be
     // bypassed by the trait default's info+canonical_meta fallback.
     let leaf = FixedDigestProject {
-        digest: "deadbeef".to_owned(),
+        digest: digest(&"d".repeat(64)),
     };
     let wrapped = WrappingEnum::Variant(leaf);
     let got = wrapped
         .checksum_canonical_hex()
         .expect("forwarded impl must succeed")
         .expect("leaf returns Some");
-    assert_eq!(got, "deadbeef");
+    assert_eq!(got, digest(&"d".repeat(64)));
 }
 
 #[derive(ProjectRead, ProjectMut)]

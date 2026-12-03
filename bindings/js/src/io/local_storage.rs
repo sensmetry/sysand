@@ -5,10 +5,12 @@ use std::io::{Cursor, Read};
 use sysand_core::context::ProjectContext;
 
 use sysand_core::lock::Source;
+use sysand_core::paths::{DirectoryPath, UnixPathError};
 use sysand_core::project::{
     CanonicalizationError, FormatError, ProjectChecksum, VersionAndUsage,
     version_and_usage_by_definition,
 };
+use sysand_core::utils::Sha256HexDigest;
 use sysand_core::{
     manifest::{MODEL_TOML_FILE, kpar_view, project::ResolvedProject},
     model::{
@@ -33,7 +35,7 @@ pub struct ProjectLocalBrowserStorage {
     pub vfs: LocalStorageVFS,
     // TODO: enforce that the project matches the checksum if provided
     // before reading; see LocalKparProject for example
-    pub expected_checksum: Option<String>,
+    pub expected_checksum: Option<Sha256HexDigest>,
 }
 
 pub fn open_project_local_storage<S: AsRef<str>, P: AsRef<Utf8UnixPath>>(
@@ -73,6 +75,8 @@ pub enum Error {
     },
     #[error(transparent)]
     Deserialize(#[from] ProjectDeserializationError),
+    #[error("project root cannot be written in a lockfile: {0}")]
+    UnlockablePath(#[from] UnixPathError),
 }
 
 impl From<wasm_bindgen::JsValue> for Error {
@@ -165,7 +169,7 @@ impl ProjectLocalBrowserStorage {
     }
 
     /// The project's hash, which only a json project has.
-    fn project_checksum(&self) -> Result<String, Error> {
+    fn project_checksum(&self) -> Result<Sha256HexDigest, Error> {
         if let Some(checksum) = &self.expected_checksum {
             return Ok(checksum.clone());
         }
@@ -249,7 +253,7 @@ impl ProjectRead for ProjectLocalBrowserStorage {
     fn sources(&self, _ctx: &ProjectContext) -> Result<Vec<Source>, Self::Error> {
         let checksum = self.project_checksum()?;
         Ok(vec![Source::LocalSrc {
-            src_path: self.root_path.as_str().into(),
+            src_path: DirectoryPath::parse(self.root_path.as_str())?,
             checksum,
         }])
     }

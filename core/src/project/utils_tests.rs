@@ -2,9 +2,16 @@
 // SPDX-FileCopyrightText: © 2026 Sysand contributors <opensource@sensmetry.com>
 
 use fluent_uri::Iri;
-use typed_path::Utf8UnixPathBuf;
 
 use crate::{model::InterchangeProjectUsage, project::utils::Identifier};
+
+fn checked_dir(path: &str) -> crate::paths::DirectoryPath {
+    crate::paths::DirectoryPath::parse(path).unwrap()
+}
+
+fn checked_file(path: &str) -> crate::paths::FilePath {
+    crate::paths::FilePath::parse(path).unwrap()
+}
 
 // --- Identifier constructors ---
 
@@ -74,7 +81,7 @@ fn identifier_from_resource_usage_returns_iri_as_is() {
 #[test]
 fn identifier_from_directory_usage_purl_safe() {
     let usage = InterchangeProjectUsage::Directory {
-        dir: Utf8UnixPathBuf::from("dep"),
+        dir: checked_dir("dep"),
         publisher: crate::model::ProjectPublisher::parse("acme-corp".to_owned()).unwrap(),
         name: crate::model::ProjectName::parse("my-lib".to_owned()).unwrap(),
     };
@@ -88,7 +95,7 @@ fn identifier_from_directory_usage_purl_safe() {
 fn identifier_from_directory_usage_arbitrary_publisher_gives_urn() {
     // Short publisher → Arbitrary form → urn:sysand: (non-PURL, non-URL)
     let usage = InterchangeProjectUsage::Directory {
-        dir: Utf8UnixPathBuf::from("dep"),
+        dir: checked_dir("dep"),
         publisher: crate::model::ProjectPublisher::parse("ab".to_owned()).unwrap(),
         name: crate::model::ProjectName::parse("my-lib".to_owned()).unwrap(),
     };
@@ -98,7 +105,7 @@ fn identifier_from_directory_usage_arbitrary_publisher_gives_urn() {
 #[test]
 fn identifier_from_kpar_path_usage_purl_safe() {
     let usage = InterchangeProjectUsage::KparPath {
-        kpar_path: Utf8UnixPathBuf::from("dep.kpar"),
+        kpar_path: checked_file("dep.kpar"),
         publisher: crate::model::ProjectPublisher::parse("acme-corp".to_owned()).unwrap(),
         name: crate::model::ProjectName::parse("my-lib".to_owned()).unwrap(),
     };

@@ -15,7 +15,6 @@ use fluent_uri::{
 };
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
-use typed_path::Utf8UnixPathBuf;
 #[cfg(feature = "filesystem")]
 use zip::{self, result::ZipError};
 
@@ -65,21 +64,6 @@ where
     fn to_path_buf(&self) -> Utf8PathBuf {
         self.as_ref().into()
     }
-}
-
-pub fn serialize_unix_path<S>(path: &Utf8UnixPathBuf, s: S) -> Result<S::Ok, S::Error>
-where
-    S: serde::Serializer,
-{
-    s.serialize_str(path.as_str())
-}
-
-pub fn deserialize_unix_path<'de, D>(deserializer: D) -> Result<Utf8UnixPathBuf, D::Error>
-where
-    D: serde::Deserializer<'de>,
-{
-    let string = String::deserialize(deserializer)?;
-    Ok(Utf8UnixPathBuf::from(string))
 }
 
 /// A semantic version, from its string form.

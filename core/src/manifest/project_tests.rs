@@ -1272,11 +1272,15 @@ dir = "../own"
     // The group's `legacy/dep` is relative to the root; the member is at
     // `apps/member`.
     assert_eq!(
-        project.usages[1].local_path().map(|path| path.as_str()),
+        project.usages[1]
+            .local_path()
+            .map(typed_path::Utf8Path::as_str),
         Some("../../legacy/dep")
     );
     assert_eq!(
-        project.usages[2].local_path().map(|path| path.as_str()),
+        project.usages[2]
+            .local_path()
+            .map(typed_path::Utf8Path::as_str),
         Some("../own")
     );
 }

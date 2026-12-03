@@ -14,7 +14,7 @@ use crate::{
     lock::Source,
     project::{ProjectFormat, ProjectRead, cached::CachedProject},
     resolve::{ResolutionInfo, ResolutionOutcome, ResolveRead, null::NullResolver},
-    utils::format_err,
+    utils::{Sha256HexDigest, format_err},
 };
 
 /// Implements "standard" resolution logic given a set of individual resolvers.
@@ -125,7 +125,7 @@ pub struct CombinedIterator<
     IndexResolver: ResolveRead,
 > {
     pub state: CombinedIteratorState<FileResolver, RemoteResolver, IndexResolver>,
-    pub locals: IndexMap<String, LocalResolver::ProjectStorage>,
+    pub locals: IndexMap<Sha256HexDigest, LocalResolver::ProjectStorage>,
 }
 
 impl<
@@ -319,7 +319,7 @@ impl<
         }
 
         // Collect local cached projects
-        let mut locals: IndexMap<String, LocalResolver::ProjectStorage> = IndexMap::new();
+        let mut locals: IndexMap<Sha256HexDigest, LocalResolver::ProjectStorage> = IndexMap::new();
 
         if let Some(local_resolver) = &self.local_resolver {
             match local_resolver

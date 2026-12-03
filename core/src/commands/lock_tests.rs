@@ -38,6 +38,14 @@ use crate::model::InterchangeProjectUsage;
 #[cfg(feature = "filesystem")]
 use crate::resolve::{ResolutionInfo, ResolutionOutcome, ResolveRead};
 
+fn digest(hex: &str) -> crate::utils::Sha256HexDigest {
+    crate::utils::Sha256HexDigest::parse(hex.to_owned()).unwrap()
+}
+
+fn checked_editable(path: &str) -> crate::paths::EditablePath {
+    crate::paths::EditablePath::parse(path).unwrap()
+}
+
 #[test]
 fn lock_export_conflict() {
     let exports = vec!["sym1".into(), "sym2".into(), "sym3".into()];
@@ -102,7 +110,7 @@ fn lock_preserves_project_publisher() {
         },
     );
     project.nominal_sources = vec![Source::Editable {
-        editable: ".".into(),
+        editable: checked_editable("."),
     }];
 
     let lock = do_lock_projects(
@@ -180,7 +188,7 @@ fn lock_reports_which_dependent_pins_a_conflicting_version() {
         ],
     );
     root.nominal_sources = vec![Source::Editable {
-        editable: ".".into(),
+        editable: checked_editable("."),
     }];
     let resolver = MemoryResolver {
         iri_predicate: AcceptAll {},
@@ -267,7 +275,7 @@ mod typed_usage_spelling {
             },
         );
         project.nominal_sources = vec![Source::Editable {
-            editable: ".".into(),
+            editable: checked_editable("."),
         }];
         project
     }
@@ -557,7 +565,7 @@ kpar-url = "https://example.com/lib.kpar"
     )
     .expect("write model.toml");
     let project = EditableProject::new(
-        typed_path::Utf8UnixPathBuf::from("."),
+        checked_editable("."),
         LocalSrcProject::new_access(toml.path(), None),
     );
     let resolver = RecordingResolver::default();
@@ -608,7 +616,7 @@ fn project_dir(at: &Utf8Path, name: &str) {
 #[cfg(feature = "filesystem")]
 fn dir_usage(dir: &str, name: &str) -> InterchangeProjectUsage {
     InterchangeProjectUsage::Directory {
-        dir: dir.into(),
+        dir: crate::paths::DirectoryPath::parse(dir).unwrap(),
         publisher: ProjectPublisher::parse("acme".to_owned()).unwrap(),
         name: ProjectName::parse(name.to_owned()).unwrap(),
     }
@@ -663,8 +671,8 @@ fn two_input_projects_resolve_against_their_own_bases() -> Result<(), Box<dyn st
     // Wrapped editable, as a workspace's members are: an editable
     // project reports its own path as its source and never asks the
     // inner project for one.
-    let alpha = EditableProject::new("alpha".into(), alpha);
-    let beta = EditableProject::new("beta".into(), beta);
+    let alpha = EditableProject::new(checked_editable("alpha"), alpha);
+    let beta = EditableProject::new(checked_editable("beta"), beta);
 
     let outcome = lock_projects(
         vec![
@@ -700,8 +708,8 @@ fn an_input_project_records_its_own_editable_path() -> Result<(), Box<dyn std::e
             serde_json::from_str(r#"{"created": "2001-02-03T04:05:06Z", "index": {}}"#)?,
         ))
     };
-    let app = EditableProject::new("app".into(), member("app")?);
-    let gamma = EditableProject::new("libs/gamma".into(), member("gamma")?);
+    let app = EditableProject::new(checked_editable("app"), member("app")?);
+    let gamma = EditableProject::new(checked_editable("libs/gamma"), member("gamma")?);
 
     let outcome = lock_projects(
         vec![(None, &app, None, None), (None, &gamma, None, None)],
@@ -746,7 +754,7 @@ fn do_lock_projects_still_derives_one_base() -> Result<(), Box<dyn std::error::E
         serde_json::from_str(r#"{"created": "2001-02-03T04:05:06Z", "index": {}}"#)?,
     );
 
-    let app = EditableProject::new("app".into(), app);
+    let app = EditableProject::new(checked_editable("app"), app);
 
     let outcome = do_lock_projects(
         vec![(None, &app)],
@@ -900,7 +908,7 @@ fn lib_at(version: &str) -> InMemoryProject {
         },
     );
     project.nominal_sources = vec![Source::Editable {
-        editable: ".".into(),
+        editable: checked_editable("."),
     }];
     project
 }
@@ -1158,7 +1166,7 @@ dir = "../vendor/dep"
     assert_eq!(
         dep_sources,
         [&Source::Editable {
-            editable: "vendor/dep".into()
+            editable: checked_editable("vendor/dep")
         }]
     );
     Ok(())
@@ -1382,7 +1390,7 @@ kpar-url = "{REMOTE}"
     target.nominal_sources = vec![Source::RemoteKpar {
         remote_kpar: fluent_uri::Iri::parse(REMOTE.to_owned()).expect("a valid IRI"),
         kpar_size: std::num::NonZeroU64::MIN,
-        kpar_digest: "0".repeat(64),
+        kpar_digest: digest(&"0".repeat(64)),
     }];
     let resolver = MemoryResolver::resources_only([(
         Identifier::from_iri_owned(fluent_uri::Iri::parse(REMOTE.to_owned()).expect("a valid IRI")),

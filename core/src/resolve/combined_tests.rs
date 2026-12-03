@@ -25,6 +25,10 @@ use crate::{
     },
 };
 
+fn checked_dir(path: &str) -> crate::paths::DirectoryPath {
+    crate::paths::DirectoryPath::parse(path).unwrap()
+}
+
 fn minimal_project<S: AsRef<str>, T: AsRef<str>>(name: S, version: T) -> InMemoryProject {
     InMemoryProject {
         info: Some(InterchangeProjectInfoRaw {
@@ -360,7 +364,7 @@ fn directory_usage_missing_path_falls_back_to_env_resolver() {
     std::fs::create_dir(&base).unwrap();
 
     let usage = InterchangeProjectUsage::Directory {
-        dir: "../widget".into(),
+        dir: checked_dir("../widget"),
         publisher: crate::model::ProjectPublisher::parse("acme".to_owned()).unwrap(),
         name: crate::model::ProjectName::parse("widget".to_owned()).unwrap(),
     };

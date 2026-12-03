@@ -49,6 +49,10 @@ use crate::{
     utils::sha256_lowercase_hex,
 };
 
+fn digest(hex: &str) -> crate::utils::Sha256HexDigest {
+    crate::utils::Sha256HexDigest::parse(hex.to_owned()).unwrap()
+}
+
 /// The inner error of a sync adapter's outcome; these tests never cancel.
 fn inner<E>(error: crate::cancel::Cancellable<E>) -> E {
     match error {
@@ -1815,8 +1819,8 @@ mod digest {
         let kpar_mock = expect_untouched(&mut server, "GET", "/admin/proj0/0.3.0/project.kpar");
 
         let project = env.get_project(purl("admin/proj0"), &"0.3.0".parse().unwrap())?;
-        let digest = project.checksum_canonical_variant()?;
-        assert_eq!(digest, ProjectChecksum::Kpar(expected_hex));
+        let checksum = project.checksum_canonical_variant()?;
+        assert_eq!(checksum, ProjectChecksum::Kpar(digest(&expected_hex)));
 
         versions_mock.assert();
         project_json_mock.assert();
@@ -2131,7 +2135,7 @@ mod sources {
                 url: _,
                 computed: _,
             }) => {
-                assert_eq!(expected, advertised_digest_hex);
+                assert_eq!(expected, digest(&advertised_digest_hex));
             }
             other => panic!("expected DigestMismatch, got {other:?}"),
         }

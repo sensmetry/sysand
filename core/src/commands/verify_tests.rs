@@ -15,18 +15,35 @@ use crate::{
     commands::sync::do_sync,
     lock::Usage,
     model::ProjectName,
+    paths::{DirectoryPath, EditablePath, FilePath},
     project::{
         FormatError, KparMeta,
         local_kpar::{KparInnerPath, LocalKParProject},
         memory::InMemoryProject,
     },
-    utils::sha256_lowercase_hex,
+    utils::{Sha256HexDigest, sha256_lowercase_hex},
 };
 
-type NoRemoteSrc = fn(&Iri<String>, String) -> Result<InMemoryProject, !>;
-type NoRemoteKpar = fn(&Iri<String>, NonZeroU64, String) -> Result<InMemoryProject, !>;
+fn checked_dir(path: &str) -> DirectoryPath {
+    DirectoryPath::parse(path).unwrap()
+}
+
+fn checked_editable(path: &str) -> EditablePath {
+    EditablePath::parse(path).unwrap()
+}
+
+fn checked_file(path: &str) -> FilePath {
+    FilePath::parse(path).unwrap()
+}
+
+fn digest(hex: &str) -> Sha256HexDigest {
+    Sha256HexDigest::parse(hex.to_owned()).unwrap()
+}
+
+type NoRemoteSrc = fn(&Iri<String>, Sha256HexDigest) -> Result<InMemoryProject, !>;
+type NoRemoteKpar = fn(&Iri<String>, NonZeroU64, Sha256HexDigest) -> Result<InMemoryProject, !>;
 type NoGit = fn(&Iri<String>) -> Result<InMemoryProject, !>;
-type NoEditable = fn(Utf8UnixPathBuf) -> Result<InMemoryProject, !>;
+type NoEditable = fn(EditablePath) -> Result<InMemoryProject, !>;
 
 /// A dependency project directory: one model file, checksummed in
 /// `.meta.json`.
@@ -96,7 +113,7 @@ fn app_project(deps: &[String]) -> Project {
             .map(|dep| Usage::from_str_unchecked(&format!("urn:{dep}")))
             .collect(),
         sources: vec![Source::Editable {
-            editable: Utf8UnixPathBuf::from("app"),
+            editable: checked_editable("app"),
         }],
     }
 }
@@ -126,7 +143,7 @@ impl Fixture {
             projects.push(dep_project(
                 dep,
                 vec![Source::LocalSrc {
-                    src_path: Utf8UnixPathBuf::from(format!("deps/{dep}")),
+                    src_path: checked_dir(&format!("deps/{dep}")),
                     checksum,
                 }],
             ));
@@ -164,12 +181,12 @@ impl Fixture {
             &self.lock,
             env,
             None::<NoEditable>,
-            Some(|src_path: Utf8UnixPathBuf| {
-                LocalSrcProject::new_access(root.join(src_path.as_str()), Some(src_path))
+            Some(|src_path: DirectoryPath| {
+                LocalSrcProject::new_access(root.join(src_path.as_str()), Some(src_path.into()))
             }),
             None::<NoRemoteSrc>,
             Some(
-                |kpar_path: Utf8UnixPathBuf, kpar_size: NonZeroU64, kpar_digest: String| {
+                |kpar_path: FilePath, kpar_size: NonZeroU64, kpar_digest: Sha256HexDigest| {
                     LocalKParProject::new_with_expected(
                         kpar_root.join(kpar_path.as_str()),
                         KparInnerPath::Guess,
@@ -311,9 +328,9 @@ fn kpar_install_tampered_file_mismatches() {
             dep_project(
                 "lib",
                 vec![Source::LocalKpar {
-                    kpar_path: Utf8UnixPathBuf::from("lib.kpar"),
+                    kpar_path: checked_file("lib.kpar"),
                     kpar_size: NonZeroU64::new(bytes.len() as u64).unwrap(),
-                    kpar_digest: sha256_lowercase_hex(&bytes),
+                    kpar_digest: digest(&sha256_lowercase_hex(&bytes)),
                 }],
             ),
         ],

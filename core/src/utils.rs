@@ -15,8 +15,9 @@ use icu_properties::{
     props::{BidiControl, DefaultIgnorableCodePoint, GeneralCategory, XidContinue},
 };
 use indexmap::IndexSet;
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use sha2::{Digest as _, Sha256};
+use thiserror::Error;
 
 use crate::project::{memory::InMemoryProject, utils::Identifier};
 
@@ -129,6 +130,86 @@ pub fn is_lowercase_sha256_hex(hex: &str) -> bool {
 /// Encode `bytes` as lowercase hex string
 pub fn lowercase_hex(bytes: Array<u8, typenum::U32>) -> String {
     hex::encode(bytes)
+}
+
+/// A SHA-256 digest written as 64 lowercase hex characters.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[serde(try_from = "String", into = "String")]
+pub struct Sha256HexDigest(String);
+
+/// A string that is not a [`Sha256HexDigest`].
+#[derive(Debug, Clone, PartialEq, Eq, Error)]
+#[error("`{0}` is not a SHA-256 digest (64 lowercase hexadecimal characters)")]
+pub struct InvalidSha256HexDigest(pub String);
+
+impl Sha256HexDigest {
+    /// The digest of `data`.
+    pub fn of(data: impl AsRef<[u8]>) -> Self {
+        Self::from_hash(Sha256::digest(data))
+    }
+
+    /// The digest a SHA-256 hasher produced.
+    pub fn from_hash(hash: Array<u8, typenum::U32>) -> Self {
+        Self(lowercase_hex(hash))
+    }
+
+    pub fn parse(hex: String) -> Result<Self, InvalidSha256HexDigest> {
+        if is_lowercase_sha256_hex(&hex) {
+            Ok(Self(hex))
+        } else {
+            Err(InvalidSha256HexDigest(hex))
+        }
+    }
+
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+
+    pub fn into_string(self) -> String {
+        self.0
+    }
+}
+
+impl std::fmt::Display for Sha256HexDigest {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+impl TryFrom<String> for Sha256HexDigest {
+    type Error = InvalidSha256HexDigest;
+
+    fn try_from(value: String) -> Result<Self, Self::Error> {
+        Self::parse(value)
+    }
+}
+
+impl From<Sha256HexDigest> for String {
+    fn from(value: Sha256HexDigest) -> Self {
+        value.0
+    }
+}
+
+#[cfg(feature = "python")]
+impl<'py> pyo3::IntoPyObject<'py> for &Sha256HexDigest {
+    type Target = pyo3::types::PyString;
+    type Output = pyo3::Bound<'py, Self::Target>;
+    type Error = !;
+
+    fn into_pyobject(self, py: pyo3::Python<'py>) -> Result<Self::Output, Self::Error> {
+        Ok(pyo3::types::PyString::new(py, &self.0))
+    }
+}
+
+#[cfg(feature = "python")]
+impl<'py> pyo3::IntoPyObject<'py> for Sha256HexDigest {
+    type Target = pyo3::types::PyString;
+    type Output = pyo3::Bound<'py, Self::Target>;
+    type Error = !;
+
+    fn into_pyobject(self, py: pyo3::Python<'py>) -> Result<Self::Output, Self::Error> {
+        (&self).into_pyobject(py)
+    }
 }
 
 /// Return the deduplicated, in-order list of SPDX identifiers (licenses plus

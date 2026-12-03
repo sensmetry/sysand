@@ -19,6 +19,7 @@ use sysand_core::{
     env::{local_directory::utils::clean_dir, utils::clone_project},
     lock::Lockfile,
     model::InterchangeProjectUsage,
+    paths::EditablePath,
     project::{
         JsonDefinition, ManifestSnapshot, ProjectRead,
         editable::EditableProject,
@@ -142,7 +143,7 @@ pub fn command_clone<Policy: HTTPAuthentication>(
             },
             std_resolver,
         );
-        let project = EditableProject::new(".".into(), local_project);
+        let project = EditableProject::new(EditablePath::current(), local_project);
         let identifiers = match locator {
             ProjectLocator::Iri(iri) => Some(vec![Identifier::from_iri_owned(iri)]),
             // The `pkg:sysand` PURL the index usage resolved by

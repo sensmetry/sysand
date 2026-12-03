@@ -12,13 +12,17 @@ use std::sync::Arc;
 use crate::{
     auth::Unauthenticated,
     context::ProjectContext,
-    index::model::{AdvertisedVersion, Sha256HexDigest, VersionStatus},
+    index::model::{AdvertisedVersion, VersionStatus},
     index_location::IndexLocation,
     model::InterchangeProjectUsageRaw,
     project::{ProjectChecksum, ProjectReadAsync as _, index_entry::IndexEntryProject},
     purl::PKG_SYSAND_PREFIX,
     resolve::net_utils::create_reqwest_client,
 };
+
+fn digest(hex: &str) -> crate::utils::Sha256HexDigest {
+    crate::utils::Sha256HexDigest::parse(hex.to_owned()).unwrap()
+}
 
 /// Construct an `IndexEntryProject` whose advertised tier has known values and
 /// whose archive is never downloaded, so advertised-tier reads must succeed
@@ -32,10 +36,7 @@ fn make_fixture() -> IndexEntryProject<Unauthenticated> {
 fn make_fixture_with_kpar_url(kpar_url: reqwest::Url) -> IndexEntryProject<Unauthenticated> {
     // Two distinct 64-hex digests so a test that confuses them fails
     // loudly rather than passing on equality.
-    let kpar_digest = Sha256HexDigest::try_from(
-        "sha256:2222222222222222222222222222222222222222222222222222222222222222",
-    )
-    .expect("fixture kpar_digest must be valid sha256 hex");
+    let kpar_digest = digest("2222222222222222222222222222222222222222222222222222222222222222");
 
     let advertised = AdvertisedVersion {
         version: semver::Version::parse("1.2.3").unwrap(),
@@ -94,12 +95,12 @@ fn version_and_usage_async_returns_advertised_without_fetch() {
 #[test]
 fn checksum_canonical_variant_async_returns_advertised_before_download() {
     let project = make_fixture();
-    let digest = block_on(project.checksum_canonical_variant_async()).unwrap();
+    let checksum = block_on(project.checksum_canonical_variant_async()).unwrap();
     assert_eq!(
-        digest,
-        ProjectChecksum::Kpar(
-            "2222222222222222222222222222222222222222222222222222222222222222".to_owned()
-        ),
+        checksum,
+        ProjectChecksum::Kpar(digest(
+            "2222222222222222222222222222222222222222222222222222222222222222"
+        )),
         "pre-download, checksum_canonical_variant_async must return the advertised kpar digest verbatim \
          (no archive download, no kpar-side computation)"
     );

@@ -1108,7 +1108,7 @@ pub fn region_of<'a>(
         return PathRegion::Outside;
     }
     match table.region(&relative) {
-        Region::Member(index, member) if member.path == relative => {
+        Region::Member(index, member) if member.path.as_path() == relative => {
             PathRegion::Member(index, member)
         }
         Region::Excluded(_) => PathRegion::Excluded,

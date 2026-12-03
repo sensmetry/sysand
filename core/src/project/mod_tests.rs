@@ -24,6 +24,10 @@ use crate::{
     utils::lowercase_hex,
 };
 
+fn digest(hex: &str) -> crate::utils::Sha256HexDigest {
+    crate::utils::Sha256HexDigest::parse(hex.to_owned()).unwrap()
+}
+
 #[test]
 fn sanity_check_hasher() -> Result<(), Box<dyn std::error::Error>> {
     let input = "FooBarBaz";
@@ -197,7 +201,7 @@ impl ProjectRead for Toml {
     }
 
     fn checksum_canonical_variant(&self) -> Result<ProjectChecksum, Self::Error> {
-        Ok(ProjectChecksum::Project(String::new()))
+        Ok(ProjectChecksum::Project(digest(&"0".repeat(64))))
     }
 }
 

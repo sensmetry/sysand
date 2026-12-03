@@ -19,7 +19,7 @@ use crate::{
     },
     redact::{HttpFailure, ResponseUrl},
     resolve::net_utils::kpar_get_request,
-    utils::{format_err, lowercase_hex},
+    utils::{Sha256HexDigest, format_err},
 };
 
 use super::{
@@ -84,8 +84,8 @@ pub enum ReqwestKparDownloadedError {
     #[error("kpar at {url} has sha256 `{computed}` but the expected digest was `{expected}`")]
     DigestMismatch {
         url: ResponseUrl,
-        expected: String,
-        computed: String,
+        expected: Sha256HexDigest,
+        computed: Sha256HexDigest,
     },
     #[error("kpar at {url} has size {actual} bytes but the expected size was {expected} bytes")]
     SizeMismatch {
@@ -241,7 +241,7 @@ impl<Policy: HTTPAuthentication> ReqwestIndexKparDownloadedProject<Policy> {
         client: reqwest_middleware::ClientWithMiddleware,
         auth_policy: Arc<Policy>,
         expected_size: NonZeroU64,
-        expected_kpar_sha256: String,
+        expected_kpar_sha256: Sha256HexDigest,
     ) -> Self {
         Self {
             url,
@@ -430,7 +430,7 @@ async fn download<Policy: HTTPAuthentication>(
     file.sync_all()
         .map_err(|e| FsIoError::WriteFile(archive_path.clone(), e))?;
 
-    let computed_hash = lowercase_hex(hasher.finalize());
+    let computed_hash = Sha256HexDigest::from_hash(hasher.finalize());
     if let Some(expected) = expected
         && computed_hash != expected.sha256_hex
     {

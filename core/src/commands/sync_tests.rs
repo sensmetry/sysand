@@ -7,7 +7,6 @@ use std::{collections::HashMap, num::NonZeroU64};
 use fluent_uri::Iri;
 use indexmap::IndexMap;
 use semver::Version;
-use typed_path::Utf8UnixPathBuf;
 
 use crate::{
     env::{
@@ -16,9 +15,19 @@ use crate::{
     },
     lock::{Lock, Project, Source},
     model::{InterchangeProjectInfo, InterchangeProjectMetadata, ProjectName, ProjectPublisher},
+    paths::{DirectoryPath, EditablePath, FilePath},
     project::{ProjectChecksum, ProjectRead as _, memory::InMemoryProject},
     sync::{SyncError, SyncOutcome, SyncedProject, do_sync, try_install},
+    utils::Sha256HexDigest,
 };
+
+fn digest(hex: &str) -> Sha256HexDigest {
+    Sha256HexDigest::parse(hex.to_owned()).unwrap()
+}
+
+fn checked_dir(path: &str) -> DirectoryPath {
+    DirectoryPath::parse(path).unwrap()
+}
 
 fn new_env() -> MemoryStorageEnvironment<InMemoryProject> {
     MemoryStorageEnvironment::<InMemoryProject>::new()
@@ -86,8 +95,12 @@ fn installed_projects_are_found() {
     );
 
     assert_eq!(
-        env.has_version_verified(uri, &version, &ProjectChecksum::Project(String::from("00")))
-            .unwrap(),
+        env.has_version_verified(
+            uri,
+            &version,
+            &ProjectChecksum::Project(digest(&"0".repeat(64)))
+        )
+        .unwrap(),
         ProjectChecksumResult::Mismatch
     );
 
@@ -136,7 +149,7 @@ fn try_install_fails_to_install_wrong_checksum() {
     let storage = storage_example();
 
     let uri = "urn:kpar:install_test";
-    let checksum = ProjectChecksum::Project("00".to_owned());
+    let checksum = ProjectChecksum::Project(digest(&"0".repeat(64)));
     let mut env = new_env();
 
     let SyncError::BadChecksum {
@@ -160,9 +173,9 @@ fn try_install_fails_to_install_wrong_checksum() {
     assert_eq!(expected, checksum);
     assert_eq!(
         actual,
-        ProjectChecksum::Project(
-            "9612357c41e64a174582b813ca2f1695fd11baf7166624ea2bdf76b406ee2d71".to_owned()
-        )
+        ProjectChecksum::Project(digest(
+            "9612357c41e64a174582b813ca2f1695fd11baf7166624ea2bdf76b406ee2d71"
+        ))
     );
 
     let uris: Vec<String> = env
@@ -220,15 +233,15 @@ fn has_version_verified_version_not_found_for_known_uri() {
 
 // --- do_sync outcome ------------------------------------------------------
 
-type NoRemoteSrc = fn(&Iri<String>, String) -> Result<InMemoryProject, !>;
-type NoKparPath = fn(Utf8UnixPathBuf, NonZeroU64, String) -> InMemoryProject;
-type NoRemoteKpar = fn(&Iri<String>, NonZeroU64, String) -> Result<InMemoryProject, !>;
+type NoRemoteSrc = fn(&Iri<String>, Sha256HexDigest) -> Result<InMemoryProject, !>;
+type NoKparPath = fn(FilePath, NonZeroU64, Sha256HexDigest) -> InMemoryProject;
+type NoRemoteKpar = fn(&Iri<String>, NonZeroU64, Sha256HexDigest) -> Result<InMemoryProject, !>;
 type NoGit = fn(&Iri<String>) -> Result<InMemoryProject, !>;
-type NoEditable = fn(Utf8UnixPathBuf) -> Result<InMemoryProject, !>;
+type NoEditable = fn(EditablePath) -> Result<InMemoryProject, !>;
 
 const URI: &str = "urn:kpar:install_test";
 
-fn example_checksum() -> String {
+fn example_checksum() -> Sha256HexDigest {
     match storage_example().checksum_canonical_variant().unwrap() {
         ProjectChecksum::Project(c) | ProjectChecksum::Kpar(c) => c,
     }
@@ -243,7 +256,7 @@ fn local_src_entry() -> Project {
         identifiers: vec![URI.into()],
         usages: vec![],
         sources: vec![Source::LocalSrc {
-            src_path: "install_test".into(),
+            src_path: checked_dir("install_test"),
             checksum: example_checksum(),
         }],
     }
@@ -269,7 +282,7 @@ fn run_sync(
         lock,
         env,
         None::<NoEditable>,
-        Some(|_src_path: Utf8UnixPathBuf| storage_example()),
+        Some(|_src_path: DirectoryPath| storage_example()),
         None::<NoRemoteSrc>,
         None::<NoKparPath>,
         None::<NoRemoteKpar>,
@@ -361,7 +374,7 @@ fn run_sync_git(
         lock,
         env,
         None::<NoEditable>,
-        None::<fn(Utf8UnixPathBuf) -> InMemoryProject>,
+        None::<fn(DirectoryPath) -> InMemoryProject>,
         None::<NoRemoteSrc>,
         None::<NoKparPath>,
         None::<NoRemoteKpar>,

@@ -2,7 +2,8 @@
 // SPDX-FileCopyrightText: © 2025 Sysand contributors <opensource@sensmetry.com>
 
 use crate::paths::{
-    NormalizeError, RelativizePathError, ResolvePathError, normalize_relative, relativize_path_in,
+    EditablePath, LockfilePathError, NormalizeError, ResolvePathError, normalize_relative,
+    relativize_path_in,
 };
 use std::{
     fs::File,
@@ -33,7 +34,7 @@ use crate::{
         utils::{ToPathBuf as _, wrapfs},
         version_and_usage_by_definition,
     },
-    utils::format_err,
+    utils::{Sha256HexDigest, format_err},
 };
 
 use super::{
@@ -79,13 +80,13 @@ pub struct LocalSrcProject {
     /// E.g. if used in lockfile would be the path relative to the lockfile.
     // TODO: Consider removing this and replacing it with some way of
     // relativizing `project_path` at the call site of .sources().
-    nominal_path: Option<Utf8UnixPathBuf>,
+    nominal_path: Option<EditablePath>,
     /// Path used when locating the project internally.
     /// Should be absolute.
     project_path: Utf8PathBuf,
     // TODO: enforce that the project matches the checksum if provided
     // before reading; see LocalKparProject for example
-    expected_checksum: Option<String>,
+    expected_checksum: Option<Sha256HexDigest>,
     /// The manifest of a workspace member, resolved by its workspace.
     ///
     /// A member's manifest may carry inheritance markers, which resolve only
@@ -98,7 +99,7 @@ pub struct LocalSrcProject {
 impl LocalSrcProject {
     /// Access the project. No invariants will be checked. If `nominal_path` is provided,
     /// `sources()` will work.
-    pub fn new_access(path: impl Into<Utf8PathBuf>, nominal_path: Option<Utf8UnixPathBuf>) -> Self {
+    pub fn new_access(path: impl Into<Utf8PathBuf>, nominal_path: Option<EditablePath>) -> Self {
         Self {
             nominal_path,
             project_path: path.into(),
@@ -112,8 +113,8 @@ impl LocalSrcProject {
     /// install time), sparing a hash of the whole project tree.
     pub fn new_access_with_checksum(
         path: impl Into<Utf8PathBuf>,
-        nominal_path: Option<Utf8UnixPathBuf>,
-        checksum: String,
+        nominal_path: Option<EditablePath>,
+        checksum: Sha256HexDigest,
     ) -> Self {
         Self {
             expected_checksum: Some(checksum),
@@ -138,7 +139,7 @@ impl LocalSrcProject {
     /// manifest its workspace resolved to `manifest`.
     pub fn new_member(
         path: impl Into<Utf8PathBuf>,
-        nominal_path: Option<Utf8UnixPathBuf>,
+        nominal_path: Option<EditablePath>,
         manifest: ResolvedProject,
     ) -> Self {
         Self::new_access(path, nominal_path).with_member(manifest)
@@ -157,11 +158,11 @@ impl LocalSrcProject {
         self.project_path = path.into();
     }
 
-    pub fn nominal_path(&self) -> Option<&Utf8UnixPath> {
-        self.nominal_path.as_deref()
+    pub fn nominal_path(&self) -> Option<&EditablePath> {
+        self.nominal_path.as_ref()
     }
 
-    pub fn set_nominal_path(&mut self, path: Option<Utf8UnixPathBuf>) {
+    pub fn set_nominal_path(&mut self, path: Option<EditablePath>) {
         self.nominal_path = path;
     }
 
@@ -429,7 +430,7 @@ impl LocalSrcProject {
     }
 
     /// The project's hash, which only a json project has.
-    fn project_checksum(&self) -> Result<String, LocalSrcError> {
+    fn project_checksum(&self) -> Result<Sha256HexDigest, LocalSrcError> {
         if let Some(checksum) = &self.expected_checksum {
             return Ok(checksum.clone());
         }
@@ -585,7 +586,7 @@ pub enum LocalSrcError {
         "cannot construct a relative path from the workspace/project
         directory to one of its dependencies' directory"
     )]
-    ImpossibleRelativePath(#[from] RelativizePathError),
+    ImpossibleRelativePath(#[from] LockfilePathError),
 }
 
 impl From<FsIoError> for LocalSrcError {
@@ -665,10 +666,13 @@ impl ProjectRead for LocalSrcProject {
     // should they be verified to match the project?
     fn sources(&self, ctx: &ProjectContext) -> Result<Vec<Source>, Self::Error> {
         let checksum = self.project_checksum()?;
-        let src_path = ctx
-            .lockfile_path(self.nominal_path.as_ref(), &self.project_path)?
-            .into_string()
-            .into();
+        let nominal = self
+            .nominal_path
+            .clone()
+            .map(EditablePath::into_directory)
+            .transpose()
+            .map_err(LockfilePathError::from)?;
+        let src_path = ctx.lockfile_path(nominal.as_ref(), &self.project_path)?;
         Ok(vec![Source::LocalSrc { src_path, checksum }])
     }
 

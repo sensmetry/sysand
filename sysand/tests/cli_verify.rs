@@ -17,10 +17,17 @@ use sysand_core::{
     model::{ProjectName, ProjectPublisher},
     project::{ProjectRead as _, local_src::LocalSrcProject},
 };
-use typed_path::Utf8UnixPathBuf;
 
 mod common;
 pub use common::*;
+
+fn checked_dir(path: &str) -> sysand_core::paths::DirectoryPath {
+    sysand_core::paths::DirectoryPath::parse(path).unwrap()
+}
+
+fn checked_editable(path: &str) -> sysand_core::paths::EditablePath {
+    sysand_core::paths::EditablePath::parse(path).unwrap()
+}
 
 /// Writes a `.project.json` app by hand: a `urn:` resource usage cannot be
 /// declared by a `model.toml` project.
@@ -58,7 +65,7 @@ fn synced_app(deps: &[&str]) -> Result<(Utf8TempDir, Utf8PathBuf), Box<dyn Error
             .map(|dep| Usage::from_str_unchecked(&format!("urn:{dep}")))
             .collect(),
         sources: vec![Source::Editable {
-            editable: Utf8UnixPathBuf::from("."),
+            editable: checked_editable("."),
         }],
     }];
     for dep in deps {
@@ -75,7 +82,7 @@ fn synced_app(deps: &[&str]) -> Result<(Utf8TempDir, Utf8PathBuf), Box<dyn Error
             identifiers: vec![format!("urn:{dep}")],
             usages: vec![],
             sources: vec![Source::LocalSrc {
-                src_path: Utf8UnixPathBuf::from(format!("deps/{dep}")),
+                src_path: checked_dir(&format!("deps/{dep}")),
                 checksum,
             }],
         });

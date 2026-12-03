@@ -9,6 +9,7 @@ use std::{
 use thiserror::Error;
 
 use crate::project::VersionAndUsage;
+use crate::utils::Sha256HexDigest;
 #[cfg(feature = "filesystem")]
 use crate::workspace::model_toml::Workspace;
 use crate::{
@@ -177,7 +178,9 @@ impl<HigherProject: ProjectRead, LowerProject: ProjectRead> ProjectRead
         }
     }
 
-    fn checksum_canonical_hex(&self) -> Result<Option<String>, CanonicalizationError<Self::Error>> {
+    fn checksum_canonical_hex(
+        &self,
+    ) -> Result<Option<Sha256HexDigest>, CanonicalizationError<Self::Error>> {
         match self {
             Self::HigherProject(project) => project
                 .checksum_canonical_hex()
