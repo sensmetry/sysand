@@ -9,6 +9,7 @@ import json
 from pathlib import Path
 
 import pytest
+from conftest import write_json_project
 from mockindex import DEPENDENT, LIBRARY, MockIndex, usage
 
 import sysand
@@ -21,9 +22,17 @@ def resolution(index: MockIndex) -> sysand.Resolution:
 
 
 def project_with(tmp_path: Path, usages: list[dict]) -> Path:
+    """A json project with the given usages.
+
+    Written by hand, as json: one of these tests asserts on a
+    constraint-less usage, and `model.toml` has no index usage without a
+    version constraint. `lock` itself works on either format,
+    so what is lost here is only that these tests do not exercise the
+    toml path -- see the note in `sysand/tests/cli_lock.rs`.
+    """
     root = tmp_path / "proj"
     root.mkdir()
-    sysand.init(project_dir=root, name="proj", publisher="acme", version="1.0.0")
+    write_json_project(root, "acme", "proj", "1.0.0")
     manifest = json.loads((root / ".project.json").read_text())
     manifest["usage"] = usages
     (root / ".project.json").write_text(json.dumps(manifest, indent=2) + "\n")
@@ -182,12 +191,13 @@ def test_lock_not_in_project(tmp_path: Path, mock_index: MockIndex) -> None:
     assert "not inside a project" in str(excinfo.value)
 
 
+@pytest.mark.parametrize("keyed_by_iri", [True, False])
 def test_lock_provided_project_is_not_fetched(
-    tmp_path: Path, mock_index: MockIndex
+    tmp_path: Path, mock_index: MockIndex, keyed_by_iri: bool
 ) -> None:
     root = project_with(tmp_path, [usage(DEP, ">=1.0.0")])
+    # Without `iri`, the project is provided under its own publisher and name
     provided: sysand.ProvidedProject = {
-        "iri": DEP,
         "info": {
             "name": "dep",
             "publisher": "mock",
@@ -208,6 +218,8 @@ def test_lock_provided_project_is_not_fetched(
             "checksum": None,
         },
     }
+    if keyed_by_iri:
+        provided["iri"] = DEP
 
     result = sysand.lock(
         path=root, resolution=resolution(mock_index), provided=[provided], write=False
@@ -217,6 +229,41 @@ def test_lock_provided_project_is_not_fetched(
     assert dep["version"] == "1.2.0"
     assert dep["sources"] == [], "a provided project has nothing to install"
     assert mock_index.requests("*/versions.json") == []
+
+
+def test_lock_provided_project_needs_a_publisher_or_iri(
+    tmp_path: Path, mock_index: MockIndex
+) -> None:
+    root = project_with(tmp_path, [usage(DEP, ">=1.0.0")])
+    provided: sysand.ProvidedProject = {
+        "info": {
+            "name": "dep",
+            "publisher": None,
+            "description": None,
+            "version": "1.2.0",
+            "license": None,
+            "maintainer": [],
+            "website": None,
+            "topic": [],
+            "usage": [],
+        },
+        "meta": {
+            "index": {},
+            "created": "2026-01-01T00:00:00Z",
+            "metamodel": None,
+            "includes_derived": None,
+            "includes_implied": None,
+            "checksum": None,
+        },
+    }
+
+    with pytest.raises(ValueError, match="declares no publisher; give it an `iri`"):
+        sysand.lock(
+            path=root,
+            resolution=resolution(mock_index),
+            provided=[provided],
+            write=False,
+        )
 
 
 def test_lock_auth(tmp_path: Path, mock_index: MockIndex) -> None:
@@ -251,21 +298,19 @@ def test_lock_fails_on_a_broken_index_version(
     with pytest.raises(sysand.SolveError) as excinfo:
         sysand.lock(path=root, resolution=resolution(mock_index), write=False)
     message = str(excinfo.value)
-    assert (
-        "version 1.1.0 offered for index usage `mock/dep` (^1) is not a valid project"
-        in message
-    )
-    assert "exclude it with a version constraint" in message
-    assert "one of its usages is invalid" in message
+    assert "version 1.1.0 advertises an invalid usage" in message
+    assert "malformed `pkg:sysand` IRI `pkg:sysand/Acme/Lib`" in message
+    assert "can be normalized to `pkg:sysand/acme/lib`" in message
 
-    # Ruled out by the constraint, it does not stand in the way
+    # A constraint that rules the version out does not skip it
     (tmp_path / "narrow").mkdir()
     root = project_with(
         tmp_path / "narrow",
         [{"publisher": "mock", "name": "dep", "versionConstraint": "~1.0"}],
     )
-    result = sysand.lock(path=root, resolution=resolution(mock_index), write=False)
-    assert by_name(result, "dep")["version"] == "1.0.0"
+    with pytest.raises(sysand.SolveError) as excinfo:
+        sysand.lock(path=root, resolution=resolution(mock_index), write=False)
+    assert "version 1.1.0 advertises an invalid usage" in str(excinfo.value)
 
 
 def test_lock_index_usage_spelled_unlike_the_project(

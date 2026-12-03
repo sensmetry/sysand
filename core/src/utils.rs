@@ -15,10 +15,9 @@ use icu_properties::{
     props::{BidiControl, DefaultIgnorableCodePoint, GeneralCategory, XidContinue},
 };
 use indexmap::IndexSet;
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use sha2::{Digest as _, Sha256};
 use thiserror::Error;
-use typed_path::{Utf8UnixPath, Utf8UnixPathBuf, Utf8WindowsPath};
 
 use crate::project::{memory::InMemoryProject, utils::Identifier};
 
@@ -119,9 +118,98 @@ pub fn sha256_lowercase_hex(data: impl AsRef<[u8]>) -> String {
     lowercase_hex(Sha256::digest(data))
 }
 
+/// Whether `hex` is a sha256 digest as [`sha256_lowercase_hex`] writes it: 64
+/// lowercase hex characters.
+pub fn is_lowercase_sha256_hex(hex: &str) -> bool {
+    hex.len() == 64
+        && hex
+            .bytes()
+            .all(|c| c.is_ascii_digit() || matches!(c, b'a'..=b'f'))
+}
+
 /// Encode `bytes` as lowercase hex string
 pub fn lowercase_hex(bytes: Array<u8, typenum::U32>) -> String {
     hex::encode(bytes)
+}
+
+/// A SHA-256 digest written as 64 lowercase hex characters.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[serde(try_from = "String", into = "String")]
+pub struct Sha256HexDigest(String);
+
+/// A string that is not a [`Sha256HexDigest`].
+#[derive(Debug, Clone, PartialEq, Eq, Error)]
+#[error("`{0}` is not a SHA-256 digest (64 lowercase hexadecimal characters)")]
+pub struct InvalidSha256HexDigest(pub String);
+
+impl Sha256HexDigest {
+    /// The digest of `data`.
+    pub fn of(data: impl AsRef<[u8]>) -> Self {
+        Self::from_hash(Sha256::digest(data))
+    }
+
+    /// The digest a SHA-256 hasher produced.
+    pub fn from_hash(hash: Array<u8, typenum::U32>) -> Self {
+        Self(lowercase_hex(hash))
+    }
+
+    pub fn parse(hex: String) -> Result<Self, InvalidSha256HexDigest> {
+        if is_lowercase_sha256_hex(&hex) {
+            Ok(Self(hex))
+        } else {
+            Err(InvalidSha256HexDigest(hex))
+        }
+    }
+
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+
+    pub fn into_string(self) -> String {
+        self.0
+    }
+}
+
+impl std::fmt::Display for Sha256HexDigest {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+impl TryFrom<String> for Sha256HexDigest {
+    type Error = InvalidSha256HexDigest;
+
+    fn try_from(value: String) -> Result<Self, Self::Error> {
+        Self::parse(value)
+    }
+}
+
+impl From<Sha256HexDigest> for String {
+    fn from(value: Sha256HexDigest) -> Self {
+        value.0
+    }
+}
+
+#[cfg(feature = "python")]
+impl<'py> pyo3::IntoPyObject<'py> for &Sha256HexDigest {
+    type Target = pyo3::types::PyString;
+    type Output = pyo3::Bound<'py, Self::Target>;
+    type Error = !;
+
+    fn into_pyobject(self, py: pyo3::Python<'py>) -> Result<Self::Output, Self::Error> {
+        Ok(pyo3::types::PyString::new(py, &self.0))
+    }
+}
+
+#[cfg(feature = "python")]
+impl<'py> pyo3::IntoPyObject<'py> for Sha256HexDigest {
+    type Target = pyo3::types::PyString;
+    type Output = pyo3::Bound<'py, Self::Target>;
+    type Error = !;
+
+    fn into_pyobject(self, py: pyo3::Python<'py>) -> Result<Self::Output, Self::Error> {
+        (&self).into_pyobject(py)
+    }
 }
 
 /// Return the deduplicated, in-order list of SPDX identifiers (licenses plus
@@ -148,235 +236,6 @@ pub(crate) fn license_file_stems(expression: &spdx::Expression) -> IndexSet<Stri
     stems
 }
 
-#[derive(Error, Debug)]
-pub enum RelativeUnixPathError {
-    #[error("path `{path}` is absolute")]
-    Absolute { path: String },
-    #[error(
-        "path `{path}` contains a backslash `\\`;\n\
-        backslash is not allowed in paths to preserve consistent\n\
-        interpretation across different operating systems;\n\
-        backslash could be present because the path is Windows path"
-    )]
-    ContainsBackslash { path: String },
-    #[error(
-        "path `{path}` contains two consecutive\n\
-        directory separators `/`, which is forbidden"
-    )]
-    ContainsDoubleSlash { path: String },
-    /// Contains `.` component
-    #[error("path `{path}` contains a forbidden relative component `.`")]
-    ContainsCurrent { path: String },
-    /// Contains `..` component
-    #[error("path `{path}` contains a forbidden relative component `..`")]
-    ContainsParent { path: String },
-    #[error("path `{path:?}` contains a NULL character")]
-    ContainsNull { path: String },
-    #[error(
-        "path `{path}` is a directory path\n\
-        (ends with a separator `/`), but a file path was expected"
-    )]
-    DirectoryPath { path: String },
-}
-
-// TODO: use newtypes for different kinds of paths
-//
-// Some rules should not be enforced at parse time; they are more like
-// normalization:
-// - no `.` components
-// - no trailing slashes - this must not fail parsing for dirs
-//
-// Desirable variants of relative paths:
-// - file subpath: no relative components, no trailing slash:
-//   - meta.index
-//   - meta.checksum
-// - file path: no trailing slash:
-//   - some OverrideSource paths
-// - directory path:
-//   - some OverrideSource paths
-// - directory subpath:
-//   - env.toml paths
-
-/// What the path is intended to be
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum RelativePathKind {
-    /// No relative components, no trailing slash
-    SubFile,
-    /// No trailing slash
-    File,
-    /// No relative components, may have trailing slash
-    SubDirectory,
-    /// No restrictions
-    Directory,
-}
-
-impl RelativePathKind {
-    fn is_file(self) -> bool {
-        match self {
-            Self::SubFile | Self::File => true,
-            Self::SubDirectory | Self::Directory => false,
-        }
-    }
-
-    fn allow_relative_components(self) -> bool {
-        match self {
-            Self::SubFile | Self::SubDirectory => false,
-            Self::File | Self::Directory => true,
-        }
-    }
-}
-
-// TODO: use this in config and env validation
-
-/// Parse a relative file path that uses `/` as separator.
-/// If `allow_relative_components == true`, components `.` and `..` are allowed.
-/// Trailing slash is not allowed.
-pub fn parse_relative_unix_path(
-    path: &str,
-    kind: RelativePathKind,
-) -> Result<&Utf8UnixPath, RelativeUnixPathError> {
-    // Path "." is always allowed for directories
-    if !kind.is_file() && path == "." {
-        return Ok(Utf8UnixPath::new(path));
-    }
-
-    // Check for Windows and Unix absolute paths
-    if Utf8WindowsPath::new(&path).is_absolute() || path.starts_with('/') {
-        return Err(RelativeUnixPathError::Absolute {
-            path: path.to_owned(),
-        });
-    }
-
-    for c in path.bytes() {
-        if c == b'\0' {
-            return Err(RelativeUnixPathError::ContainsNull {
-                path: path.to_owned(),
-            });
-        } else if c == b'\\' {
-            return Err(RelativeUnixPathError::ContainsBackslash {
-                path: path.to_owned(),
-            });
-        }
-    }
-    let stripped = if let Some(s) = path.strip_suffix('/') {
-        if kind.is_file() {
-            return Err(RelativeUnixPathError::DirectoryPath {
-                path: path.to_owned(),
-            });
-        } else {
-            s
-        }
-    } else {
-        path
-    };
-
-    // Manually split into components, `Utf8UnixPath::components()` does
-    // some normalization, which is undesirable here
-    for c in stripped.split('/') {
-        if c.is_empty() {
-            // trailing slash is already stripped, and the path is
-            // not absolute, so the only way for it to contain an empty
-            // component is to have two consecutive slashes
-            return Err(RelativeUnixPathError::ContainsDoubleSlash {
-                path: path.to_owned(),
-            });
-        }
-        if !kind.allow_relative_components() {
-            if c == "." {
-                return Err(RelativeUnixPathError::ContainsCurrent {
-                    path: path.to_owned(),
-                });
-            } else if c == ".." {
-                return Err(RelativeUnixPathError::ContainsParent {
-                    path: path.to_owned(),
-                });
-            }
-        }
-    }
-
-    Ok(Utf8UnixPath::new(path))
-}
-
-/// Why a `/`-separated path relative to some root is not one, as
-/// [`normalize_relative`] decides it.
-///
-/// This is the normalizing sibling of [`RelativeUnixPathError`]: that one
-/// rejects `.` and `..` components outright (and is what
-/// [`parse_relative_unix_path`] reports), while this one resolves them and
-/// then complains only about what the resolved path says — that it leaves
-/// the root, or that it *is* the root.
-#[derive(Error, Debug, Clone, PartialEq, Eq)]
-pub enum NormalizeRelativeError {
-    #[error("path `{path}` is absolute, but a path relative to the root was expected")]
-    Absolute { path: String },
-    #[error(
-        "path `{path}` contains a backslash `\\`;\n\
-        backslash is not allowed in paths to preserve consistent\n\
-        interpretation across different operating systems;\n\
-        backslash could be present because the path is Windows path"
-    )]
-    ContainsBackslash { path: String },
-    #[error("path `{path}` contains a NULL character")]
-    ContainsNull { path: String },
-    #[error("path `{path}` points above the root it is relative to")]
-    EscapesRoot { path: String },
-    #[error("path `{path}` is the root it is relative to, not a path inside it")]
-    IsRoot { path: String },
-}
-
-/// Lexically normalize a `/`-separated relative path: a leading `./` and
-/// inner `.`/`..` components are resolved, repeated slashes are collapsed
-/// and a trailing slash is dropped, without touching the filesystem.
-///
-/// A manifest admits `members`/`exclude` entries only in the form this
-/// produces, and the commands that write them convert what they are given
-/// into it with this. Unlike [`parse_relative_unix_path`] it resolves `.`
-/// and `..` components rather than rejecting them, which is what a
-/// command needs for a path a user typed. Absolute paths (Unix and
-/// Windows alike), backslashes and NUL characters are rejected here
-/// exactly as they are there, so that no path this crate accepts depends
-/// on the platform it is read on.
-pub fn normalize_relative(path: &str) -> Result<Utf8UnixPathBuf, NormalizeRelativeError> {
-    if Utf8WindowsPath::new(&path).is_absolute() || path.starts_with('/') {
-        return Err(NormalizeRelativeError::Absolute {
-            path: path.to_owned(),
-        });
-    }
-    for c in path.bytes() {
-        if c == b'\0' {
-            return Err(NormalizeRelativeError::ContainsNull {
-                path: path.to_owned(),
-            });
-        } else if c == b'\\' {
-            return Err(NormalizeRelativeError::ContainsBackslash {
-                path: path.to_owned(),
-            });
-        }
-    }
-
-    let mut segments: Vec<&str> = Vec::new();
-    for segment in path.split('/') {
-        match segment {
-            "" | "." => {}
-            ".." => {
-                if segments.pop().is_none() {
-                    return Err(NormalizeRelativeError::EscapesRoot {
-                        path: path.to_owned(),
-                    });
-                }
-            }
-            segment => segments.push(segment),
-        }
-    }
-    if segments.is_empty() {
-        return Err(NormalizeRelativeError::IsRoot {
-            path: path.to_owned(),
-        });
-    }
-
-    Ok(Utf8UnixPathBuf::from(segments.join("/")))
-}
-
 pub fn to_pretty_json_string<T: Serialize>(value: &T) -> String {
     // If this fails, it's a bug
     let mut serialized = serde_json::to_string_pretty(value).unwrap();
@@ -399,6 +258,7 @@ pub fn format_expiry_utc(expires_at: &jiff::Timestamp) -> String {
 pub fn is_newer_format_version(version: &str, current: &str) -> bool {
     fn parse(version: &str) -> Option<(u64, u64)> {
         let (major, minor) = version.split_once('.')?;
+        // ast-grep-ignore: dot-ok
         Some((major.parse().ok()?, minor.parse().ok()?))
     }
     match (parse(version), parse(current)) {

@@ -10,6 +10,7 @@ test may touch."""
 from __future__ import annotations
 
 import json
+from pathlib import Path
 
 import pytest
 from mockindex import LIBRARY, MockIndex
@@ -23,12 +24,14 @@ def resolution(index: MockIndex) -> sysand.Resolution:
     return sysand.Resolution(default_index=[index.url], use_config=False)
 
 
-def test_versions_lists_highest_first_with_one_request(mock_index: MockIndex) -> None:
+def test_versions_lists_highest_first_with_one_request(
+    tmp_path: Path, mock_index: MockIndex
+) -> None:
     mock_index.publish(IRI, "0.10.3")
     mock_index.publish(IRI, "1.0.0")
     mock_index.publish(IRI, "0.11.0")
 
-    listing = sysand.versions(iri=IRI, resolution=resolution(mock_index))
+    listing = sysand.versions(path=tmp_path, iri=IRI, resolution=resolution(mock_index))
 
     assert listing == {
         "iri": IRI,
@@ -42,39 +45,85 @@ def test_versions_lists_highest_first_with_one_request(mock_index: MockIndex) ->
     assert mock_index.requests("*/project.kpar") == []
 
 
-def test_versions_of_a_purl(mock_index: MockIndex) -> None:
+def test_versions_of_a_purl(tmp_path: Path, mock_index: MockIndex) -> None:
     mock_index.publish(LIBRARY, "0.10.3")
 
-    listing = sysand.versions(iri=LIBRARY, resolution=resolution(mock_index))
+    listing = sysand.versions(
+        path=tmp_path, iri=LIBRARY, resolution=resolution(mock_index)
+    )
 
     assert listing["iri"] == LIBRARY
     assert listing["versions"] == ["0.10.3"]
 
 
-def test_versions_not_found(mock_index: MockIndex) -> None:
+def test_versions_by_publisher_and_name(tmp_path: Path, mock_index: MockIndex) -> None:
+    mock_index.publish(LIBRARY, "0.10.3")
+    mock_index.publish(LIBRARY, "0.11.0")
+
+    listing = sysand.versions(
+        path=tmp_path,
+        publisher="mock",
+        name="library",
+        resolution=resolution(mock_index),
+    )
+
+    assert listing == {
+        "iri": LIBRARY,
+        "versions": ["0.11.0", "0.10.3"],
+        "ignored": [],
+    }
+
+
+def test_versions_takes_one_form(tmp_path: Path, mock_index: MockIndex) -> None:
+    res = resolution(mock_index)
+    for named in [
+        {},
+        {"publisher": "mock"},
+        {"iri": LIBRARY, "publisher": "mock", "name": "library"},
+    ]:
+        with pytest.raises(TypeError, match="versions()"):
+            sysand.versions(path=tmp_path, resolution=res, **named)  # type: ignore[call-overload]
+    # Only spellings an index can route are accepted
+    with pytest.raises(ValueError, match="Foo & Bar"):
+        sysand.versions(
+            path=tmp_path, publisher="Foo & Bar", name="library", resolution=res
+        )
+    with pytest.raises(ValueError, match="invalid IRI `mock/library`"):
+        sysand.versions(path=tmp_path, iri="mock/library", resolution=res)
+    assert mock_index.requests("*/versions.json") == []
+
+
+def test_versions_not_found(tmp_path: Path, mock_index: MockIndex) -> None:
     mock_index.publish(IRI, "1.0.0")
 
     with pytest.raises(sysand.NotFoundError) as excinfo:
-        sysand.versions(iri="urn:kpar:absent", resolution=resolution(mock_index))
+        sysand.versions(
+            path=tmp_path, iri="urn:kpar:absent", resolution=resolution(mock_index)
+        )
     assert excinfo.value.wrote is False
 
     with pytest.raises(sysand.NotFoundError):
-        sysand.versions(iri=IRI, resolution=sysand.Resolution(use_index=False))
+        sysand.versions(
+            path=tmp_path, iri=IRI, resolution=sysand.Resolution(use_index=False)
+        )
     assert mock_index.requests("*/versions.json") == [
         MockIndex.versions_path("urn:kpar:absent")
     ]
 
 
-def test_versions_auth(mock_index: MockIndex, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_versions_auth(
+    tmp_path: Path, mock_index: MockIndex, monkeypatch: pytest.MonkeyPatch
+) -> None:
     mock_index.publish(IRI, "1.0.0")
     mock_index.require_bearer("s3cret")
     res = resolution(mock_index)
     glob = mock_index.url + "**"
 
     with pytest.raises(sysand.AuthError):
-        sysand.versions(iri=IRI, resolution=res)
+        sysand.versions(path=tmp_path, iri=IRI, resolution=res)
 
     listing = sysand.versions(
+        path=tmp_path,
         iri=IRI,
         resolution=res,
         auth=sysand.AuthPolicy.bearer(url_glob=glob, token="s3cret"),
@@ -84,12 +133,15 @@ def test_versions_auth(mock_index: MockIndex, monkeypatch: pytest.MonkeyPatch) -
     monkeypatch.setenv("SYSAND_CRED_TEST", glob)
     monkeypatch.setenv("SYSAND_CRED_TEST_BEARER_TOKEN", "s3cret")
     listing = sysand.versions(
-        iri=IRI, resolution=res, auth=sysand.AuthPolicy.from_env(keyring=False)
+        path=tmp_path,
+        iri=IRI,
+        resolution=res,
+        auth=sysand.AuthPolicy.from_env(keyring=False),
     )
     assert listing["versions"] == ["1.0.0"]
 
 
-def test_versions_index_protocol_error(mock_index: MockIndex) -> None:
+def test_versions_index_protocol_error(tmp_path: Path, mock_index: MockIndex) -> None:
     mock_index.publish(IRI, "1.0.0")
     path = MockIndex.versions_path(IRI)
     good = json.loads(
@@ -110,9 +162,9 @@ def test_versions_index_protocol_error(mock_index: MockIndex) -> None:
     # Valid JSON that violates the protocol: ascending order.
     mock_index.override(path, json.dumps(good).encode())
     with pytest.raises(sysand.IndexProtocolError) as excinfo:
-        sysand.versions(iri=IRI, resolution=resolution(mock_index))
+        sysand.versions(path=tmp_path, iri=IRI, resolution=resolution(mock_index))
     assert excinfo.value.wrote is False
 
     mock_index.override(path, b"{not json")
     with pytest.raises(sysand.IndexProtocolError):
-        sysand.versions(iri=IRI, resolution=resolution(mock_index))
+        sysand.versions(path=tmp_path, iri=IRI, resolution=resolution(mock_index))

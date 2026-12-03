@@ -5,12 +5,14 @@ use std::{
     collections::HashMap,
     io::{Cursor, Read as _},
 };
+use sysand_core::project::VersionAndUsage;
 
 use sysand_core::{
     manifest::edit::DocumentMut,
     model::{InterchangeProjectInfoRaw, InterchangeProjectMetadataRaw},
     project::{
-        CanonicalizationError, ProjectChecksum, ProjectMut, ProjectRead, memory::InMemoryProject,
+        CanonicalizationError, ProjectChecksum, ProjectDefinition, ProjectMut, ProjectRead,
+        memory::InMemoryProject,
     },
 };
 
@@ -18,6 +20,10 @@ use sysand_core::{
 // TODO: Find a better solution (that works both inside and outside sysand_core)
 use sysand_core::{context::ProjectContext, lock::Source};
 use typed_path::Utf8UnixPath;
+
+fn digest(hex: &str) -> sysand_core::utils::Sha256HexDigest {
+    sysand_core::utils::Sha256HexDigest::parse(hex.to_owned()).unwrap()
+}
 
 #[derive(ProjectRead)]
 enum OneVariantProjectRead {
@@ -33,6 +39,17 @@ enum TwoVariantProjectRead {
 #[derive(ProjectRead, ProjectMut)]
 enum OneVariantProjectMut {
     Variant(InMemoryProject),
+}
+
+/// The json project the documents are.
+fn json_project(
+    info: &InterchangeProjectInfoRaw,
+    meta: &InterchangeProjectMetadataRaw,
+) -> sysand_core::project::ManifestSnapshot {
+    sysand_core::project::ManifestSnapshot::from_definition(
+        sysand_core::project::JsonDefinition::new(info.clone(), meta.clone())
+            .expect("valid documents"),
+    )
 }
 
 #[test]
@@ -68,8 +85,10 @@ fn macro_get_project() {
         usage: vec![],
     };
     let meta = InterchangeProjectMetadataRaw {
-        index: indexmap::IndexMap::new(),
-        created: "0000-00-00T00:00:00.123456789Z".to_owned(),
+        index: Some(indexmap::IndexMap::new()),
+        root: None,
+        exports: None,
+        created: "2000-01-01T00:00:00.123456789Z".to_owned(),
         metamodel: None,
         includes_derived: None,
         includes_implied: None,
@@ -84,7 +103,13 @@ fn macro_get_project() {
         source_may_offer_multiple_versions: false,
     });
 
-    assert_eq!(test_double.get_project().unwrap(), (Some(info), Some(meta)));
+    assert_eq!(
+        test_double
+            .get_project()
+            .unwrap()
+            .and_then(ProjectDefinition::into_json),
+        Some((info, meta))
+    );
 }
 
 #[test]
@@ -136,18 +161,27 @@ fn macro_put_info() {
     };
     let mut project = OneVariantProjectMut::Variant(InMemoryProject::new());
 
-    assert!(project.get_info().unwrap().is_none());
+    assert!(project.get_project().unwrap().is_none());
 
-    project.put_info(&info, false).unwrap();
+    project
+        .put_manifest(
+            &json_project(&info, &InterchangeProjectMetadataRaw::default()),
+            sysand_core::project::JsonDocuments::Info,
+            false,
+        )
+        .unwrap();
 
-    assert_eq!(project.get_info().unwrap().unwrap(), info);
+    let OneVariantProjectMut::Variant(inner) = &project;
+    assert_eq!(inner.info.as_ref(), Some(&info));
 }
 
 #[test]
 fn macro_put_meta() {
     let meta = InterchangeProjectMetadataRaw {
-        index: indexmap::IndexMap::new(),
-        created: "0000-00-00T00:00:00.123456789Z".to_owned(),
+        index: Some(indexmap::IndexMap::new()),
+        root: None,
+        exports: None,
+        created: "2000-01-01T00:00:00.123456789Z".to_owned(),
         metamodel: None,
         includes_derived: None,
         includes_implied: None,
@@ -155,11 +189,21 @@ fn macro_put_meta() {
     };
     let mut project = OneVariantProjectMut::Variant(InMemoryProject::new());
 
-    assert!(project.get_meta().unwrap().is_none());
+    assert!(project.get_project().unwrap().is_none());
 
-    project.put_meta(&meta, false).unwrap();
+    project
+        .put_manifest(
+            &json_project(
+                &InterchangeProjectInfoRaw::minimal("p".to_owned(), "1.0.0".to_owned()),
+                &meta,
+            ),
+            sysand_core::project::JsonDocuments::Meta,
+            false,
+        )
+        .unwrap();
 
-    assert_eq!(project.get_meta().unwrap().unwrap(), meta);
+    let OneVariantProjectMut::Variant(inner) = &project;
+    assert_eq!(inner.meta.as_ref(), Some(&meta));
 }
 
 #[test]
@@ -204,27 +248,24 @@ fn macro_generic_read() {
 /// info/meta/sources
 #[derive(Debug)]
 struct FixedDigestProject {
-    digest: String,
+    digest: sysand_core::utils::Sha256HexDigest,
 }
 
 impl ProjectRead for FixedDigestProject {
     type Error = !;
 
-    fn get_project(
-        &self,
-    ) -> Result<
-        (
-            Option<InterchangeProjectInfoRaw>,
-            Option<InterchangeProjectMetadataRaw>,
-        ),
-        Self::Error,
-    > {
-        // Intentionally return None/None: the test asserts the derived
-        // enum returns the *prefetched* digest directly; if the enum
-        // falls through to the trait default it would call `get_info`
-        // and `canonical_meta` here, see None, and return Ok(None) —
-        // which would fail the assertion below.
-        Ok((None, None))
+    fn format(&self) -> Result<sysand_core::project::ProjectFormat, Self::Error> {
+        Ok(sysand_core::project::ProjectFormat::Json)
+    }
+
+    fn get_project(&self) -> Result<Option<ProjectDefinition>, Self::Error> {
+        // No manifest: the derived enum must return the *prefetched* digest
+        // directly rather than fall through to the trait default.
+        Ok(None)
+    }
+
+    fn version_and_usage(&self) -> Result<Option<VersionAndUsage>, Self::Error> {
+        Ok(None)
     }
 
     type SourceReader<'a>
@@ -247,7 +288,10 @@ impl ProjectRead for FixedDigestProject {
         false
     }
 
-    fn checksum_canonical_hex(&self) -> Result<Option<String>, CanonicalizationError<Self::Error>> {
+    fn checksum_canonical_hex(
+        &self,
+    ) -> Result<Option<sysand_core::utils::Sha256HexDigest>, CanonicalizationError<Self::Error>>
+    {
         Ok(Some(self.digest.clone()))
     }
 
@@ -272,14 +316,14 @@ fn derive_forwards_checksum_canonical_hex() {
     // (like the remote-index project after versions.json lands) would be
     // bypassed by the trait default's info+canonical_meta fallback.
     let leaf = FixedDigestProject {
-        digest: "deadbeef".to_owned(),
+        digest: digest(&"d".repeat(64)),
     };
     let wrapped = WrappingEnum::Variant(leaf);
     let got = wrapped
         .checksum_canonical_hex()
         .expect("forwarded impl must succeed")
         .expect("leaf returns Some");
-    assert_eq!(got, "deadbeef");
+    assert_eq!(got, digest(&"d".repeat(64)));
 }
 
 #[derive(ProjectRead, ProjectMut)]
@@ -294,16 +338,27 @@ fn macro_generic_mut() {
 
 #[test]
 fn a_derived_project_forwards_a_manifest_write() {
-    // A generated `ProjectMut` enum, so that the write forwarding is
-    // exercised.
+    // A generated `ProjectMut` enum.
     let mut project = OneVariantProjectMut::Variant(InMemoryProject::new());
-    let document: DocumentMut =
-        "manifest-version = 1\n\n[project]\npublisher = \"acme\"\nname = \"widgets\"\nversion = \"1.0.0\"\nsources = []\n"
-            .parse()
-            .expect("a valid manifest document");
+    let document: DocumentMut = r#"manifest-version = "1.0"
+
+[project]
+publisher = "acme"
+name = "widgets"
+version = "1.0.0"
+sources = []
+metamodel = "https://www.omg.org/spec/SysML/20250201"
+"#
+    .parse()
+    .expect("a valid manifest document");
 
     project
-        .put_manifest_document(&document, false)
+        .put_manifest(
+            &sysand_core::project::ManifestSnapshot::standalone(document)
+                .expect("a valid manifest"),
+            sysand_core::project::JsonDocuments::Both,
+            false,
+        )
         .expect("the variant stores a manifest");
 
     assert_eq!(

@@ -1,11 +1,12 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 // SPDX-FileCopyrightText: © 2026 Sysand contributors <opensource@sensmetry.com>
 
+use crate::project::snapshot_testing::PutManifest as _;
 use std::{collections::HashMap, num::NonZeroU64};
 
+use fluent_uri::Iri;
 use indexmap::IndexMap;
 use semver::Version;
-use typed_path::Utf8UnixPathBuf;
 
 use crate::{
     env::{
@@ -13,10 +14,20 @@ use crate::{
         memory::MemoryStorageEnvironment, utils::clone_project,
     },
     lock::{Lock, Project, Source},
-    model::{InterchangeProjectInfo, InterchangeProjectMetadata, ProjectName},
-    project::{ProjectChecksum, ProjectMut as _, ProjectRead as _, memory::InMemoryProject},
+    model::{InterchangeProjectInfo, InterchangeProjectMetadata, ProjectName, ProjectPublisher},
+    paths::{DirectoryPath, EditablePath, FilePath},
+    project::{ProjectChecksum, ProjectRead as _, memory::InMemoryProject},
     sync::{SyncError, SyncOutcome, SyncedProject, do_sync, try_install},
+    utils::Sha256HexDigest,
 };
+
+fn digest(hex: &str) -> Sha256HexDigest {
+    Sha256HexDigest::parse(hex.to_owned()).unwrap()
+}
+
+fn checked_dir(path: &str) -> DirectoryPath {
+    DirectoryPath::parse(path).unwrap()
+}
 
 fn new_env() -> MemoryStorageEnvironment<InMemoryProject> {
     MemoryStorageEnvironment::<InMemoryProject>::new()
@@ -40,7 +51,9 @@ fn storage_example() -> InMemoryProject {
             }
             .into(),
             &InterchangeProjectMetadata {
-                index: IndexMap::new(),
+                index: Some(IndexMap::new()),
+                root: None,
+                exports: None,
                 created: jiff::Timestamp::new(1, 2).unwrap(),
                 metamodel: None,
                 includes_derived: None,
@@ -68,27 +81,31 @@ fn installed_projects_are_found() {
     let storage = storage_example();
 
     let uri = "urn:kpar:install_test";
-    let version = "1.2.3";
+    let version = Version::new(1, 2, 3);
     let checksum = storage.checksum_canonical_variant().unwrap();
     let mut env = new_env();
-    env.put_project(uri, version, Some(checksum.clone()), |p| {
+    env.put_project(uri, &version, Some(checksum.clone()), |p| {
         clone_project(&storage, p, true).map(|_| ())
     })
     .unwrap();
 
     assert_eq!(
-        env.has_version_verified(uri, version, &checksum).unwrap(),
+        env.has_version_verified(uri, &version, &checksum).unwrap(),
         ProjectChecksumResult::Match
     );
 
     assert_eq!(
-        env.has_version_verified(uri, version, &ProjectChecksum::Project(String::from("00")))
-            .unwrap(),
+        env.has_version_verified(
+            uri,
+            &version,
+            &ProjectChecksum::Project(digest(&"0".repeat(64)))
+        )
+        .unwrap(),
         ProjectChecksumResult::Mismatch
     );
 
     assert_eq!(
-        env.has_version_verified("not_uri", version, &checksum)
+        env.has_version_verified("not_uri", &version, &checksum)
             .unwrap(),
         ProjectChecksumResult::VersionNotFound
     );
@@ -102,7 +119,16 @@ fn try_install_installs_project() {
     let checksum = storage.checksum_canonical_variant().unwrap();
     let mut env = new_env();
 
-    try_install::<_, InMemoryProject, !, !, _>(uri, "1.2.3", &checksum, storage, &mut env).unwrap();
+    let definition = storage.get_project().unwrap().unwrap();
+    try_install::<_, InMemoryProject, !, !, _>(
+        uri,
+        &Version::new(1, 2, 3),
+        &checksum,
+        storage,
+        definition,
+        &mut env,
+    )
+    .unwrap();
 
     let uris = env.uris().unwrap();
 
@@ -112,7 +138,10 @@ fn try_install_installs_project() {
     let versions = env.versions(uri).unwrap();
 
     assert_eq!(versions.len(), 1);
-    assert_eq!(versions.first().unwrap().as_ref().unwrap(), "1.2.3");
+    assert_eq!(
+        versions.first().unwrap().as_ref().unwrap(),
+        &Version::new(1, 2, 3)
+    );
 }
 
 #[test]
@@ -120,14 +149,22 @@ fn try_install_fails_to_install_wrong_checksum() {
     let storage = storage_example();
 
     let uri = "urn:kpar:install_test";
-    let checksum = ProjectChecksum::Project("00".to_owned());
+    let checksum = ProjectChecksum::Project(digest(&"0".repeat(64)));
     let mut env = new_env();
 
     let SyncError::BadChecksum {
         id: iri,
         expected,
         actual,
-    } = try_install::<_, _, !, !, _>(&uri, "1.2.3", &checksum, &storage, &mut env).unwrap_err()
+    } = try_install::<_, _, !, !, _>(
+        &uri,
+        &Version::new(1, 2, 3),
+        &checksum,
+        &storage,
+        storage.get_project().unwrap().unwrap(),
+        &mut env,
+    )
+    .unwrap_err()
     else {
         panic!()
     };
@@ -136,21 +173,26 @@ fn try_install_fails_to_install_wrong_checksum() {
     assert_eq!(expected, checksum);
     assert_eq!(
         actual,
-        ProjectChecksum::Project(
-            "9612357c41e64a174582b813ca2f1695fd11baf7166624ea2bdf76b406ee2d71".to_owned()
-        )
+        ProjectChecksum::Project(digest(
+            "9612357c41e64a174582b813ca2f1695fd11baf7166624ea2bdf76b406ee2d71"
+        ))
     );
 
-    let uris = env.uris().unwrap();
+    let uris: Vec<String> = env
+        .uris()
+        .unwrap()
+        .into_iter()
+        .collect::<Result<_, _>>()
+        .unwrap();
 
-    assert_eq!(uris.len(), 0);
+    assert_eq!(uris, Vec::<String>::new());
 }
 
 #[test]
 fn has_version_verified_different_checksum_kinds() {
     let storage = storage_example();
     let uri = "urn:kpar:install_test";
-    let version = "1.2.3";
+    let version = Version::new(1, 2, 3);
     let project_checksum = storage.checksum_canonical_variant().unwrap();
     // InMemoryProject always produces ProjectChecksum::Project; flip to Kpar to trigger mismatch
     let kpar_checksum = match &project_checksum {
@@ -158,13 +200,13 @@ fn has_version_verified_different_checksum_kinds() {
         ProjectChecksum::Kpar(c) => ProjectChecksum::Project(c.clone()),
     };
     let mut env = new_env();
-    env.put_project(uri, version, Some(project_checksum), |p| {
+    env.put_project(uri, &version, Some(project_checksum), |p| {
         clone_project(&storage, p, true).map(|_| ())
     })
     .unwrap();
 
     assert_eq!(
-        env.has_version_verified(uri, version, &kpar_checksum)
+        env.has_version_verified(uri, &version, &kpar_checksum)
             .unwrap(),
         ProjectChecksumResult::DifferentChecksumKinds
     );
@@ -174,30 +216,32 @@ fn has_version_verified_different_checksum_kinds() {
 fn has_version_verified_version_not_found_for_known_uri() {
     let storage = storage_example();
     let uri = "urn:kpar:install_test";
-    let version = "1.2.3";
+    let version = Version::new(1, 2, 3);
     let checksum = storage.checksum_canonical_variant().unwrap();
     let mut env = new_env();
-    env.put_project(uri, version, Some(checksum.clone()), |p| {
+    env.put_project(uri, &version, Some(checksum.clone()), |p| {
         clone_project(&storage, p, true).map(|_| ())
     })
     .unwrap();
 
     assert_eq!(
-        env.has_version_verified(uri, "9.9.9", &checksum).unwrap(),
+        env.has_version_verified(uri, &"9.9.9".parse().unwrap(), &checksum)
+            .unwrap(),
         ProjectChecksumResult::VersionNotFound
     );
 }
 
 // --- do_sync outcome ------------------------------------------------------
 
-type NoRemoteSrc = fn(String, String) -> Result<InMemoryProject, !>;
-type NoKparPath = fn(Utf8UnixPathBuf, NonZeroU64, String) -> InMemoryProject;
-type NoRemoteKpar = fn(String, NonZeroU64, String) -> Result<InMemoryProject, !>;
-type NoGit = fn(String) -> Result<InMemoryProject, !>;
+type NoRemoteSrc = fn(&Iri<String>, Sha256HexDigest) -> Result<InMemoryProject, !>;
+type NoKparPath = fn(FilePath, NonZeroU64, Sha256HexDigest) -> InMemoryProject;
+type NoRemoteKpar = fn(&Iri<String>, NonZeroU64, Sha256HexDigest) -> Result<InMemoryProject, !>;
+type NoGit = fn(&Iri<String>) -> Result<InMemoryProject, !>;
+type NoEditable = fn(EditablePath) -> Result<InMemoryProject, !>;
 
 const URI: &str = "urn:kpar:install_test";
 
-fn example_checksum() -> String {
+fn example_checksum() -> Sha256HexDigest {
     match storage_example().checksum_canonical_variant().unwrap() {
         ProjectChecksum::Project(c) | ProjectChecksum::Kpar(c) => c,
     }
@@ -206,13 +250,13 @@ fn example_checksum() -> String {
 fn local_src_entry() -> Project {
     Project {
         publisher: None,
-        name: "install_test".into(),
-        version: "1.2.3".into(),
+        name: ProjectName::parse("install_test".to_owned()).unwrap(),
+        version: Version::new(1, 2, 3),
         exports: vec![],
         identifiers: vec![URI.into()],
         usages: vec![],
         sources: vec![Source::LocalSrc {
-            src_path: "install_test".into(),
+            src_path: checked_dir("install_test"),
             checksum: example_checksum(),
         }],
     }
@@ -237,7 +281,8 @@ fn run_sync(
     let result = do_sync(
         lock,
         env,
-        Some(|_src_path: Utf8UnixPathBuf, _checksum: String| storage_example()),
+        None::<NoEditable>,
+        Some(|_src_path: DirectoryPath| storage_example()),
         None::<NoRemoteSrc>,
         None::<NoKparPath>,
         None::<NoRemoteKpar>,
@@ -253,16 +298,19 @@ fn run_sync(
 fn install_extra(env: &mut MemoryStorageEnvironment<InMemoryProject>) {
     let storage = storage_example();
     let checksum = storage.checksum_canonical_variant().unwrap();
-    env.put_project("urn:kpar:extra", "0.1.0", Some(checksum), |p| {
-        clone_project(&storage, p, true).map(|_| ())
-    })
+    env.put_project(
+        "urn:kpar:extra",
+        &"0.1.0".parse().unwrap(),
+        Some(checksum),
+        |p| clone_project(&storage, p, true).map(|_| ()),
+    )
     .unwrap();
 }
 
 fn synced(iri: &str, version: &str) -> SyncedProject {
     SyncedProject {
         iri: iri.into(),
-        version: version.into(),
+        version: version.parse().unwrap(),
     }
 }
 
@@ -325,12 +373,13 @@ fn run_sync_git(
     do_sync(
         lock,
         env,
-        None::<fn(Utf8UnixPathBuf, String) -> InMemoryProject>,
+        None::<NoEditable>,
+        None::<fn(DirectoryPath) -> InMemoryProject>,
         None::<NoRemoteSrc>,
         None::<NoKparPath>,
         None::<NoRemoteKpar>,
         None::<NoRemoteKpar>,
-        Some(|_remote_git: String| -> Result<InMemoryProject, !> { Ok(storage_example()) }),
+        Some(|_remote_git: &Iri<String>| -> Result<InMemoryProject, !> { Ok(storage_example()) }),
         &HashMap::default(),
         false,
         &mut SyncOutcome::default(),
@@ -340,8 +389,7 @@ fn run_sync_git(
 fn git_entry() -> Project {
     Project {
         sources: vec![Source::RemoteGit {
-            remote_git: fluent_uri::Iri::parse("https://example.com/install_test.git".to_owned())
-                .unwrap(),
+            remote_git: Iri::parse("https://example.com/install_test.git".to_owned()).unwrap(),
         }],
         ..local_src_entry()
     }
@@ -352,7 +400,7 @@ fn sync_refuses_a_project_unlike_the_lock() {
     for (entry, field, expected, actual) in [
         (
             Project {
-                publisher: Some("acme".into()),
+                publisher: Some(ProjectPublisher::parse("acme".to_owned()).unwrap()),
                 ..local_src_entry()
             },
             "publisher",
@@ -361,7 +409,7 @@ fn sync_refuses_a_project_unlike_the_lock() {
         ),
         (
             Project {
-                name: "other".into(),
+                name: ProjectName::parse("other".to_owned()).unwrap(),
                 ..local_src_entry()
             },
             "name",
@@ -370,7 +418,7 @@ fn sync_refuses_a_project_unlike_the_lock() {
         ),
         (
             Project {
-                version: "9.9.9".into(),
+                version: Version::new(9, 9, 9),
                 ..local_src_entry()
             },
             "version",
@@ -405,13 +453,13 @@ fn sync_refuses_a_project_unlike_the_lock() {
 fn sync_checks_a_git_project_but_not_its_version() {
     let mut env = new_env();
     let moved = Project {
-        version: "9.9.9".into(),
+        version: Version::new(9, 9, 9),
         ..git_entry()
     };
     run_sync_git(&lock_of(vec![moved]), &mut env).unwrap();
 
     let renamed = Project {
-        name: "other".into(),
+        name: ProjectName::parse("other".to_owned()).unwrap(),
         ..git_entry()
     };
     match run_sync_git(&lock_of(vec![renamed]), &mut new_env()) {

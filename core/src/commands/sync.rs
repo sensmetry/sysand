@@ -3,28 +3,31 @@
 
 use std::{
     collections::{HashMap, hash_map::Entry},
+    fmt,
     num::NonZeroU64,
 };
 
+use camino::Utf8PathBuf;
+use fluent_uri::Iri;
 #[cfg(feature = "python")]
 use pyo3::IntoPyObject;
+use semver::Version;
 use thiserror::Error;
 use typed_path::Utf8UnixPathBuf;
 
+use crate::paths::{DirectoryPath, EditablePath, FilePath};
+
 use crate::{
     commands::env::do_env_install_project,
-    env::{ProjectChecksumResult, ReadEnvironment, WriteEnvironment, utils::ErrorBound},
+    env::{ProjectChecksumResult, WriteEnvironment, utils::ErrorBound},
     lock::{Lock, Project, Source},
-    project::{ProjectChecksum, ProjectRead},
-    utils::{ProvidedProjects, format_err},
+    model::ProjectPublisher,
+    project::{ProjectChecksum, ProjectDefinition, ProjectRead},
+    utils::{ProvidedProjects, Sha256HexDigest, format_err},
 };
 
 #[derive(Error, Debug)]
-pub enum SyncError<
-    UrlParseError: ErrorBound,
-    GitError: ErrorBound,
-    Env: ReadEnvironment + WriteEnvironment,
-> {
+pub enum SyncError<UrlParseError: ErrorBound, GitError: ErrorBound, Env: WriteEnvironment> {
     #[error(
         "incorrect checksum for project with `{id}` in lockfile:\n\
         expected `{expected}`, but the actual is\n\
@@ -39,6 +42,13 @@ pub enum SyncError<
     ProjectMismatch(Box<ProjectMismatchError>),
     #[error("project with identifiers {0:?} has no known sources in lockfile")]
     MissingSource(Box<[String]>),
+    /// An entry with no sources whose identifiers are OMG standard-library
+    /// IRIs pins a release Sysand does not know about. Any other entry
+    /// with no sources is [`Self::MissingSource`].
+    #[error(
+        "the lockfile pins standard library `{name}` at `{version}`, which this Sysand does not know about"
+    )]
+    UnknownStdLib { name: String, version: Version },
     #[error("no IRI given for project with src_path = `{0}` in lockfile")]
     MissingIriSrcPath(Box<str>),
     #[error("no IRI given for project with remote_src = `{0}` in lockfile")]
@@ -87,7 +97,7 @@ pub enum SyncError<
     )]
     InvalidProvidedVersion {
         iri: Box<str>,
-        version: Box<str>,
+        version: Version,
         provided_versions: Vec<String>,
     },
     // TODO: preserve error type
@@ -124,14 +134,143 @@ pub struct ProjectMismatchError {
 #[cfg_attr(feature = "python", derive(IntoPyObject))]
 pub struct SyncedProject {
     pub iri: String,
-    pub version: String,
+    #[cfg_attr(
+        feature = "python",
+        pyo3(into_py_with = crate::project::utils::version_to_py)
+    )]
+    pub version: Version,
+}
+
+/// Why an installed project does not match the lockfile.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum MismatchKind {
+    /// The files on disk do not hash to what the lockfile (or, for an
+    /// archive, its manifest) records. `file` names
+    /// the first offending file when the digest is per file.
+    Checksum { file: Option<Utf8UnixPathBuf> },
+    /// `env.toml` records the project but its directory or manifest is
+    /// gone.
+    MissingFromDisk,
+    /// The lockfile has the project, `env.toml` does not.
+    NotRecorded,
+}
+
+impl MismatchKind {
+    pub fn name(&self) -> &'static str {
+        match self {
+            Self::Checksum { file: _ } => "checksum",
+            Self::MissingFromDisk => "missing",
+            Self::NotRecorded => "not-recorded",
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Mismatch {
+    pub iri: String,
+    pub version: Version,
+    pub kind: MismatchKind,
+}
+
+impl fmt::Display for Mismatch {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let Self { iri, version, kind } = self;
+        match kind {
+            MismatchKind::Checksum { file: None } => {
+                write!(
+                    f,
+                    "installed project `{iri}` does not match the lockfile checksum"
+                )
+            }
+            MismatchKind::Checksum { file: Some(file) } => write!(
+                f,
+                "installed project `{iri}` does not match the lockfile checksum;\n\
+                {SP:>8} `{file}` differs from what its `.meta.json` records",
+                SP = ' '
+            ),
+            MismatchKind::MissingFromDisk => {
+                write!(f, "`env.toml` records `{iri}`, which is not installed")
+            }
+            MismatchKind::NotRecorded => {
+                write!(
+                    f,
+                    "`{iri}` {version} is in `sysand-lock.toml` but not installed"
+                )
+            }
+        }
+    }
+}
+
+/// How a manifest and the lockfile disagree.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum StaleKind {
+    /// The usage's constraint does not accept the locked version.
+    Constraint { constraint: String, locked: String },
+    /// The manifest has a usage the lockfile does not record.
+    Added,
+    /// The lockfile records a usage the manifest does not have.
+    Removed,
+    /// The manifest's project has no lockfile entry at all.
+    ManifestMissing,
+}
+
+impl StaleKind {
+    pub fn name(&self) -> &'static str {
+        match self {
+            Self::Constraint {
+                constraint: _,
+                locked: _,
+            } => "constraint",
+            Self::Added => "added",
+            Self::Removed => "removed",
+            Self::ManifestMissing => "manifest-missing",
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct StaleUsage {
+    pub manifest: Utf8PathBuf,
+    /// The usage identifier; the project's own for `ManifestMissing`.
+    pub usage: String,
+    pub kind: StaleKind,
+}
+
+impl fmt::Display for StaleUsage {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let Self {
+            manifest,
+            usage,
+            kind,
+        } = self;
+        write!(f, "the lockfile does not match the manifests: ")?;
+        match kind {
+            StaleKind::Constraint { constraint, locked } => write!(
+                f,
+                "`{usage}` is `{constraint}` in `{manifest}` and `{locked}` in `sysand-lock.toml`"
+            )?,
+            StaleKind::Added => {
+                write!(
+                    f,
+                    "`{usage}` is in `{manifest}` and not in `sysand-lock.toml`"
+                )?;
+            }
+            StaleKind::Removed => write!(
+                f,
+                "`{usage}` is in `sysand-lock.toml` and no longer in `{manifest}`"
+            )?,
+            StaleKind::ManifestMissing => {
+                write!(f, "`{manifest}` (`{usage}`) is not in `sysand-lock.toml`")?;
+            }
+        }
+        Ok(())
+    }
 }
 
 /// What a sync did and, on failure, what it had done so far.
 ///
-/// Filled in progressively, so a caller that passes `&mut outcome` and gets
-/// an `Err` back holds exactly what was installed and pruned before the
-/// failure.
+/// Filled in progressively, so a `&mut outcome` passed in holds exactly
+/// what was installed and pruned before a failure.
 ///
 /// With the `python` feature it converts into a dict with these field names,
 /// each a list of `SyncedProject` dicts.
@@ -143,12 +282,115 @@ pub struct SyncOutcome {
     /// Lockfile entries that were already installed and verified, or
     /// editable; provided projects are not recorded.
     pub kept: Vec<SyncedProject>,
+    /// `--verify`: lockfile entries whose installation was read back
+    /// from disk and matches. Empty for a plain
+    /// sync, which trusts `env.toml`.
+    pub verified: Vec<SyncedProject>,
+    /// `--verify`: entries that do not match.
+    pub mismatched: Vec<Mismatch>,
+    /// `--verify`: directories under `lib/` that `env.toml` does not
+    /// record, relative to the environment root.
+    #[cfg_attr(feature = "python", pyo3(into_py_with = unix_paths_to_py))]
+    pub unrecorded: Vec<Utf8UnixPathBuf>,
+    /// `--repair`: entries reinstalled because they mismatched or were
+    /// missing.
+    pub repaired: Vec<SyncedProject>,
+    /// `--verify`: manifest usages the lockfile does not reflect; never
+    /// repaired.
+    pub stale: Vec<StaleUsage>,
 }
 
 impl SyncOutcome {
     /// Whether anything on disk changed.
     pub fn wrote(&self) -> bool {
-        !self.installed.is_empty() || !self.pruned.is_empty()
+        !self.installed.is_empty() || !self.pruned.is_empty() || !self.repaired.is_empty()
+    }
+
+    /// Whether verification found nothing wrong.
+    pub fn is_clean(&self) -> bool {
+        self.problems() == 0
+    }
+
+    /// The number of verification findings.
+    pub fn problems(&self) -> usize {
+        self.mismatched.len() + self.unrecorded.len() + self.stale.len()
+    }
+
+    /// The text of a directory under `lib/` that `env.toml` does not record.
+    pub fn unrecorded_message(path: &Utf8UnixPathBuf) -> String {
+        format!("`{path}` is installed but not recorded in `env.toml`")
+    }
+
+    /// Every verification finding's text, in report order.
+    pub fn findings(&self) -> Vec<String> {
+        self.mismatched
+            .iter()
+            .map(ToString::to_string)
+            .chain(self.unrecorded.iter().map(Self::unrecorded_message))
+            .chain(self.stale.iter().map(ToString::to_string))
+            .collect()
+    }
+}
+
+#[cfg(feature = "python")]
+// The `Cow<'_, Vec<_>>` signature is dictated by `into_py_with`.
+#[expect(
+    clippy::owned_cow,
+    reason = "the signature is dictated by `into_py_with`"
+)]
+fn unix_paths_to_py<'py>(
+    paths: std::borrow::Cow<'_, Vec<Utf8UnixPathBuf>>,
+    py: pyo3::Python<'py>,
+) -> pyo3::PyResult<pyo3::Bound<'py, pyo3::PyAny>> {
+    use pyo3::IntoPyObjectExt as _;
+    paths
+        .iter()
+        .map(|path| path.as_str().to_owned())
+        .collect::<Vec<_>>()
+        .into_bound_py_any(py)
+}
+
+#[cfg(feature = "python")]
+impl<'py> IntoPyObject<'py> for Mismatch {
+    type Target = pyo3::types::PyDict;
+    type Output = pyo3::Bound<'py, Self::Target>;
+    type Error = pyo3::PyErr;
+
+    /// `{iri, version, kind, file, message}`: the text under `message`,
+    /// the kind as its name.
+    fn into_pyobject(self, py: pyo3::Python<'py>) -> Result<Self::Output, Self::Error> {
+        use pyo3::types::PyDictMethods as _;
+        let dict = pyo3::types::PyDict::new(py);
+        dict.set_item("message", self.to_string())?;
+        dict.set_item("iri", &self.iri)?;
+        dict.set_item("version", self.version.to_string())?;
+        dict.set_item("kind", self.kind.name())?;
+        dict.set_item(
+            "file",
+            match &self.kind {
+                MismatchKind::Checksum { file: Some(file) } => Some(file.as_str()),
+                _ => None,
+            },
+        )?;
+        Ok(dict)
+    }
+}
+
+#[cfg(feature = "python")]
+impl<'py> IntoPyObject<'py> for StaleUsage {
+    type Target = pyo3::types::PyDict;
+    type Output = pyo3::Bound<'py, Self::Target>;
+    type Error = pyo3::PyErr;
+
+    /// `{manifest, usage, kind, message}`: the text under `message`.
+    fn into_pyobject(self, py: pyo3::Python<'py>) -> Result<Self::Output, Self::Error> {
+        use pyo3::types::PyDictMethods as _;
+        let dict = pyo3::types::PyDict::new(py);
+        dict.set_item("message", self.to_string())?;
+        dict.set_item("manifest", self.manifest.as_str())?;
+        dict.set_item("usage", &self.usage)?;
+        dict.set_item("kind", self.kind.name())?;
+        Ok(dict)
     }
 }
 
@@ -156,6 +398,9 @@ impl SyncOutcome {
 // TODO: Use AnyProject::try_from_source to avoid having so many arguments
 pub fn do_sync<
     Environment,
+    CreateEditableStorage,
+    EditableStorage,
+    EditableError: ErrorBound,
     CreateSrcPathStorage,
     SrcPathStorage,
     CreateRemoteSrcStorage,
@@ -173,6 +418,7 @@ pub fn do_sync<
 >(
     lockfile: &Lock,
     env: &mut Environment,
+    editable_storage: Option<CreateEditableStorage>,
     src_path_storage: Option<CreateSrcPathStorage>,
     remote_src_storage: Option<CreateRemoteSrcStorage>,
     kpar_path_storage: Option<CreateKParPathStorage>,
@@ -184,20 +430,23 @@ pub fn do_sync<
     outcome: &mut SyncOutcome,
 ) -> Result<(), SyncError<UrlParseError, GitError, Environment>>
 where
-    Environment: ReadEnvironment + WriteEnvironment,
-    CreateSrcPathStorage: Fn(Utf8UnixPathBuf, String) -> SrcPathStorage,
+    Environment: WriteEnvironment,
+    CreateEditableStorage: Fn(EditablePath) -> Result<EditableStorage, EditableError>,
+    EditableStorage: ProjectRead,
+    CreateSrcPathStorage: Fn(DirectoryPath) -> SrcPathStorage,
     SrcPathStorage: ProjectRead,
-    CreateRemoteSrcStorage: Fn(String, String) -> Result<RemoteSrcStorage, UrlParseError>,
+    CreateRemoteSrcStorage:
+        Fn(&Iri<String>, Sha256HexDigest) -> Result<RemoteSrcStorage, UrlParseError>,
     RemoteSrcStorage: ProjectRead,
-    CreateKParPathStorage: Fn(Utf8UnixPathBuf, NonZeroU64, String) -> KParPathStorage,
+    CreateKParPathStorage: Fn(FilePath, NonZeroU64, Sha256HexDigest) -> KParPathStorage,
     KParPathStorage: ProjectRead,
     CreateRemoteKParStorage:
-        Fn(String, NonZeroU64, String) -> Result<RemoteKParStorage, UrlParseError>,
+        Fn(&Iri<String>, NonZeroU64, Sha256HexDigest) -> Result<RemoteKParStorage, UrlParseError>,
     RemoteKParStorage: ProjectRead,
     CreateIndexKParStorage:
-        Fn(String, NonZeroU64, String) -> Result<IndexKParStorage, UrlParseError>,
+        Fn(&Iri<String>, NonZeroU64, Sha256HexDigest) -> Result<IndexKParStorage, UrlParseError>,
     IndexKParStorage: ProjectRead,
-    CreateRemoteGitStorage: Fn(String) -> Result<RemoteGitStorage, GitError>,
+    CreateRemoteGitStorage: Fn(&Iri<String>) -> Result<RemoteGitStorage, GitError>,
     RemoteGitStorage: ProjectRead,
 {
     let syncing = "Syncing";
@@ -227,24 +476,38 @@ where
 
                 for project_version in versions {
                     // Provided projects must have complete metadata
-                    let version = project_version.version().unwrap().unwrap();
+                    let version = project_version
+                        .get_project()
+                        .unwrap()
+                        .unwrap()
+                        .semantic_version();
                     if project.version == version {
                         log::debug!("`{id}` is marked as provided, skipping installation");
                         continue 'main_loop;
                     }
 
-                    provided_versions.push(version);
+                    provided_versions.push(version.to_string());
                 }
 
                 return Err(SyncError::InvalidProvidedVersion {
                     iri: id.as_str().into(),
-                    version: project.version.as_str().into(),
+                    version: project.version.clone(),
                     provided_versions,
                 });
             }
         }
 
         if project.sources.is_empty() {
+            if project
+                .identifiers
+                .iter()
+                .any(|iri| crate::model::is_omg_stdlib_iri(iri.as_str()))
+            {
+                return Err(SyncError::UnknownStdLib {
+                    name: project.name.as_str().to_owned(),
+                    version: project.version.clone(),
+                });
+            }
             return Err(SyncError::MissingSource(
                 project.identifiers.as_slice().into(),
             ));
@@ -270,7 +533,20 @@ where
         for source in &project.sources {
             match source {
                 Source::Editable { editable } => {
-                    // Nothing to install for editable
+                    // Nothing to install, but the project at the path must
+                    // still be the one the lockfile records.
+                    if let Some(editable_storage) = editable_storage.as_ref() {
+                        let storage = editable_storage(editable.clone())
+                            .map_err(|e| SyncError::ProjectRead(format_err(e)))?;
+                        let label = main_uri.map_or(project.name.as_str(), |iri| iri.as_str());
+                        check_against_lock(
+                            label,
+                            project,
+                            ("editable", editable.as_str()),
+                            &storage,
+                            true,
+                        )?;
+                    }
                     log::debug!("skipping installation of editable project from `{editable}`");
                     outcome.kept.extend(synced(project));
                     continue 'main_loop;
@@ -281,9 +557,9 @@ where
                     let src_path_storage = src_path_storage
                         .as_ref()
                         .ok_or_else(|| SyncError::MissingSrcPathStorage(uri.as_str().into()))?;
-                    let storage = src_path_storage(src_path.clone(), checksum.clone());
+                    let storage = src_path_storage(src_path.clone());
                     log::debug!("trying to install `{uri}` from src_path `{src_path}`");
-                    check_against_lock(
+                    let definition = check_against_lock(
                         uri,
                         project,
                         ("src_path", src_path.as_str()),
@@ -296,6 +572,7 @@ where
                         // TODO: avoid clone
                         &ProjectChecksum::Project(checksum.to_owned()),
                         storage,
+                        definition,
                         env,
                     )?;
                 }
@@ -309,12 +586,12 @@ where
                     let remote_src_storage = remote_src_storage
                         .as_ref()
                         .ok_or_else(|| SyncError::MissingRemoteSrcStorage(uri.as_str().into()))?;
-                    let storage = remote_src_storage(remote_src.to_string(), checksum.clone())
-                        .map_err(|e| {
+                    let storage =
+                        remote_src_storage(remote_src, checksum.clone()).map_err(|e| {
                             SyncError::InvalidRemoteSource(remote_src.as_str().into(), e)
                         })?;
                     log::debug!("trying to install `{uri}` from remote_src: {remote_src}");
-                    check_against_lock(
+                    let definition = check_against_lock(
                         uri,
                         project,
                         ("remote_src", remote_src.as_str()),
@@ -326,6 +603,7 @@ where
                         &project.version,
                         &ProjectChecksum::Project(checksum.to_owned()),
                         storage,
+                        definition,
                         env,
                     )?;
                 }
@@ -343,7 +621,7 @@ where
                     let storage =
                         kpar_path_storage(kpar_path.clone(), *kpar_size, kpar_digest.to_owned());
                     log::debug!("trying to install `{uri}` from kpar_path: {kpar_path}");
-                    check_against_lock(
+                    let definition = check_against_lock(
                         uri,
                         project,
                         ("kpar_path", kpar_path.as_str()),
@@ -355,6 +633,7 @@ where
                         &project.version,
                         &ProjectChecksum::Kpar(kpar_digest.to_owned()),
                         storage,
+                        definition,
                         env,
                     )?;
                 }
@@ -369,14 +648,13 @@ where
                     let remote_kpar_storage = remote_kpar_storage.as_ref().ok_or_else(|| {
                         SyncError::MissingRemoteKparStorage(remote_kpar.as_str().into())
                     })?;
-                    let storage = remote_kpar_storage(
-                        remote_kpar.to_string(),
-                        *kpar_size,
-                        kpar_digest.to_owned(),
-                    )
-                    .map_err(|e| SyncError::InvalidRemoteSource(remote_kpar.as_str().into(), e))?;
+                    let storage =
+                        remote_kpar_storage(remote_kpar, *kpar_size, kpar_digest.to_owned())
+                            .map_err(|e| {
+                                SyncError::InvalidRemoteSource(remote_kpar.as_str().into(), e)
+                            })?;
                     log::debug!("trying to install `{uri}` from remote_kpar: {remote_kpar}");
-                    check_against_lock(
+                    let definition = check_against_lock(
                         uri,
                         project,
                         ("remote_kpar", remote_kpar.as_str()),
@@ -388,6 +666,7 @@ where
                         &project.version,
                         &ProjectChecksum::Kpar(kpar_digest.to_owned()),
                         storage,
+                        definition,
                         env,
                     )?;
                 }
@@ -402,13 +681,12 @@ where
                     let index_kpar_storage = index_kpar_storage
                         .as_ref()
                         .ok_or_else(|| SyncError::MissingIndexKparStorage(uri.as_str().into()))?;
-                    let storage =
-                        index_kpar_storage(index_kpar.to_string(), *kpar_size, kpar_digest.clone())
-                            .map_err(|e| {
-                                SyncError::InvalidRemoteSource(index_kpar.as_str().into(), e)
-                            })?;
+                    let storage = index_kpar_storage(index_kpar, *kpar_size, kpar_digest.clone())
+                        .map_err(|e| {
+                        SyncError::InvalidRemoteSource(index_kpar.as_str().into(), e)
+                    })?;
                     log::debug!("trying to install `{uri}` from index_kpar: {index_kpar}");
-                    check_against_lock(
+                    let definition = check_against_lock(
                         uri,
                         project,
                         ("index_kpar", index_kpar.as_str()),
@@ -420,6 +698,7 @@ where
                         &project.version,
                         &ProjectChecksum::Kpar(kpar_digest.to_owned()),
                         storage,
+                        definition,
                         env,
                     )?;
                 }
@@ -435,23 +714,32 @@ where
                     let remote_git_storage = remote_git_storage.as_ref().ok_or_else(|| {
                         SyncError::MissingRemoteGitStorage(remote_git.as_str().into())
                     })?;
-                    let storage = remote_git_storage(remote_git.to_string())
+                    let storage = remote_git_storage(remote_git)
                         .map_err(|e| SyncError::GitDownload(remote_git.as_str().into(), e))?;
                     log::debug!("trying to install `{uri}` from remote_git: {remote_git}");
                     // Not the version: the lockfile does not pin a commit, so
                     // the version at the URL may have changed since locking
-                    check_against_lock(
+                    let definition = check_against_lock(
                         uri,
                         project,
                         ("remote_git", remote_git.as_str()),
                         &storage,
                         false,
                     )?;
-                    do_env_install_project(uri, &project.version, &storage, None, env, true, true)
-                        .map_err(|e| SyncError::InstallFail {
-                            id: uri.to_owned(),
-                            cause: format_err(e),
-                        })?;
+                    do_env_install_project(
+                        uri,
+                        &project.version,
+                        &storage,
+                        definition,
+                        None,
+                        env,
+                        true,
+                        true,
+                    )
+                    .map_err(|e| SyncError::InstallFail {
+                        id: uri.to_owned(),
+                        cause: format_err(e),
+                    })?;
                 }
             }
         }
@@ -463,17 +751,17 @@ where
 
     if !no_prune {
         log::debug!("pruning unneeded projects from env");
-        let mut lock_projects: HashMap<&str, Vec<&str>> = HashMap::new();
+        let mut lock_projects: HashMap<&str, Vec<&Version>> = HashMap::new();
         for p in &lockfile.projects {
             // Editable projects (which are the only ones that might not have identifiers)
             // are handled in `LocalDirectoryEnvironment::merge_lock()`
             if let Some(id) = p.identifiers.first() {
                 match lock_projects.entry(id.as_str()) {
                     Entry::Occupied(mut ent) => {
-                        ent.get_mut().push(p.version.as_str());
+                        ent.get_mut().push(&p.version);
                     }
                     Entry::Vacant(ent) => {
-                        ent.insert(vec![p.version.as_str()]);
+                        ent.insert(vec![&p.version]);
                     }
                 }
             }
@@ -481,15 +769,21 @@ where
         for p_id in env.uris().map_err(SyncError::EnvRead)? {
             let p_id = p_id.map_err(SyncError::EnvRead)?;
             // TODO: more efficient interface to get uri+version+checksum
+            // Only copies the env installed are pruned; an entry that points
+            // at a project used in place is rebuilt from the lockfile.
+            let mut installed = Vec::new();
+            for v in env.versions(&p_id).map_err(SyncError::EnvRead)? {
+                let v = v.map_err(SyncError::EnvRead)?;
+                if env.is_installed(&p_id, &v).map_err(SyncError::EnvWrite)? {
+                    installed.push(v);
+                }
+            }
             if let Some(versions) = lock_projects.get(&p_id.as_str()) {
                 // TODO: make sure checksums match; current env trait does not expose them
-                let mut versions_to_remove = Vec::new();
-                for v in env.versions(&p_id).map_err(SyncError::EnvRead)? {
-                    let env_v = v.map_err(SyncError::EnvRead)?;
-                    if !versions.contains(&env_v.as_str()) {
-                        versions_to_remove.push(env_v);
-                    }
-                }
+                let versions_to_remove: Vec<Version> = installed
+                    .into_iter()
+                    .filter(|v| !versions.contains(&v))
+                    .collect();
                 for v in versions_to_remove {
                     log::debug!(
                         "deleting project `{p_id}` version {v} from env: not present in lock"
@@ -502,19 +796,16 @@ where
                     });
                     updated = true;
                 }
-            } else {
+            } else if !installed.is_empty() {
                 log::debug!("deleting project `{p_id}` from env: not present in lock");
-                let mut removed = Vec::new();
-                for v in env.versions(&p_id).map_err(SyncError::EnvRead)? {
-                    removed.push(v.map_err(SyncError::EnvRead)?);
-                }
-                env.del_uri(&p_id).map_err(SyncError::EnvWrite)?;
-                outcome
-                    .pruned
-                    .extend(removed.into_iter().map(|version| SyncedProject {
+                for version in installed {
+                    env.del_project_version(&p_id, &version)
+                        .map_err(SyncError::EnvWrite)?;
+                    outcome.pruned.push(SyncedProject {
                         iri: p_id.clone(),
                         version,
-                    }));
+                    });
+                }
                 updated = true;
             }
         }
@@ -529,16 +820,16 @@ where
 /// Check that `storage`, from `source` (its kind and location), is the
 /// project `project` records in the lockfile: the same publisher, name and,
 /// with `check_version`, version. The checksum, where a source has one, is
-/// checked when installing.
-fn check_against_lock<U: ErrorBound, G: ErrorBound, E: ReadEnvironment + WriteEnvironment>(
+/// checked when installing. Returns the manifest read from `storage`.
+fn check_against_lock<U: ErrorBound, G: ErrorBound, E: WriteEnvironment>(
     id: &str,
     project: &Project,
     (source_kind, source_location): (&'static str, &str),
     storage: &impl ProjectRead,
     check_version: bool,
-) -> Result<(), SyncError<U, G, E>> {
-    let info = storage
-        .get_info()
+) -> Result<ProjectDefinition, SyncError<U, G, E>> {
+    let definition = storage
+        .get_project()
         .map_err(|e| SyncError::ProjectRead(format_err(e)))?
         .ok_or_else(|| {
             SyncError::ProjectRead(format!(
@@ -555,33 +846,34 @@ fn check_against_lock<U: ErrorBound, G: ErrorBound, E: ReadEnvironment + WriteEn
             actual: actual.to_owned(),
         }))
     };
-    if info.publisher != project.publisher {
+    let locked_publisher = project.publisher.as_ref().map(ProjectPublisher::as_str);
+    if definition.publisher() != locked_publisher {
         return Err(mismatch(
             "publisher",
-            project.publisher.as_deref().unwrap_or("<none>"),
-            info.publisher.as_deref().unwrap_or("<none>"),
+            locked_publisher.unwrap_or("<none>"),
+            definition.publisher().unwrap_or("<none>"),
         ));
     }
-    if info.name != project.name {
-        return Err(mismatch("name", &project.name, &info.name));
+    if definition.name() != project.name.as_str() {
+        return Err(mismatch("name", project.name.as_str(), definition.name()));
     }
-    if check_version && info.version != project.version {
-        return Err(mismatch("version", &project.version, &info.version));
+    let version = definition.semantic_version();
+    if check_version && version != project.version {
+        return Err(mismatch(
+            "version",
+            &project.version.to_string(),
+            &version.to_string(),
+        ));
     }
-    Ok(())
+    Ok(definition)
 }
 
-fn try_install<
-    E: ReadEnvironment + WriteEnvironment,
-    P: ProjectRead,
-    U: ErrorBound,
-    G: ErrorBound,
-    S: AsRef<str>,
->(
+fn try_install<E: WriteEnvironment, P: ProjectRead, U: ErrorBound, G: ErrorBound, S: AsRef<str>>(
     id: S,
-    version: &str,
+    version: &Version,
     expected_checksum: &ProjectChecksum,
     storage: P,
+    definition: ProjectDefinition,
     env: &mut E,
 ) -> Result<(), SyncError<U, G, E>> {
     let id = id.as_ref();
@@ -594,6 +886,7 @@ fn try_install<
             id,
             version,
             &storage,
+            definition,
             Some(actual_checksum),
             env,
             true,

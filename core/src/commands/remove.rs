@@ -3,10 +3,21 @@
 
 use thiserror::Error;
 
+use crate::model::{InterchangeProjectUsage, InterchangeProjectValidationError};
+#[cfg(feature = "filesystem")]
 use crate::{
-    model::{InterchangeProjectUsageRaw, InterchangeProjectValidationError, UsageRef},
-    project::{ProjectMut, utils::Identifier},
+    context::ManifestEdit,
+    manifest::edit::TomlEdit,
+    model::UsageRef,
+    project::{
+        JsonDocuments, JsonEdit,
+        local_src::{LocalSrcError, LocalSrcProject},
+        utils::Identifier,
+    },
 };
+
+#[cfg(test)]
+use crate::{commands::edit_testing::edit_in_memory, project::memory::InMemoryProject};
 
 #[derive(Error, Debug)]
 pub enum RemoveError<ProjectError> {
@@ -17,18 +28,13 @@ pub enum RemoveError<ProjectError> {
     #[error("could not find usage for `{0}`")]
     UsageNotFound(Box<str>),
     /// No `Resource` usage of the IRI exists, but a typed usage of the *same
-    /// project* does. Reserved as an error rather than reported as "not
-    /// found", which would be untrue, so that removing by identifier can
-    /// later be relaxed into removing the typed usage instead.
-    #[error(
-        "`{identifier}` is declared as {kind} usage, not as a resource usage;\n\
-        remove it with `{remove_with}`"
-    )]
+    /// project* does.
+    #[error("`{identifier}` is declared as {kind} usage, not as a resource usage")]
     UsageIsTyped {
         identifier: String,
         kind: &'static str,
-        /// The CLI command that removes it
-        remove_with: String,
+        /// The declared usage
+        usage: Box<InterchangeProjectUsage>,
     },
     /// No usage has the given spelling, but one of the same project is
     /// spelled differently
@@ -38,73 +44,151 @@ pub enum RemoveError<ProjectError> {
     MissingInfo,
 }
 
-/// Remove the usages matching `usage` according to [`UsageRef::matches`]
-pub fn do_remove<P: ProjectMut>(
-    project: &mut P,
-    usage: UsageRef<'_>,
-) -> Result<Vec<InterchangeProjectUsageRaw>, RemoveError<P::Error>> {
-    let removing = "Removing";
-    let header = crate::style::get_style_config().header;
-    log::info!("{header}{removing:>12}{header:#} `{usage}` from usages");
+#[cfg(feature = "filesystem")]
+pub(crate) fn remove_toml<E>(
+    edit: &mut TomlEdit<'_>,
+    usage: &UsageRef<'_>,
+) -> Result<Vec<InterchangeProjectUsage>, RemoveError<E>> {
+    use crate::manifest::common::{NormalizedIdentity, normalized_identity};
+    use crate::model::{IndexName, IndexPublisher};
 
-    let Some(mut info) = project.get_info().map_err(RemoveError::Project)? else {
-        return Err(RemoveError::MissingInfo);
+    let not_found = || RemoveError::UsageNotFound(usage.to_string().into_boxed_str());
+    let identity = match usage {
+        UsageRef::Typed(publisher, name) => {
+            let publisher =
+                IndexPublisher::try_from(*publisher).map_err(|_not_an_identity| not_found())?;
+            let name = IndexName::try_from(*name).map_err(|_not_an_identity| not_found())?;
+            normalized_identity(&publisher, &name)
+        }
+        UsageRef::Resource(iri) => match NormalizedIdentity::from_purl(iri.as_str()) {
+            Ok(Some(identity)) => identity,
+            Ok(None) | Err(_) => return Err(not_found()),
+        },
     };
-    let popped = info.pop_usage(&usage);
 
-    if !popped.is_empty() {
-        project
-            .put_info(&info, true)
-            .map_err(RemoveError::Project)?;
-        return Ok(popped);
+    edit.remove_usage(&identity)
+        .map_err(|_not_declared| not_found())?;
+
+    // A manifest entry has no `.project.json` shape to hand back.
+    Ok(vec![])
+}
+
+/// Removing the usages that match `usage` from the current project, as
+/// [`UsageRef::matches`] decides, and reporting the usages removed. A
+/// `model.toml` entry has no `.project.json` shape to hand back, so none are
+/// reported for it.
+#[cfg(feature = "filesystem")]
+#[derive(Debug)]
+pub struct RemoveUsage<'a> {
+    usage: UsageRef<'a>,
+}
+
+#[cfg(feature = "filesystem")]
+impl<'a> RemoveUsage<'a> {
+    pub fn new(usage: UsageRef<'a>) -> Self {
+        let removing = "Removing";
+        let header = crate::style::get_style_config().header;
+        log::info!("{header}{removing:>12}{header:#} `{usage}` from usages");
+        Self { usage }
+    }
+}
+
+#[cfg(feature = "filesystem")]
+impl ManifestEdit for RemoveUsage<'_> {
+    type Output = Vec<InterchangeProjectUsage>;
+    type Error = RemoveError<LocalSrcError>;
+
+    fn json_documents(&self) -> JsonDocuments {
+        JsonDocuments::Info
     }
 
-    match usage {
+    fn toml(self, edit: &mut TomlEdit<'_>) -> Result<Self::Output, Self::Error> {
+        remove_toml(edit, &self.usage)
+    }
+
+    fn json(
+        self,
+        _project: &LocalSrcProject,
+        definition: &mut JsonEdit,
+    ) -> Result<Self::Output, Self::Error> {
+        remove_json(definition, &self.usage)
+    }
+}
+
+/// `remove` on a json project.
+#[cfg(feature = "filesystem")]
+pub(crate) fn remove_json<E>(
+    definition: &mut JsonEdit,
+    usage: &UsageRef<'_>,
+) -> Result<Vec<InterchangeProjectUsage>, RemoveError<E>> {
+    let usages = &definition.validated_info().usage;
+    let matching: Vec<usize> = (0..usages.len())
+        .filter(|index| usage.matches(&usages[*index]))
+        .collect();
+
+    if !matching.is_empty() {
+        let removed = matching
+            .iter()
+            .map(|index| usages[*index].clone())
+            .collect();
+        definition.remove_usages(&matching);
+        return Ok(removed);
+    }
+
+    match *usage {
         // The same project may be declared as a typed usage, which has the
-        // same `Identifier` but is not a resource usage. Saying "not found"
-        // there would be false.
+        // same `Identifier` but is not a resource usage.
         UsageRef::Resource(iri) => {
-            if let Some(usage) = info.usage.iter().find(|usage| {
-                usage.is_typed()
-                    && Identifier::from_unvalidated_usage(usage)
-                        .is_some_and(|id| id.as_str() == iri.as_str())
-            }) {
+            if let Some(usage) = usages
+                .iter()
+                .find(|usage| usage.is_typed() && Identifier::from(*usage).as_str() == iri.as_str())
+            {
                 return Err(RemoveError::UsageIsTyped {
                     identifier: iri.to_string(),
                     kind: usage.kind_with_article(),
-                    remove_with: remove_command(usage),
+                    usage: Box::new(usage.clone()),
                 });
             }
         }
-        // The same project may be declared as a typed usage, but with
-        // different spelling
+        // The same project may be declared as a typed usage with a
+        // different spelling.
         // FIXME: a respelling is only found when it gets the same kind of
-        // identifier as the declared spelling (see
-        // `Identifier::from_project`). E.g. with `ACME Inc./Foo` declared
+        // identifier as the declared spelling. E.g. with `ACME Inc./Foo` declared
         // (`urn:sysand:acme-inc/foo`), `Acme Inc./FOO` is reported as spelled
         // differently, but `ACME Inc/Foo` (`pkg:sysand/acme-inc/foo`) only as
         // not found
         UsageRef::Typed(publisher, name) => {
-            let identifier = Identifier::from_pub_name(publisher, name);
-            if let Some(
-                InterchangeProjectUsageRaw::Directory {
-                    publisher: p,
-                    name: n,
-                    dir: _,
-                }
-                | InterchangeProjectUsageRaw::KparPath {
-                    publisher: p,
-                    name: n,
-                    kpar_path: _,
-                }
-                | InterchangeProjectUsageRaw::Index {
-                    publisher: p,
-                    name: n,
-                    version_constraint: _,
-                },
-            ) = info.usage.iter().find(|usage| {
-                Identifier::from_unvalidated_usage(usage).is_some_and(|id| id == identifier)
-            }) {
+            let identifier = Identifier::from_project(publisher, name);
+            let existing = usages
+                .iter()
+                .find(|usage| Identifier::from(*usage) == identifier)
+                .and_then(|usage| match usage {
+                    InterchangeProjectUsage::Directory {
+                        publisher: p,
+                        name: n,
+                        dir: _,
+                    }
+                    | InterchangeProjectUsage::KparPath {
+                        publisher: p,
+                        name: n,
+                        kpar_path: _,
+                    } => Some((p.as_str(), n.as_str())),
+                    InterchangeProjectUsage::Index {
+                        publisher: p,
+                        name: n,
+                        version_constraint: _,
+                    } => Some((p.as_str(), n.as_str())),
+                    InterchangeProjectUsage::Resource {
+                        resource: _,
+                        version_constraint: _,
+                    }
+                    | InterchangeProjectUsage::RemoteKpar {
+                        kpar_url: _,
+                        publisher: _,
+                        name: _,
+                    } => None,
+                });
+            if let Some((p, n)) = existing {
                 return Err(RemoveError::UsageSpelledDifferently {
                     requested: format!("{publisher}/{name}"),
                     existing: format!("{p}/{n}"),
@@ -117,39 +201,17 @@ pub fn do_remove<P: ProjectMut>(
     ))
 }
 
-/// The CLI command that removes `usage`
-fn remove_command(usage: &InterchangeProjectUsageRaw) -> String {
-    /// Quote `arg` for a shell, if needed
-    fn quoted(arg: &str) -> String {
-        if arg.is_empty() || arg.contains(char::is_whitespace) {
-            format!("\"{arg}\"")
-        } else {
-            arg.to_owned()
-        }
-    }
-    match usage {
-        InterchangeProjectUsageRaw::Resource {
-            resource,
-            version_constraint: _,
-        } => {
-            format!("sysand remove {}", quoted(resource))
-        }
-        InterchangeProjectUsageRaw::Directory {
-            publisher,
-            name,
-            dir: _,
-        }
-        | InterchangeProjectUsageRaw::KparPath {
-            publisher,
-            name,
-            kpar_path: _,
-        }
-        | InterchangeProjectUsageRaw::Index {
-            publisher,
-            name,
-            version_constraint: _,
-        } => format!("sysand remove {}", quoted(&format!("{publisher}/{name}"))),
-    }
+/// [`RemoveUsage`] on an in-memory project.
+#[cfg(test)]
+pub(crate) fn remove_in_memory(
+    project: &mut InMemoryProject,
+    usage: UsageRef<'_>,
+) -> Result<Vec<InterchangeProjectUsage>, RemoveError<std::convert::Infallible>> {
+    edit_in_memory(
+        project,
+        |edit| remove_toml(edit, &usage),
+        |definition| remove_json(definition, &usage),
+    )
 }
 
 #[cfg(test)]

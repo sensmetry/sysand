@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 // SPDX-FileCopyrightText: © 2026 Sysand contributors <opensource@sensmetry.com>
 
+use crate::project::snapshot_testing::PutManifest as _;
 use std::collections::HashMap;
 
 use indexmap::IndexMap;
@@ -15,12 +16,17 @@ use crate::{
         KerMlChecksumAlg,
     },
     project::{
-        ManifestWriteError, ProjectChecksum, ProjectFormat, ProjectMut, ProjectRead, hash_reader,
+        ProjectChecksum, ProjectDefinition, ProjectFormat, ProjectMut, ProjectRead,
+        VersionAndUsage, hash_reader,
         memory::{InMemoryError, InMemoryProject},
         reference::ProjectReference,
     },
     utils::lowercase_hex,
 };
+
+fn digest(hex: &str) -> crate::utils::Sha256HexDigest {
+    crate::utils::Sha256HexDigest::parse(hex.to_owned()).unwrap()
+}
 
 #[test]
 fn sanity_check_hasher() -> Result<(), Box<dyn std::error::Error>> {
@@ -50,7 +56,9 @@ fn canonicalization_no_checksums() -> Result<(), Box<dyn std::error::Error>> {
             usage: vec![],
         }),
         meta: Some(InterchangeProjectMetadataRaw {
-            index: IndexMap::default(),
+            index: Some(IndexMap::default()),
+            root: None,
+            exports: None,
             created: "123".to_owned(),
             metamodel: None,
             includes_derived: None,
@@ -72,9 +80,7 @@ fn canonicalization_no_checksums() -> Result<(), Box<dyn std::error::Error>> {
         source_may_offer_multiple_versions: false,
     };
 
-    let Some(canonical_info) = project.canonical_meta()? else {
-        panic!()
-    };
+    let canonical_info = super::canonicalize_meta(&project, project.meta.clone().unwrap())?;
 
     let Some(checksums) = canonical_info.checksum else {
         panic!()
@@ -92,12 +98,8 @@ fn canonicalization_no_checksums() -> Result<(), Box<dyn std::error::Error>> {
     Ok(())
 }
 
-/// A project that keeps the default `format` answers json without
-/// saying anything.
-///
-/// The vehicle has to be a project that says nothing. `InMemoryProject`
-/// is not one: it can hold a `model.toml`, so it answers from what it
-/// holds -- and an empty one holds neither manifest.
+/// A project that keeps the default `format` answers json without saying
+/// anything.
 #[test]
 fn a_project_that_does_not_say_is_json() {
     assert_eq!(Silent.format().expect("infallible"), ProjectFormat::Json);
@@ -111,20 +113,21 @@ struct Silent;
 impl ProjectRead for Silent {
     type Error = InMemoryError;
 
+    fn format(&self) -> Result<ProjectFormat, Self::Error> {
+        Ok(ProjectFormat::Json)
+    }
+
+    /// These stubs stand in for a single project, not an index listing.
     fn source_may_offer_multiple_versions(&self) -> bool {
         false
     }
 
-    fn get_project(
-        &self,
-    ) -> Result<
-        (
-            Option<InterchangeProjectInfoRaw>,
-            Option<InterchangeProjectMetadataRaw>,
-        ),
-        Self::Error,
-    > {
-        Ok((None, None))
+    fn get_project(&self) -> Result<Option<ProjectDefinition>, Self::Error> {
+        Ok(None)
+    }
+
+    fn version_and_usage(&self) -> Result<Option<VersionAndUsage>, Self::Error> {
+        Ok(None)
     }
 
     type SourceReader<'a> = &'a [u8];
@@ -149,9 +152,7 @@ impl ProjectRead for Silent {
     }
 }
 
-/// A wrapper must forward rather than take the default, or it claims
-/// json for whatever it is holding. `ProjectReference` is the `Arc`
-/// wrapper, so the claim would survive being shared.
+/// A wrapper must forward `format`.
 #[test]
 fn a_reference_reports_the_format_of_what_it_wraps() {
     let wrapped = ProjectReference::new(Toml);
@@ -159,13 +160,13 @@ fn a_reference_reports_the_format_of_what_it_wraps() {
 }
 
 /// A project that says it is toml, with nothing else in it. The point of
-/// the tests below is the forwarding, not the reading.
 #[derive(Debug)]
 struct Toml;
 
 impl ProjectRead for Toml {
     type Error = InMemoryError;
 
+    /// These stubs stand in for a single project, not an index listing.
     fn source_may_offer_multiple_versions(&self) -> bool {
         false
     }
@@ -174,16 +175,12 @@ impl ProjectRead for Toml {
         Ok(ProjectFormat::Toml)
     }
 
-    fn get_project(
-        &self,
-    ) -> Result<
-        (
-            Option<InterchangeProjectInfoRaw>,
-            Option<InterchangeProjectMetadataRaw>,
-        ),
-        Self::Error,
-    > {
-        Ok((None, None))
+    fn get_project(&self) -> Result<Option<ProjectDefinition>, Self::Error> {
+        Ok(None)
+    }
+
+    fn version_and_usage(&self) -> Result<Option<VersionAndUsage>, Self::Error> {
+        Ok(None)
     }
 
     type SourceReader<'a> = std::io::Cursor<String>;
@@ -204,13 +201,12 @@ impl ProjectRead for Toml {
     }
 
     fn checksum_canonical_variant(&self) -> Result<ProjectChecksum, Self::Error> {
-        Ok(ProjectChecksum::Project(String::new()))
+        Ok(ProjectChecksum::Project(digest(&"0".repeat(64))))
     }
 }
 
-/// The json side is behind a `ProjectReference` so that the two variants
-/// are a similar size; it also means the derive forwards through a
-/// wrapper.
+/// The json side is behind a `ProjectReference`, so the derive forwards
+/// through a wrapper.
 #[derive(crate::project::ProjectRead)]
 enum Either {
     Json(ProjectReference<Silent>),
@@ -233,29 +229,63 @@ fn a_derived_enum_reports_the_format_of_its_variant() {
 }
 
 fn a_manifest() -> DocumentMut {
-    "manifest-version = 1\n\n[project]\npublisher = \"acme\"\nname = \"widgets\"\nversion = \"1.0.0\"\nsources = []\n"
-        .parse()
-        .expect("a valid manifest document")
+    r#"manifest-version = "1.0"
+
+[project]
+publisher = "acme"
+name = "widgets"
+version = "1.0.0"
+sources = []
+metamodel = "https://www.omg.org/spec/SysML/20250201"
+"#
+    .parse()
+    .expect("a valid manifest document")
 }
 
-/// Stores a manifest through the trait, so that `P = &mut T` picks the
-/// blanket implementation rather than resolving to the inner type by
-/// auto-deref.
-fn store<P: ProjectMut>(
-    mut project: P,
-    document: &DocumentMut,
-) -> Result<(), ManifestWriteError<P::Error>> {
+/// Stores a manifest through the trait, so `P = &mut T` picks the blanket
+/// implementation.
+fn store<P: ProjectMut>(mut project: P, document: &DocumentMut) -> Result<(), P::Error> {
     project.put_manifest_document(document, false)
 }
 
 #[test]
 fn a_mutable_reference_forwards_a_manifest_write() {
-    // Silent without the blanket impl's override: the call falls
-    // through to the trait default and answers `Unsupported` for a
-    // project that can store one.
     let mut project = InMemoryProject::default();
 
     store(&mut project, &a_manifest()).expect("an in-memory project stores a manifest");
 
     assert_eq!(project.format().expect("a format"), ProjectFormat::Toml);
+}
+
+// ----- a snapshot is valid -----
+
+#[test]
+fn json_documents_with_a_non_string_name_do_not_validate() {
+    use crate::project::JsonMaps;
+
+    let maps = JsonMaps::new(
+        serde_json::Map::from_iter([("name".to_owned(), serde_json::json!(3))]),
+        serde_json::Map::new(),
+    );
+
+    maps.validate().unwrap_err();
+}
+
+#[test]
+fn a_standalone_snapshot_refuses_an_inheritance_marker() {
+    use crate::project::ManifestSnapshot;
+
+    let document = r#"manifest-version = "1.0"
+
+[project]
+publisher = "acme"
+name = "widgets"
+version.workspace = true
+sources = []
+metamodel = "https://www.omg.org/spec/SysML/20250201"
+"#
+    .parse()
+    .expect("a valid manifest document");
+
+    ManifestSnapshot::standalone(document).unwrap_err();
 }

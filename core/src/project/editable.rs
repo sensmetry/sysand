@@ -1,13 +1,13 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 // SPDX-FileCopyrightText: © 2025 Sysand contributors <opensource@sensmetry.com>
 
-use typed_path::Utf8UnixPathBuf;
+use crate::paths::EditablePath;
 
+use crate::project::VersionAndUsage;
 use crate::{
     context::ProjectContext,
     lock::Source,
-    model::{InterchangeProjectInfoRaw, InterchangeProjectMetadataRaw},
-    project::{ProjectFormat, ProjectRead},
+    project::{ProjectDefinition, ProjectFormat, ProjectRead},
 };
 
 #[derive(Debug)]
@@ -20,13 +20,12 @@ use crate::{
 pub struct EditableProject<P: ProjectRead> {
     inner: P,
     /// Resolved relative to workspace root
-    nominal_path: Utf8UnixPathBuf,
+    nominal_path: EditablePath,
     include_original_sources: bool,
 }
 
 impl<P: ProjectRead> EditableProject<P> {
-    pub fn new(nominal_path: Utf8UnixPathBuf, project: P) -> Self {
-        debug_assert!(nominal_path.is_relative());
+    pub fn new(nominal_path: EditablePath, project: P) -> Self {
         Self {
             inner: project,
             nominal_path,
@@ -40,31 +39,13 @@ impl<P: ProjectRead> EditableProject<P> {
 }
 
 impl<P: ProjectRead> ProjectRead for EditableProject<P> {
-    /// Forwarded, not defaulted: this type wraps another project, and
-    /// the default would claim json for a `model.toml` project it holds.
     fn format(&self) -> Result<ProjectFormat, Self::Error> {
         self.inner.format()
     }
 
-    /// Forwarded for the same reason as [`Self::format`].
-    fn manifest(
-        &self,
-    ) -> Result<crate::manifest::project::ResolvedProject, crate::project::ManifestError<Self::Error>>
-    {
-        self.inner.manifest()
-    }
-
     type Error = P::Error;
 
-    fn get_project(
-        &self,
-    ) -> Result<
-        (
-            Option<InterchangeProjectInfoRaw>,
-            Option<InterchangeProjectMetadataRaw>,
-        ),
-        Self::Error,
-    > {
+    fn get_project(&self) -> Result<Option<ProjectDefinition>, Self::Error> {
         self.inner.get_project()
     }
 
@@ -90,7 +71,7 @@ impl<P: ProjectRead> ProjectRead for EditableProject<P> {
         inner_sources.insert(
             0,
             Source::Editable {
-                editable: self.nominal_path.as_str().into(),
+                editable: self.nominal_path.clone(),
             },
         );
 
@@ -99,6 +80,10 @@ impl<P: ProjectRead> ProjectRead for EditableProject<P> {
 
     fn source_may_offer_multiple_versions(&self) -> bool {
         self.inner.source_may_offer_multiple_versions()
+    }
+
+    fn version_and_usage(&self) -> Result<Option<VersionAndUsage>, Self::Error> {
+        self.inner.version_and_usage()
     }
 
     fn checksum_canonical_variant(&self) -> Result<super::ProjectChecksum, Self::Error> {

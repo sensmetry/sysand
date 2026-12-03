@@ -17,37 +17,55 @@ editable = {editable}
     )
 }
 
+/// The text of the TOML error `toml` fails to parse with.
+fn parse_error_text(toml: &str) -> String {
+    let err = EnvMetadata::from_str(toml).unwrap_err();
+    let ParseError::Toml(source) = err else {
+        panic!("expected a TOML error, got: {err}");
+    };
+    source.to_string()
+}
+
 #[test]
 fn non_editable_parent_dir_component_is_rejected() {
     let toml = minimal_toml("../escape", false);
-    let err = EnvMetadata::from_str(&toml).unwrap_err();
-    assert_matches!(
-        err,
-        ParseError::NonNormalizedProjectPath(_),
-        "unexpected error: {err}"
-    );
+    let text = parse_error_text(&toml);
+    let reason = UnixPathError::ContainsParent {
+        path: "../escape".to_owned(),
+    };
+    assert!(text.contains(&reason.to_string()), "{text}");
 }
 
 #[test]
 fn non_editable_cur_dir_component_is_rejected() {
     let toml = minimal_toml("./subdir", false);
-    let err = EnvMetadata::from_str(&toml).unwrap_err();
-    assert_matches!(
-        err,
-        ParseError::NonNormalizedProjectPath(_),
-        "unexpected error: {err}"
-    );
+    let text = parse_error_text(&toml);
+    let reason = UnixPathError::ContainsCurrent {
+        path: "./subdir".to_owned(),
+    };
+    assert!(text.contains(&reason.to_string()), "{text}");
 }
 
 #[test]
 fn non_editable_absolute_path_is_rejected() {
     let toml = minimal_toml("/absolute/path", false);
-    let err = EnvMetadata::from_str(&toml).unwrap_err();
-    assert_matches!(
-        err,
-        ParseError::AbsoluteProjectPath(_),
-        "unexpected error: {err}"
-    );
+    let text = parse_error_text(&toml);
+    let reason = UnixPathError::Absolute {
+        path: "/absolute/path".to_owned(),
+    };
+    assert!(text.contains(&reason.to_string()), "{text}");
+}
+
+#[test]
+fn non_editable_unnormalized_paths_are_rejected() {
+    for path in ["a//b", "a/./b", "a\\\\b", "."] {
+        let toml = minimal_toml(path, false);
+        let text = parse_error_text(&toml);
+        assert!(
+            text.contains("project has invalid path"),
+            "`{path}`: {text}"
+        );
+    }
 }
 
 #[test]
@@ -60,6 +78,22 @@ fn non_editable_normal_relative_path_is_accepted() {
 fn editable_project_with_parent_dir_is_accepted() {
     let toml = minimal_toml("../workspace-project", true);
     EnvMetadata::from_str(&toml).unwrap();
+}
+
+#[test]
+fn editable_project_in_env_parent_is_accepted() {
+    EnvMetadata::from_str(&minimal_toml(".", true)).unwrap();
+}
+
+#[test]
+fn editable_unnormalized_paths_are_rejected() {
+    for path in ["a/../b", "../a/./b", "a/..", "../a/../b"] {
+        let text = parse_error_text(&minimal_toml(path, true));
+        assert!(
+            text.contains("project has invalid path"),
+            "`{path}`: unexpected error: {text}"
+        );
+    }
 }
 
 #[test]
@@ -206,11 +240,11 @@ fn version_0_1_is_migrated_to_current_version() {
         ]
     );
     // Installed projects stay where they are
-    assert_eq!(meta.projects[1].path, "lib/ACME Inc..Lib_1.0.0");
+    assert_eq!(meta.projects[1].path.as_str(), "lib/ACME Inc..Lib_1.0.0");
 
     // Found by the new identifier, and written as the current version
     assert!(
-        meta.find_project_version("urn:sysand:acme-inc/lib", "1.0.0")
+        meta.find_project_version("urn:sysand:acme-inc/lib", &"1.0.0".parse().unwrap())
             .is_some()
     );
     let text = meta.to_string();
@@ -220,8 +254,6 @@ fn version_0_1_is_migrated_to_current_version() {
     );
     assert!(!text.contains("ACME%20Inc."), "{text}");
 }
-
-// --- Env identifiers ---
 
 #[test]
 fn env_project_with_urn_kpar_identifier_is_found() {
@@ -236,9 +268,9 @@ identifiers = [
 ]
 "#;
     let meta = EnvMetadata::from_str(toml).unwrap();
-    let found = meta.find_project_version("urn:kpar:my-dep", "1.0.0");
+    let found = meta.find_project_version("urn:kpar:my-dep", &"1.0.0".parse().unwrap());
     assert!(found.is_some());
-    assert_eq!(found.unwrap().name, "my-dep");
+    assert_eq!(found.unwrap().name.as_str(), "my-dep");
 }
 
 #[test]
@@ -257,11 +289,14 @@ identifiers = [
 ]
 "#;
     let meta = EnvMetadata::from_str(toml).unwrap();
-    let found = meta.find_project_version("urn:sysand:ab/my-lib", "1.0.0");
+    let found = meta.find_project_version("urn:sysand:ab/my-lib", &"1.0.0".parse().unwrap());
     assert!(found.is_some());
     let project = found.unwrap();
-    assert_eq!(project.name, "my-lib");
-    assert_eq!(project.publisher.as_deref(), Some("ab"));
+    assert_eq!(project.name.as_str(), "my-lib");
+    assert_eq!(
+        project.publisher.as_ref().map(ProjectPublisher::as_str),
+        Some("ab")
+    );
 }
 
 #[test]
@@ -288,11 +323,15 @@ identifiers = [
     let meta = EnvMetadata::from_str(toml).unwrap();
 
     // consumer has no identifiers, look it up by name
-    let consumer = meta.projects.iter().find(|p| p.name == "consumer").unwrap();
+    let consumer = meta
+        .projects
+        .iter()
+        .find(|p| p.name.as_str() == "consumer")
+        .unwrap();
     assert_eq!(consumer.usages, vec!["urn:sysand:ab/my-lib"]);
 
     let dep = meta
-        .find_project_version("urn:sysand:ab/my-lib", "1.0.0")
+        .find_project_version("urn:sysand:ab/my-lib", &"1.0.0".parse().unwrap())
         .unwrap();
-    assert_eq!(dep.name, "my-lib");
+    assert_eq!(dep.name.as_str(), "my-lib");
 }

@@ -4,22 +4,20 @@
 use fluent_uri::Iri;
 use serde::{Deserialize, Serialize};
 use toml_edit::{InlineTable, Value};
-use typed_path::Utf8UnixPathBuf;
 
-use crate::index_location::IndexLocation;
-use crate::project::utils::{deserialize_unix_path, serialize_unix_path};
+use crate::index_location::IndexSource;
+use crate::paths::{DirectoryPath, FilePath, UnixPathError};
 
 #[cfg(feature = "filesystem")]
 pub mod local_fs;
 
-// TODO: validate IRIs and paths
+// TODO: validate IRIs
 #[derive(Debug, Default, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Config {
     #[serde(rename = "index", skip_serializing_if = "Vec::is_empty", default)]
     pub indexes: Vec<Index>,
     #[serde(rename = "project", skip_serializing_if = "Vec::is_empty", default)]
     pub projects: Vec<ConfigProject>,
-    // pub auth: Option<Vec<AuthSource>>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -30,47 +28,58 @@ pub struct ConfigProject {
     pub sources: Vec<OverrideSource>,
 }
 
+/// A project source. Local paths follow the usage path rule: relative, no
+/// `.` component, `..` only as leading components, and no trailing slash on
+/// a file.
 #[derive(Clone, Eq, Debug, Deserialize, Ord, PartialEq, PartialOrd, Serialize)]
-#[serde(untagged)]
+// Serde reports any error raised inside a variant of an untagged enum as
+// `data did not match any variant`, so the local paths are validated in the
+// conversion from `OverrideSourceRaw`, which keeps the specific error.
+#[serde(untagged, try_from = "OverrideSourceRaw")]
 pub enum OverrideSource {
-    // Path must be a Unix path relative to workspace root
-    Editable {
-        #[serde(
-            deserialize_with = "deserialize_unix_path",
-            serialize_with = "serialize_unix_path"
-        )]
-        editable: Utf8UnixPathBuf,
-    },
-    // Path must be a Unix path relative to workspace root
-    LocalSrc {
-        #[serde(
-            deserialize_with = "deserialize_unix_path",
-            serialize_with = "serialize_unix_path"
-        )]
-        src_path: Utf8UnixPathBuf,
-    },
-    // Path must be a Unix path relative to workspace root
-    LocalKpar {
-        #[serde(
-            deserialize_with = "deserialize_unix_path",
-            serialize_with = "serialize_unix_path"
-        )]
-        kpar_path: Utf8UnixPathBuf,
-    },
-    RemoteKpar {
-        remote_kpar: Iri<String>,
-    },
-    // TODO: it doesn't make sense to have this in url shape; it should be a
-    // publisher/name/IRI
-    // IndexKpar {
-    //     index_kpar: String,
-    // },
-    RemoteSrc {
-        remote_src: Iri<String>,
-    },
-    RemoteGit {
-        remote_git: Iri<String>,
-    },
+    // Path relative to workspace root
+    Editable { editable: DirectoryPath },
+    // Path relative to workspace root
+    LocalSrc { src_path: DirectoryPath },
+    // Path relative to workspace root
+    LocalKpar { kpar_path: FilePath },
+    RemoteKpar { remote_kpar: Iri<String> },
+    RemoteSrc { remote_src: Iri<String> },
+    RemoteGit { remote_git: Iri<String> },
+}
+
+/// The shape of an [`OverrideSource`] in TOML, before its local path is
+/// validated.
+#[derive(Deserialize)]
+#[serde(untagged)]
+enum OverrideSourceRaw {
+    Editable { editable: String },
+    LocalSrc { src_path: String },
+    LocalKpar { kpar_path: String },
+    RemoteKpar { remote_kpar: Iri<String> },
+    RemoteSrc { remote_src: Iri<String> },
+    RemoteGit { remote_git: Iri<String> },
+}
+
+impl TryFrom<OverrideSourceRaw> for OverrideSource {
+    type Error = UnixPathError;
+
+    fn try_from(raw: OverrideSourceRaw) -> Result<Self, Self::Error> {
+        Ok(match raw {
+            OverrideSourceRaw::Editable { editable } => Self::Editable {
+                editable: DirectoryPath::parse(editable)?,
+            },
+            OverrideSourceRaw::LocalSrc { src_path } => Self::LocalSrc {
+                src_path: DirectoryPath::parse(src_path)?,
+            },
+            OverrideSourceRaw::LocalKpar { kpar_path } => Self::LocalKpar {
+                kpar_path: FilePath::parse(kpar_path)?,
+            },
+            OverrideSourceRaw::RemoteKpar { remote_kpar } => Self::RemoteKpar { remote_kpar },
+            OverrideSourceRaw::RemoteSrc { remote_src } => Self::RemoteSrc { remote_src },
+            OverrideSourceRaw::RemoteGit { remote_git } => Self::RemoteGit { remote_git },
+        })
+    }
 }
 
 impl OverrideSource {
@@ -112,18 +121,14 @@ impl Config {
         } = config;
         self.indexes.append(&mut indexes);
         self.projects.append(&mut projects);
-
-        // if let Some(auth) = config.auth {
-        //     self.auth = Some(auth.clone());
-        // }
     }
 
     pub fn index_urls(
         &self,
-        index_urls: Vec<IndexLocation>,
-        default_urls: Vec<IndexLocation>,
-        default_override_urls: Vec<IndexLocation>,
-    ) -> Vec<IndexLocation> {
+        index_urls: Vec<IndexSource>,
+        default_urls: Vec<IndexSource>,
+        default_override_urls: Vec<IndexSource>,
+    ) -> Vec<IndexSource> {
         if default_override_urls.is_empty() {
             self.index_urls_no_default_override(index_urls, default_urls)
         } else {
@@ -133,7 +138,7 @@ impl Config {
 
     /// Locations of the indexes marked `default = true`, in configuration
     /// order
-    pub fn default_index_locations(&self) -> Vec<IndexLocation> {
+    pub fn default_index_locations(&self) -> Vec<IndexSource> {
         self.indexes
             .iter()
             .filter(|i| i.default.unwrap_or(false))
@@ -143,9 +148,9 @@ impl Config {
 
     fn index_urls_no_default_override(
         &self,
-        index_urls: Vec<IndexLocation>,
-        default_urls: Vec<IndexLocation>,
-    ) -> Vec<IndexLocation> {
+        index_urls: Vec<IndexSource>,
+        default_urls: Vec<IndexSource>,
+    ) -> Vec<IndexSource> {
         let mut indexes = self.indexes.clone();
 
         indexes.sort_by_key(|i| i.default.unwrap_or(false));
@@ -166,9 +171,9 @@ impl Config {
 
     fn index_urls_with_default_override(
         &self,
-        index_urls: Vec<IndexLocation>,
-        default_urls: Vec<IndexLocation>,
-    ) -> Vec<IndexLocation> {
+        index_urls: Vec<IndexSource>,
+        default_urls: Vec<IndexSource>,
+    ) -> Vec<IndexSource> {
         index_urls
             .into_iter()
             .chain(
@@ -185,25 +190,19 @@ impl Config {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Index {
     name: Option<String>,
-    url: IndexLocation,
-    // explicit: Option<bool>,
+    url: IndexSource,
     default: Option<bool>,
 }
 
+#[cfg(test)]
 impl Index {
-    pub fn new_url(url: IndexLocation) -> Self {
+    pub fn new_url(url: IndexSource) -> Self {
         Self {
             name: None,
             url,
             default: None,
         }
     }
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Copy)]
-pub enum AuthSource {
-    EnvVar,
-    Keyring,
 }
 
 #[cfg(test)]

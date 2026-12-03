@@ -1,22 +1,25 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 // SPDX-FileCopyrightText: © 2026 Sysand contributors <opensource@sensmetry.com>
 
-//! Document-level edits of a project's `usage` entries.
-//!
-//! Unlike `add`/`remove`, which round-trip `.project.json` through the typed
-//! model (dropping keys the model does not know and re-ordering the rest),
-//! the operations here edit the JSON document itself, so every other key and
-//! the key order survive verbatim. `serde_json` is built with
-//! `preserve_order`, which is what makes this possible.
+//! Edits of the version constraint of a project's usages.
 
 use thiserror::Error;
 
+#[cfg(feature = "filesystem")]
 use crate::{
-    model::{IndexName, IndexPublisher, InterchangeProjectUsageRaw},
-    project::utils::Identifier,
+    context::ManifestEdit,
+    project::{JsonDocuments, local_src::LocalSrcProject},
+};
+use crate::{
+    manifest::{
+        common::{NormalizedIdentity, normalized_identity},
+        edit::{EditError, TomlEdit},
+    },
+    model::{IndexName, IndexPublisher, InterchangeProjectUsage},
+    project::{JsonEdit, utils::Identifier},
 };
 
-/// Outcome of a constraint edit, so callers can report precisely.
+/// Outcome of a constraint edit.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ConstraintChange {
     /// The usage was present and its constraint now differs. `old` is
@@ -31,14 +34,6 @@ pub enum ConstraintChange {
 
 #[derive(Debug, Error)]
 pub enum SetConstraintError {
-    #[error("`{0}` is not a valid version requirement")]
-    InvalidConstraint(String, #[source] semver::Error),
-    #[error("`.project.json` is not a JSON object")]
-    NotAnObject,
-    #[error("`usage` is present in `.project.json` but is not an array")]
-    UsageNotAnArray,
-    #[error("`{resource}` is declared {count} times in `.project.json`; refusing to guess")]
-    Ambiguous { resource: String, count: usize },
     /// The identifier names a usage that exists but cannot carry a version
     /// constraint, because its kind pins a single version by construction
     #[error(
@@ -50,7 +45,7 @@ pub enum SetConstraintError {
         kind: &'static str,
     },
     /// The identifier names an index usage, which is named by its publisher
-    /// and name instead
+    /// and name
     #[error(
         "`{identifier}` is declared as the index usage `{publisher}/{name}`;\n\
         name it by its publisher and name"
@@ -67,277 +62,279 @@ pub enum SetConstraintError {
     /// The project is declared as a resource usage, which is named by its IRI
     #[error("`{identifier}` is declared as a resource usage, not as an index usage")]
     NotAnIndexUsage { identifier: String },
+    /// The editor's text: a `model.toml` `dir`, `kpar-path`, `kpar-url`,
+    /// `git` or opt-in entry has no constraint to set.
+    #[error(transparent)]
+    TomlUsageHasNoConstraint(EditError),
+    /// A `model.toml` usage is addressed by identity, and an IRI that is
+    /// not a `pkg:sysand` PURL names none.
+    #[error("`{0}` is not a `pkg:sysand` PURL; a `model.toml` usage is named `publisher/name`")]
+    NotAnIdentity(String),
+    /// A `pkg:sysand` PURL that does not parse, e.g. one whose parts are
+    /// not normalized
+    #[error("`{iri}` is not a valid `pkg:sysand` PURL")]
+    MalformedPurl {
+        iri: String,
+        #[source]
+        source: crate::purl::SysandPurlError,
+    },
 }
 
-const USAGE_KEY: &str = "usage";
-const RESOURCE_KEY: &str = "resource";
-const VERSION_CONSTRAINT_KEY: &str = "versionConstraint";
-
-/// The kind of a usage that a lookup matched.
-#[derive(Debug, Clone, PartialEq, Eq)]
-enum MatchedKind {
-    /// A `Resource` usage.
-    Resource,
-    /// An index usage whose [`Identifier`] is the looked-up one. It is the
-    /// same project, but named by publisher and name.
-    Index { publisher: String, name: String },
-    /// A path usage (`Directory`, `KparPath`) whose [`Identifier`] is the
-    /// looked-up one. It is the same project, but cannot hold a constraint.
-    Typed(&'static str),
+/// Why [`SetUsageConstraint`] could not be applied.
+#[cfg(feature = "filesystem")]
+#[derive(Debug, Error)]
+pub enum SetUsageConstraintError {
+    #[error(transparent)]
+    Edit(#[from] SetConstraintError),
 }
 
-/// Find a usage identified by `identifier`. Matches by `Identifier` and considers all usage types.
-/// Returns `None` if `usage` fails to parse.
-fn match_usage(usage: &serde_json::Value, identifier: &str) -> Option<MatchedKind> {
-    // Cheap path first: a `Resource` usage is identified by its `resource`
-    // string verbatim, and no deserialization is needed to compare it.
-    if let serde_json::Value::Object(object) = usage
-        && let Some(resource) = object.get(RESOURCE_KEY).and_then(serde_json::Value::as_str)
-    {
-        return (resource == identifier).then_some(MatchedKind::Resource);
-    }
-
-    let usage: InterchangeProjectUsageRaw = serde_json::from_value(usage.clone()).ok()?;
-    if Identifier::from_unvalidated_usage(&usage)?.as_str() != identifier {
-        return None;
-    }
-    Some(match usage {
-        InterchangeProjectUsageRaw::Index {
+/// The index in `usages` of the resource usage naming `resource`, if any.
+///
+/// `resource` is taken literally and compared against each usage's
+/// [`Identifier`]; a validated project declares each identifier at most
+/// once. A typed usage of that identifier is refused, as it holds no
+/// constraint or is named by publisher and name.
+fn find_resource_usage(
+    usages: &[InterchangeProjectUsage],
+    resource: &str,
+) -> Result<Option<usize>, SetConstraintError> {
+    let Some(index) = usages
+        .iter()
+        .position(|usage| Identifier::from(usage).as_str() == resource)
+    else {
+        return Ok(None);
+    };
+    match &usages[index] {
+        InterchangeProjectUsage::Resource {
+            resource: _,
+            version_constraint: _,
+        } => Ok(Some(index)),
+        InterchangeProjectUsage::Index {
             publisher,
             name,
             version_constraint: _,
-        } => MatchedKind::Index { publisher, name },
-        usage => MatchedKind::Typed(usage.kind_with_article()),
-    })
-}
-
-/// Set the `versionConstraint` of the usage naming `resource`, editing `doc`
-/// in place.
-///
-/// Only the one `versionConstraint` value is touched: every other key, every
-/// unknown key, and the document's key order are preserved verbatim. When a
-/// constraint is added to a usage that had none, the key is appended after
-/// the usage's existing keys.
-///
-/// `resource` is taken literally and compared against each usage's
-/// [`Identifier`]. Only a `Resource` usage can carry a constraint, so a
-/// matched typed usage is refused with
-/// [`SetConstraintError::UsageCannotHoldConstraint`].
-///
-/// The constraint is validated as a semver requirement, and a resource
-/// declared more than once is refused, before anything is modified.
-pub fn do_set_usage_constraint(
-    doc: &mut serde_json::Value,
-    resource: &str,
-    constraint: &str,
-) -> Result<ConstraintChange, SetConstraintError> {
-    semver::VersionReq::parse(constraint)
-        .map_err(|e| SetConstraintError::InvalidConstraint(constraint.to_owned(), e))?;
-
-    let serde_json::Value::Object(root) = doc else {
-        return Err(SetConstraintError::NotAnObject);
-    };
-    let usages = match root.get_mut(USAGE_KEY) {
-        None => return Ok(ConstraintChange::NotFound),
-        Some(serde_json::Value::Array(usages)) => usages,
-        Some(_) => return Err(SetConstraintError::UsageNotAnArray),
-    };
-
-    let matches: Vec<(usize, MatchedKind)> = usages
-        .iter()
-        .enumerate()
-        .filter_map(|(index, usage)| Some((index, match_usage(usage, resource)?)))
-        .collect();
-
-    let resource_matches = matches
-        .iter()
-        .filter(|(_, kind)| *kind == MatchedKind::Resource)
-        .count();
-
-    let index = match (resource_matches, matches.len()) {
-        (0, 0) => return Ok(ConstraintChange::NotFound),
-        // Declared only as a typed usage: the same project, but no kind that
-        // can hold a constraint.
-        (0, _) => {
-            return Err(match &matches[0].1 {
-                MatchedKind::Index { publisher, name } => {
-                    SetConstraintError::IndexUsageMatchedByIdentifier {
-                        identifier: resource.to_owned(),
-                        publisher: publisher.clone(),
-                        name: name.clone(),
-                    }
-                }
-                MatchedKind::Typed(kind) => SetConstraintError::UsageCannotHoldConstraint {
-                    identifier: resource.to_owned(),
-                    kind,
-                },
-                MatchedKind::Resource => unreachable!("no resource usage matched"),
-            });
+        } => Err(SetConstraintError::IndexUsageMatchedByIdentifier {
+            identifier: resource.to_owned(),
+            publisher: publisher.as_str().to_owned(),
+            name: name.as_str().to_owned(),
+        }),
+        usage @ (InterchangeProjectUsage::Directory {
+            dir: _,
+            publisher: _,
+            name: _,
         }
-        // Exactly one resource usage and nothing else of that identity.
-        (1, 1) => matches[0].0,
-        // Either the resource is declared twice, or it is declared both as a
-        // resource and as a typed usage.
-        (_, count) => {
-            return Err(SetConstraintError::Ambiguous {
-                resource: resource.to_owned(),
-                count,
-            });
+        | InterchangeProjectUsage::KparPath {
+            kpar_path: _,
+            publisher: _,
+            name: _,
         }
-    };
-
-    let serde_json::Value::Object(usage) = &mut usages[index] else {
-        unreachable!("only object usages can match")
-    };
-
-    let old = match usage.get(VERSION_CONSTRAINT_KEY) {
-        None | Some(serde_json::Value::Null) => None,
-        Some(value) => value.as_str().map(str::to_owned),
-    };
-    if old.as_deref() == Some(constraint) {
-        return Ok(ConstraintChange::Unchanged {
-            constraint: constraint.to_owned(),
-        });
+        | InterchangeProjectUsage::RemoteKpar {
+            kpar_url: _,
+            publisher: _,
+            name: _,
+        }) => Err(SetConstraintError::UsageCannotHoldConstraint {
+            identifier: resource.to_owned(),
+            kind: usage.kind_with_article(),
+        }),
     }
-
-    // Assigning through the existing entry keeps its position; inserting a
-    // new key appends it.
-    usage.insert(
-        VERSION_CONSTRAINT_KEY.to_owned(),
-        serde_json::Value::String(constraint.to_owned()),
-    );
-
-    Ok(ConstraintChange::Replaced {
-        old,
-        new: constraint.to_owned(),
-    })
 }
 
-/// Set the `versionConstraint` of the index usage of `publisher`/`name`,
-/// spelled exactly so, editing `doc` in place as [`do_set_usage_constraint`]
-/// does.
+/// The index in `usages` of the index usage of `publisher`/`name`, spelled
+/// exactly so, if any.
 ///
-/// When there is none, but the same project is declared otherwise (spelled
-/// differently, or as a usage of another kind), that is an error rather than
-/// [`ConstraintChange::NotFound`].
-pub fn do_set_index_usage_constraint(
-    doc: &mut serde_json::Value,
+/// A validated project declares each identifier at most once. A usage of
+/// this identifier spelled differently, or of another kind, is an error.
+fn find_index_usage(
+    usages: &[InterchangeProjectUsage],
     publisher: &IndexPublisher,
     name: &IndexName,
-    constraint: &str,
-) -> Result<ConstraintChange, SetConstraintError> {
+) -> Result<Option<usize>, SetConstraintError> {
     let identifier = Identifier::from_index(publisher, name);
-    let (publisher, name) = (publisher.as_str(), name.as_str());
-    semver::VersionReq::parse(constraint)
-        .map_err(|e| SetConstraintError::InvalidConstraint(constraint.to_owned(), e))?;
-
-    let serde_json::Value::Object(root) = doc else {
-        return Err(SetConstraintError::NotAnObject);
+    let Some(index) = usages
+        .iter()
+        .position(|usage| Identifier::from(usage) == identifier)
+    else {
+        return Ok(None);
     };
-    let usages = match root.get_mut(USAGE_KEY) {
-        None => return Ok(ConstraintChange::NotFound),
-        Some(serde_json::Value::Array(usages)) => usages,
-        Some(_) => return Err(SetConstraintError::UsageNotAnArray),
-    };
-
-    let mut exact = vec![];
-    let mut same_project = None;
-    for (index, usage) in usages.iter().enumerate() {
-        let Ok(usage) = serde_json::from_value::<InterchangeProjectUsageRaw>(usage.clone()) else {
-            continue;
-        };
-        match &usage {
-            InterchangeProjectUsageRaw::Index {
-                publisher: p,
-                name: n,
-                version_constraint: _,
-            } if p == publisher && n == name => exact.push(index),
-            _ if Identifier::from_unvalidated_usage(&usage).is_some_and(|id| id == identifier) => {
-                same_project.get_or_insert(usage);
-            }
-            _ => {}
+    match &usages[index] {
+        InterchangeProjectUsage::Index {
+            publisher: p,
+            name: n,
+            version_constraint: _,
+        } if p.as_str() == publisher.as_str() && n.as_str() == name.as_str() => Ok(Some(index)),
+        InterchangeProjectUsage::Index {
+            publisher: p,
+            name: n,
+            version_constraint: _,
+        } => Err(SetConstraintError::IndexUsageSpelledDifferently {
+            requested: format!("{publisher}/{name}"),
+            existing: format!("{p}/{n}"),
+        }),
+        InterchangeProjectUsage::Resource {
+            resource: _,
+            version_constraint: _,
+        } => Err(SetConstraintError::NotAnIndexUsage {
+            identifier: identifier.into_string(),
+        }),
+        usage @ (InterchangeProjectUsage::Directory {
+            dir: _,
+            publisher: _,
+            name: _,
         }
+        | InterchangeProjectUsage::KparPath {
+            kpar_path: _,
+            publisher: _,
+            name: _,
+        }
+        | InterchangeProjectUsage::RemoteKpar {
+            kpar_url: _,
+            publisher: _,
+            name: _,
+        }) => Err(SetConstraintError::UsageCannotHoldConstraint {
+            identifier: identifier.into_string(),
+            kind: usage.kind_with_article(),
+        }),
     }
+}
 
-    let index = match (exact.as_slice(), same_project) {
-        ([index], _) => *index,
-        ([], None) => return Ok(ConstraintChange::NotFound),
-        ([], Some(usage)) => {
-            return Err(match usage {
-                InterchangeProjectUsageRaw::Index {
-                    publisher: p,
-                    name: n,
-                    version_constraint: _,
-                } => SetConstraintError::IndexUsageSpelledDifferently {
-                    requested: format!("{publisher}/{name}"),
-                    existing: format!("{p}/{n}"),
-                },
-                InterchangeProjectUsageRaw::Resource {
-                    resource: _,
-                    version_constraint: _,
-                } => SetConstraintError::NotAnIndexUsage {
-                    identifier: identifier.into_string(),
-                },
-                usage => SetConstraintError::UsageCannotHoldConstraint {
-                    identifier: identifier.into_string(),
-                    kind: usage.kind_with_article(),
-                },
-            });
-        }
-        (exact, _) => {
-            return Err(SetConstraintError::Ambiguous {
-                resource: format!("{publisher}/{name}"),
-                count: exact.len(),
-            });
-        }
-    };
-
-    let serde_json::Value::Object(usage) = &mut usages[index] else {
-        unreachable!("only object usages can match")
-    };
-    let old = usage
-        .get(VERSION_CONSTRAINT_KEY)
-        .and_then(serde_json::Value::as_str)
-        .map(str::to_owned);
-    if old.as_deref() == Some(constraint) {
-        return Ok(ConstraintChange::Unchanged {
-            constraint: constraint.to_owned(),
-        });
-    }
-    usage.insert(
-        VERSION_CONSTRAINT_KEY.to_owned(),
-        serde_json::Value::String(constraint.to_owned()),
-    );
-
-    Ok(ConstraintChange::Replaced {
-        old,
-        new: constraint.to_owned(),
+/// Set the version constraint of the usage `target` names in a json
+/// project's `definition`.
+///
+/// Only the `versionConstraint` value is touched; every other key and the
+/// key order are preserved. A new constraint is appended after the usage's
+/// existing keys.
+pub(crate) fn set_json_usage_constraint(
+    definition: &mut JsonEdit,
+    target: &UsageTarget,
+    constraint: &semver::VersionReq,
+) -> Result<ConstraintChange, SetConstraintError> {
+    let usages = &definition.validated_info().usage;
+    let index = match target {
+        UsageTarget::Resource(resource) => find_resource_usage(usages, resource),
+        UsageTarget::Index { publisher, name } => find_index_usage(usages, publisher, name),
+    }?;
+    Ok(match index {
+        None => ConstraintChange::NotFound,
+        Some(index) => definition.set_usage_constraint(index, constraint),
     })
 }
 
-/// [`do_set_index_usage_constraint`] on the `.project.json` of a local
-/// project, written back in sysand's pretty format only when the document
-/// changed.
-#[cfg(feature = "filesystem")]
-pub fn do_set_index_usage_constraint_local(
-    project: &mut crate::project::local_src::LocalSrcProject,
-    publisher: &IndexPublisher,
-    name: &IndexName,
-    constraint: &str,
-) -> Result<ConstraintChange, crate::project::local_src::EditInfoError<SetConstraintError>> {
-    project
-        .edit_info_document(|doc| do_set_index_usage_constraint(doc, publisher, name, constraint))
+/// Which usage [`SetUsageConstraint`] changes.
+#[derive(Debug, Clone)]
+pub enum UsageTarget {
+    /// A resource usage, by its IRI; on a `model.toml` project, a
+    /// `pkg:sysand` PURL naming the project.
+    Resource(String),
+    /// An index usage, by its publisher and name.
+    Index {
+        publisher: IndexPublisher,
+        name: IndexName,
+    },
 }
 
-/// [`do_set_usage_constraint`] on the `.project.json` of a local project,
-/// written back in sysand's pretty format only when the document changed.
+/// Set the version constraint of one usage of the current project.
 #[cfg(feature = "filesystem")]
-pub fn do_set_usage_constraint_local(
-    project: &mut crate::project::local_src::LocalSrcProject,
+#[derive(Debug, Clone)]
+pub struct SetUsageConstraint {
+    pub target: UsageTarget,
+    pub constraint: semver::VersionReq,
+}
+
+#[cfg(feature = "filesystem")]
+impl ManifestEdit for SetUsageConstraint {
+    type Output = ConstraintChange;
+    type Error = SetUsageConstraintError;
+
+    fn json_documents(&self) -> JsonDocuments {
+        JsonDocuments::Info
+    }
+
+    fn toml(self, edit: &mut TomlEdit<'_>) -> Result<ConstraintChange, SetUsageConstraintError> {
+        Ok(match &self.target {
+            UsageTarget::Resource(resource) => {
+                do_set_usage_constraint_toml(edit, resource, &self.constraint)
+            }
+            UsageTarget::Index { publisher, name } => {
+                do_set_index_usage_constraint_toml(edit, publisher, name, &self.constraint)
+            }
+        }?)
+    }
+
+    fn json(
+        self,
+        _project: &LocalSrcProject,
+        definition: &mut JsonEdit,
+    ) -> Result<ConstraintChange, SetUsageConstraintError> {
+        Ok(set_json_usage_constraint(
+            definition,
+            &self.target,
+            &self.constraint,
+        )?)
+    }
+}
+
+/// The `model.toml` arm of [`do_set_usage_constraint`].
+///
+/// A `model.toml` usage is addressed by identity, so the resource must
+/// be a `pkg:sysand` PURL (the `publisher/name` form is
+/// [`do_set_index_usage_constraint_toml`]); the entry must be an index
+/// usage, the only kind with a `version`. Comments and other lines are kept.
+pub fn do_set_usage_constraint_toml(
+    edit: &mut TomlEdit<'_>,
     resource: &str,
-    constraint: &str,
-) -> Result<ConstraintChange, crate::project::local_src::EditInfoError<SetConstraintError>> {
-    project.edit_info_document(|doc| do_set_usage_constraint(doc, resource, constraint))
+    constraint: &semver::VersionReq,
+) -> Result<ConstraintChange, SetConstraintError> {
+    let wanted = match NormalizedIdentity::from_purl(resource) {
+        Ok(Some(wanted)) => wanted,
+        Ok(None) => return Err(SetConstraintError::NotAnIdentity(resource.to_owned())),
+        Err(source) => {
+            return Err(SetConstraintError::MalformedPurl {
+                iri: resource.to_owned(),
+                source,
+            });
+        }
+    };
+    set_toml_index_constraint(edit, &wanted, constraint)
+        .map_err(SetConstraintError::TomlUsageHasNoConstraint)
+}
+
+/// The `model.toml` arm of [`do_set_index_usage_constraint`]: the entry
+/// with the identity, which must be an index usage, the only kind with
+/// a `version`.
+pub fn do_set_index_usage_constraint_toml(
+    edit: &mut TomlEdit<'_>,
+    publisher: &IndexPublisher,
+    name: &IndexName,
+    constraint: &semver::VersionReq,
+) -> Result<ConstraintChange, SetConstraintError> {
+    set_toml_index_constraint(edit, &normalized_identity(publisher, name), constraint)
+        .map_err(SetConstraintError::TomlUsageHasNoConstraint)
+}
+
+/// Sets the `version` of the `[[inline-usages]]` entry `wanted` names.
+///
+/// An entry with a `dir`, `kpar-path`, `kpar-url`, `git` or opt-in marker
+/// has no constraint to set, and is refused, as is an entry with neither a
+/// source nor a `version`.
+pub(crate) fn set_toml_index_constraint(
+    edit: &mut TomlEdit<'_>,
+    wanted: &NormalizedIdentity,
+    requirement: &semver::VersionReq,
+) -> Result<ConstraintChange, EditError> {
+    let old = match edit.usage_constraint(wanted) {
+        None => return Ok(ConstraintChange::NotFound),
+        Some(None) => return Err(EditError::NotAnIndexUsage(wanted.clone())),
+        Some(Some(old)) => old,
+    };
+    let new = requirement.to_string();
+    if old == new {
+        return Ok(ConstraintChange::Unchanged { constraint: new });
+    }
+    edit.set_usage_version(wanted, requirement)?;
+    Ok(ConstraintChange::Replaced {
+        old: Some(old),
+        new,
+    })
 }
 
 #[cfg(test)]

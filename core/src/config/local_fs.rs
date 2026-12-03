@@ -46,7 +46,7 @@ pub fn get_config<P: AsRef<Utf8Path>>(path: P) -> Result<Config, ConfigReadError
 pub fn read_config<P: AsRef<Utf8Path>>(path: P) -> Result<Config, ConfigReadError> {
     let path = path.as_ref();
     let contents = wrapfs::read_to_string(path)?;
-    toml::from_str(&contents).map_err(|e| ConfigReadError::Toml(path.into(), e))
+    parse_config(path, &contents)
 }
 
 pub fn load_configs<P: AsRef<Utf8Path>>(working_dir: P) -> Result<Config, ConfigReadError> {
@@ -82,6 +82,19 @@ pub enum ConfigProjectSourceError {
     TomlEdit(Utf8PathBuf, #[source] toml_edit::TomlError),
     #[error("{0}")]
     InvalidProjects(String),
+    #[error(transparent)]
+    Invalid(#[from] ConfigReadError),
+}
+
+/// Refuse configuration text that [`read_config`] would refuse.
+fn validate_config_text(path: &Utf8Path, text: &str) -> Result<(), ConfigProjectSourceError> {
+    parse_config(path, text)?;
+    Ok(())
+}
+
+/// The configuration `text` of the file at `path`.
+fn parse_config(path: &Utf8Path, text: &str) -> Result<Config, ConfigReadError> {
+    toml::from_str(text).map_err(|e| ConfigReadError::Toml(path.into(), e))
 }
 
 pub fn add_project_source_to_config<P: AsRef<Utf8Path>>(
@@ -145,7 +158,9 @@ pub fn add_project_source_to_config<P: AsRef<Utf8Path>>(
         config_path,
     );
 
-    wrapfs::write(config_path, config.to_string())?;
+    let edited = config.to_string();
+    validate_config_text(config_path, &edited)?;
+    wrapfs::write(config_path, edited)?;
 
     Ok(())
 }
@@ -166,6 +181,7 @@ pub fn remove_project_source_from_config<P: AsRef<Utf8Path>>(
         }
         Err(err) => return Err(ConfigProjectSourceError::Io(err)),
     };
+    validate_config_text(config_path, &contents)?;
     let mut config = DocumentMut::from_str(&contents)
         .map_err(|err| ConfigProjectSourceError::TomlEdit(config_path.to_owned(), err))?;
     let Some(projects) = config

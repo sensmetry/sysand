@@ -3,8 +3,6 @@
 
 use std::io::Read;
 
-use serde::Serialize;
-
 use sysand_core::project::utils::FsIoError;
 use thiserror::Error;
 use typed_path::Utf8UnixPath;
@@ -63,14 +61,6 @@ impl LocalStorageVFS {
 
     pub fn exists<P: AsRef<Utf8UnixPath>>(&self, path: P) -> Result<bool, LocalStorageError> {
         Ok(self.local_storage.get_item(&self.to_key(path))?.is_some())
-    }
-
-    pub fn write_serialisable<P: AsRef<Utf8UnixPath>, S: Serialize>(
-        &self,
-        path: P,
-        value: S,
-    ) -> Result<(), LocalStorageError> {
-        self.write_string(path, serde_json::to_string(&value)?)
     }
 
     pub fn write_string<P: AsRef<Utf8UnixPath>, S: AsRef<str>>(

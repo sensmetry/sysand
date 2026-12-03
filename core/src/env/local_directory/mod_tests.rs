@@ -1,10 +1,12 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 // SPDX-FileCopyrightText: © 2026 Sysand contributors <opensource@sensmetry.com>
 
+use std::assert_matches;
 use std::str::FromStr as _;
 
 use super::*;
 use crate::context::ProjectContext;
+use crate::utils::Sha256HexDigest;
 
 fn env_with(projects: &[(&str, &str)]) -> LocalDirectoryEnvironment {
     use std::fmt::Write as _;
@@ -24,6 +26,7 @@ identifiers = ["{iri}"]
         .unwrap();
     }
     LocalDirectoryEnvironment {
+        lock: None,
         root_dir: Utf8PathBuf::from("/env"),
         metadata: EnvMetadata::from_str(&toml).unwrap(),
     }
@@ -46,13 +49,13 @@ fn uris_lists_a_project_once_however_many_versions_are_installed() {
     ]);
     assert_eq!(uris_of(&env), ["urn:kpar:a", "urn:kpar:b"]);
 
-    let versions: Vec<String> = env
+    let versions: Vec<Version> = env
         .versions("urn:kpar:a")
         .unwrap()
         .into_iter()
         .map(Result::unwrap)
         .collect();
-    assert_eq!(versions, ["1.0.0", "2.0.0"]);
+    assert_eq!(versions, [Version::new(1, 0, 0), Version::new(2, 0, 0)]);
 }
 
 /// Builds a real `.sysand` directory holding one installed project, and
@@ -61,7 +64,7 @@ fn uris_lists_a_project_once_however_many_versions_are_installed() {
 fn env_with_installed_project(
     root: &Utf8Path,
     recorded_checksum: Option<&str>,
-) -> (LocalDirectoryEnvironment, String) {
+) -> (LocalDirectoryEnvironment, Sha256HexDigest) {
     let env_dir = root.join(".sysand");
     let project_dir = env_dir.join("lib/example_1.0.0");
     fs::create_dir_all(&project_dir).unwrap();
@@ -72,7 +75,7 @@ fn env_with_installed_project(
     .unwrap();
     fs::write(
         project_dir.join(".meta.json"),
-        r#"{"index":{},"created":"0000-00-00T00:00:00.123456789Z"}"#,
+        r#"{"index":{},"created":"2000-01-01T00:00:00.123456789Z"}"#,
     )
     .unwrap();
 
@@ -94,14 +97,17 @@ identifiers = ["urn:kpar:example"]
     );
 
     let env = LocalDirectoryEnvironment {
+        lock: None,
         root_dir: env_dir,
         metadata: EnvMetadata::from_str(&toml).unwrap(),
     };
     (env, computed)
 }
 
-fn src_checksum_of(env: &LocalDirectoryEnvironment) -> String {
-    let project = env.get_project("urn:kpar:example", "1.0.0").unwrap();
+fn src_checksum_of(env: &LocalDirectoryEnvironment) -> Sha256HexDigest {
+    let project = env
+        .get_project("urn:kpar:example", &"1.0.0".parse().unwrap())
+        .unwrap();
     let sources = project.sources(&ProjectContext::default()).unwrap();
     match sources.as_slice() {
         [
@@ -115,15 +121,16 @@ fn src_checksum_of(env: &LocalDirectoryEnvironment) -> String {
 }
 
 /// An environment records the checksum of the source it installed, so
-/// `sources()` reports that instead of hashing the whole project tree to
-/// arrive at the same value. The reuse is only sound while the two agree.
+/// `sources()` reports that instead of hashing the whole project tree.
 #[test]
 fn installed_project_sources_reuse_the_recorded_src_checksum() {
     let dir = camino_tempfile::tempdir().unwrap();
+    let recorded = "a".repeat(64);
     let (env, computed) =
-        env_with_installed_project(dir.path(), Some(r#"src_cksum = "recorded-not-computed""#));
+        env_with_installed_project(dir.path(), Some(&format!(r#"src_cksum = "{recorded}""#)));
 
-    assert_eq!(src_checksum_of(&env), "recorded-not-computed");
+    assert_ne!(computed.as_str(), recorded);
+    assert_eq!(src_checksum_of(&env).as_str(), recorded);
 
     // The same fixture without a recorded checksum falls back to hashing, and
     // that is the value a correctly recorded `src_cksum` stands in for.
@@ -139,19 +146,20 @@ fn installed_project_sources_reuse_the_recorded_src_checksum() {
 #[test]
 fn installed_project_sources_ignore_a_recorded_kpar_checksum() {
     let dir = camino_tempfile::tempdir().unwrap();
-    let (env, computed) =
-        env_with_installed_project(dir.path(), Some(r#"kpar_cksum = "digest-of-the-archive""#));
+    let archive_digest = "b".repeat(64);
+    let (env, computed) = env_with_installed_project(
+        dir.path(),
+        Some(&format!(r#"kpar_cksum = "{archive_digest}""#)),
+    );
 
     assert_eq!(src_checksum_of(&env), computed);
 }
 
-/// Documents the gap the TODO on `get_project_storage` describes: an
-/// environment holds every installed version of a project and `EnvResolver`
-/// hands all of them to the solver, so resolving through one *is* a version
-/// choice and should default a version constraint the way an index does. What
-/// comes back is a plain `LocalSrcProject`, which answers for the path it is
-/// rather than for the environment that produced it, so a `pkg:sysand` usage
-/// met only by the environment admits a prerelease where the index would not.
+/// Known gap: an environment holds every installed version of a project, so
+/// resolving through one is a version choice and should default a version
+/// constraint the way an index does. The project handed back answers only for
+/// its path, so a `pkg:sysand` usage met only by the environment admits a
+/// prerelease where the index would not.
 ///
 /// Drop the `#[should_panic]` when the environment says so itself.
 #[test]
@@ -160,7 +168,9 @@ fn installed_project_reports_a_source_that_may_offer_multiple_versions() {
     let dir = camino_tempfile::tempdir().unwrap();
     let (env, _computed) = env_with_installed_project(dir.path(), None);
 
-    let project = env.get_project("urn:kpar:example", "1.0.0").unwrap();
+    let project = env
+        .get_project("urn:kpar:example", &"1.0.0".parse().unwrap())
+        .unwrap();
 
     assert!(
         project.source_may_offer_multiple_versions(),
@@ -189,11 +199,12 @@ identifiers = ["urn:kpar:example"]
 "#
         );
         let mut env = LocalDirectoryEnvironment {
+            lock: None,
             root_dir: Utf8PathBuf::from("/env"),
             metadata: EnvMetadata::from_str(&toml).unwrap(),
         };
 
-        let result = env.put_project("urn:kpar:example", "1.0.0", None, |_| {
+        let result = env.put_project("urn:kpar:example", &"1.0.0".parse().unwrap(), None, |_| {
             Err::<(), _>("the project must not be written")
         });
 
@@ -211,7 +222,29 @@ identifiers = ["urn:kpar:example"]
         let [existing] = env.projects() else {
             panic!("expected one project, got {:?}", env.projects());
         };
-        assert!(existing.editable);
+        assert!(existing.path.is_editable());
         assert_eq!(existing.path.as_str(), "../example");
     }
+}
+
+#[test]
+fn an_editable_path_above_the_filesystem_root_is_refused() {
+    let toml = r#"version = "0.2"
+
+[[project]]
+name = "example"
+version = "1.0.0"
+path = "../../example"
+identifiers = ["urn:kpar:example"]
+editable = true
+"#;
+    let env = LocalDirectoryEnvironment {
+        lock: None,
+        root_dir: Utf8PathBuf::from(if cfg!(windows) { "C:\\env" } else { "/env" }),
+        metadata: EnvMetadata::from_str(toml).unwrap(),
+    };
+    assert_matches!(
+        env.get_project("urn:kpar:example", &"1.0.0".parse().unwrap()),
+        Err(LocalReadError::PathAboveRoot { file: _, path }) if &*path == "../../example"
+    );
 }

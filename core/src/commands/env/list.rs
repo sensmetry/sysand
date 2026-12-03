@@ -5,7 +5,7 @@ use crate::{env::ReadEnvironment, utils::format_err};
 
 pub fn do_env_list<E: ReadEnvironment>(
     env: &E,
-) -> Result<Vec<(String, Option<String>)>, E::ReadError> {
+) -> Result<Vec<(String, Option<semver::Version>)>, E::ReadError> {
     let uris = env.uris()?.into_iter().filter_map(|res| match res {
         Ok(u) => Some(u),
         Err(e) => {

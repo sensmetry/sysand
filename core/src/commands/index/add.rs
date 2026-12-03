@@ -24,15 +24,13 @@ use crate::{
             IndexJson, IndexProject, ProjectStatus, VersionEntry, VersionStatus, VersionsJson,
         },
     },
-    model::{
-        IndexName, IndexPublisher, InterchangeProjectInfoRaw, InterchangeProjectValidationError,
-    },
+    model::{IndexName, IndexPublisher, InterchangeProjectInfoRaw, ProjectPublisher},
     project::{
-        CanonicalizationError, ProjectRead as _,
+        CanonicalizationError, ProjectDefinition, ProjectRead as _,
         local_kpar::{LocalKParError, LocalKParProjectRaw},
         utils::{FsIoError, wrapfs},
     },
-    utils::to_pretty_json_string,
+    utils::{Sha256HexDigest, to_pretty_json_string},
 };
 
 #[derive(Error, Debug)]
@@ -40,7 +38,8 @@ pub enum IndexAddError {
     #[error("index root directory `{0}` not found")]
     IndexRootNotFound(Utf8PathBuf),
     #[error(
-        "current directory is not an index as it doesn't have {INDEX_FILE_NAME} file; make sure you run `sysand index init` in this directory before adding any packages"
+        "current directory is not an index: it has no {INDEX_FILE_NAME} file; initialize an \
+         index in it before adding any packages"
     )]
     NotAnIndex(#[source] Box<FsIoError>),
     #[error(transparent)]
@@ -64,20 +63,12 @@ pub enum IndexAddError {
     },
     #[error("{INFO_FILE_NAME} file is missing from KPAR `{0}`")]
     MissingInfo(Utf8PathBuf),
-    #[error("{META_FILE_NAME} file is missing from the KPAR `{0}`")]
-    MissingMeta(Utf8PathBuf),
     #[error("failed to compute project digest")]
     ProjectDigest(#[from] CanonicalizationError<LocalKParError>),
     #[error(transparent)]
     ProjectRead(#[from] LocalKParError),
-    #[error("KPAR `{kpar_path}` is invalid")]
-    InvalidProject {
-        kpar_path: Utf8PathBuf,
-        #[source]
-        source: InterchangeProjectValidationError,
-    },
     #[error(
-        "Version {version} is not allowed to have build metadata in (from {INFO_FILE_NAME} in KPAR `{kpar_path}`)"
+        "version {version} is not allowed to have build metadata in (from {INFO_FILE_NAME} in KPAR `{kpar_path}`)"
     )]
     VersionHasBuildMetadata {
         version: Version,
@@ -208,19 +199,10 @@ pub fn do_index_add<I: AsRef<str>, P: AsRef<Utf8Path>, R: AsRef<Utf8Path>>(
             root_in_kpar: p.as_str().into(),
         });
     }
-    let Some(info) = local_project.get_info()? else {
+    let Some(ProjectDefinition::Json(json)) = local_project.get_project()? else {
         return Err(IndexAddError::MissingInfo(kpar_path_abs));
     };
-    let Some(meta) = local_project.get_meta()? else {
-        return Err(IndexAddError::MissingMeta(kpar_path_abs));
-    };
-
-    let map_invalid_project_err = |e| IndexAddError::InvalidProject {
-        kpar_path: kpar_path.into(),
-        source: e,
-    };
-    let validated_info = info.validate().map_err(map_invalid_project_err)?;
-    let _validated_meta = meta.validate().map_err(map_invalid_project_err)?;
+    let (info, meta, validated_info, _validated_meta) = json.into_parts();
 
     let version = &info.version;
     let semver = &validated_info.version;
@@ -234,19 +216,19 @@ pub fn do_index_add<I: AsRef<str>, P: AsRef<Utf8Path>, R: AsRef<Utf8Path>>(
 
     // The project's publisher and name, which must be spelled as an index
     // spells them
-    let index_publisher = |publisher: &str| {
-        IndexPublisher::parse(publisher).map_err(|e| IndexAddError::InvalidPublisherInProject {
+    let index_publisher = |publisher: &ProjectPublisher| {
+        IndexPublisher::try_from(publisher).map_err(|e| IndexAddError::InvalidPublisherInProject {
             publisher: e.value,
             kpar_path: kpar_path.into(),
         })
     };
     let index_name = || {
-        IndexName::parse(info.name.clone()).map_err(|e| IndexAddError::InvalidNameInProject {
+        IndexName::try_from(&validated_info.name).map_err(|e| IndexAddError::InvalidNameInProject {
             name: e.value,
             kpar_path: kpar_path.into(),
         })
     };
-    let parsed_iri = match (iri, &info.publisher) {
+    let parsed_iri = match (iri, &validated_info.publisher) {
         (Some(iri), publisher) => {
             let iri = iri.as_ref();
             let parsed_iri = parse_iri(iri)?;
@@ -337,16 +319,13 @@ pub fn do_index_add<I: AsRef<str>, P: AsRef<Utf8Path>, R: AsRef<Utf8Path>>(
             }),
         })
         .collect::<Result<_, _>>()?;
-    // This is only used for `versions_values`, which contains
-    // all the same items
+    // Only sorts `versions_value`, which contains all the same items
     let version_key = |v: &VersionEntry| &str_to_semver[&v.version];
 
     versions_value.versions.sort_by_key(version_key);
 
     for [ver_entry1, ver_entry2] in versions_value.versions.array_windows() {
         if ver_entry1.version == ver_entry2.version {
-            // Strictly speaking this is unnecessary for adding the new project
-            // but still good to check
             return Err(IndexAddError::DuplicateVersion {
                 version: ver_entry1.version.clone(),
                 path: versions_path,
@@ -530,6 +509,6 @@ fn check_spelling(
     }
 }
 
-fn to_explicit_digest(digest: &str) -> String {
+fn to_explicit_digest(digest: &Sha256HexDigest) -> String {
     format!("sha256:{digest}")
 }

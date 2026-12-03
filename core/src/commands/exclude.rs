@@ -2,12 +2,30 @@
 // SPDX-FileCopyrightText: © 2025 Sysand contributors <opensource@sensmetry.com>
 
 use thiserror::Error;
-use typed_path::Utf8UnixPath;
 
+#[cfg(feature = "filesystem")]
+use typed_path::Utf8UnixPathBuf;
+
+#[cfg(feature = "filesystem")]
 use crate::{
-    model::InterchangeProjectChecksumRaw,
-    project::{ProjectMut, ProjectOrIOError, utils::FsIoError},
+    context::ManifestEdit,
+    manifest::{
+        edit::{self, DocumentMut, TomlEdit},
+        project::ResolvedProject,
+    },
+    project::{
+        JsonDocuments, JsonEdit,
+        local_src::{LocalSrcError, LocalSrcProject},
+    },
 };
+use crate::{
+    manifest::edit::EditError,
+    model::InterchangeProjectChecksumRaw,
+    project::{ProjectOrIOError, utils::FsIoError},
+};
+
+#[cfg(test)]
+use crate::{commands::edit_testing::edit_in_memory, project::memory::InMemoryProject};
 
 #[derive(Error, Debug)]
 pub enum ExcludeError<ProjectError> {
@@ -19,6 +37,12 @@ pub enum ExcludeError<ProjectError> {
     SourceNotFound(Box<str>),
     #[error("project is missing metadata file `.meta.json`")]
     MissingMeta,
+    /// The manifest edit was refused.
+    #[error(transparent)]
+    Edit(EditError),
+    /// A Syside-metamodel `model.toml` has no `sources` to remove from.
+    #[error("a Syside-metamodel project lists no `sources`; its files are reached from its `root`")]
+    RootOnly,
 }
 
 impl<ProjectError> From<ProjectOrIOError<ProjectError>> for ExcludeError<ProjectError> {
@@ -30,23 +54,55 @@ impl<ProjectError> From<ProjectOrIOError<ProjectError>> for ExcludeError<Project
     }
 }
 
-pub fn do_exclude<Pr: ProjectMut, P: AsRef<Utf8UnixPath>, I: Iterator<Item = P>>(
-    project: &mut Pr,
-    paths: I,
-) -> Result<Vec<SourceExclusionOutcome>, ExcludeError<Pr::Error>> {
-    let Some(mut meta) = project.get_meta().map_err(ProjectOrIOError::Project)? else {
-        return Err(ExcludeError::MissingMeta);
-    };
+/// Excluding source files from the current project, and reporting what was
+/// removed for each.
+///
+/// A `model.toml` project has no checksum or symbol map to remove from, so
+/// an empty outcome is reported per path.
+#[cfg(feature = "filesystem")]
+#[derive(Debug)]
+pub struct ExcludeFiles {
+    pub paths: Vec<Utf8UnixPathBuf>,
+}
 
+#[cfg(feature = "filesystem")]
+impl ManifestEdit for ExcludeFiles {
+    type Output = Vec<SourceExclusionOutcome>;
+    type Error = ExcludeError<LocalSrcError>;
+
+    fn json_documents(&self) -> JsonDocuments {
+        JsonDocuments::Meta
+    }
+
+    fn toml(self, edit: &mut TomlEdit<'_>) -> Result<Self::Output, Self::Error> {
+        let project = edit.project();
+        exclude_toml(edit.document_mut(), project, &self.paths)
+    }
+
+    fn json(
+        self,
+        _project: &LocalSrcProject,
+        definition: &mut JsonEdit,
+    ) -> Result<Self::Output, Self::Error> {
+        exclude_json(definition, &self.paths)
+    }
+}
+
+/// `exclude` on a json project.
+#[cfg(feature = "filesystem")]
+fn exclude_json<E>(
+    definition: &mut JsonEdit,
+    paths: &[Utf8UnixPathBuf],
+) -> Result<Vec<SourceExclusionOutcome>, ExcludeError<E>> {
     let mut outcomes = Vec::new();
     for path in paths {
-        let path = path.as_ref();
+        let path = path.as_path();
         let excluding = "Excluding";
         let header = crate::style::get_style_config().header;
         log::info!("{header}{excluding:>12}{header:#} file: `{path}`");
 
-        let removed_checksum = meta.remove_checksum(&path);
-        let removed_symbols = meta.remove_index(&path);
+        let removed_checksum = definition.remove_checksum(path.as_str());
+        let removed_symbols = definition.remove_index(path.as_str());
         let outcome = SourceExclusionOutcome {
             removed_checksum,
             removed_symbols,
@@ -57,9 +113,32 @@ pub fn do_exclude<Pr: ProjectMut, P: AsRef<Utf8UnixPath>, I: Iterator<Item = P>>
         }
         outcomes.push(outcome);
     }
-    project
-        .put_meta(&meta, true)
-        .map_err(ProjectOrIOError::Project)?;
+    Ok(outcomes)
+}
+
+/// `exclude` on a `model.toml` project: remove each path from `sources`.
+#[cfg(feature = "filesystem")]
+fn exclude_toml<E>(
+    document: &mut DocumentMut,
+    project: &ResolvedProject,
+    paths: &[Utf8UnixPathBuf],
+) -> Result<Vec<SourceExclusionOutcome>, ExcludeError<E>> {
+    if project.metamodel.family == crate::model::MetamodelFamily::Syside {
+        return Err(ExcludeError::RootOnly);
+    }
+    let mut outcomes = Vec::new();
+    for path in paths {
+        let path = path.as_path();
+        let excluding = "Excluding";
+        let header = crate::style::get_style_config().header;
+        log::info!("{header}{excluding:>12}{header:#} file: `{path}`");
+
+        edit::exclude_source(document, path.as_str()).map_err(ExcludeError::Edit)?;
+        outcomes.push(SourceExclusionOutcome {
+            removed_checksum: None,
+            removed_symbols: Vec::new(),
+        });
+    }
     Ok(outcomes)
 }
 
@@ -68,3 +147,26 @@ pub struct SourceExclusionOutcome {
     pub removed_checksum: Option<InterchangeProjectChecksumRaw>,
     pub removed_symbols: Vec<String>,
 }
+
+/// [`ExcludeFiles`] on an in-memory project.
+#[cfg(test)]
+pub(crate) fn exclude_in_memory<P: AsRef<typed_path::Utf8UnixPath>>(
+    project: &mut InMemoryProject,
+    paths: impl Iterator<Item = P>,
+) -> Result<Vec<SourceExclusionOutcome>, ExcludeError<std::convert::Infallible>> {
+    let paths: Vec<Utf8UnixPathBuf> = paths
+        .map(|path| Utf8UnixPathBuf::from(path.as_ref().as_str()))
+        .collect();
+    edit_in_memory(
+        project,
+        |edit| {
+            let project = edit.project();
+            exclude_toml(edit.document_mut(), project, &paths)
+        },
+        |definition| exclude_json(definition, &paths),
+    )
+}
+
+#[cfg(test)]
+#[path = "./exclude_tests.rs"]
+mod tests;

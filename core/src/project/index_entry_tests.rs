@@ -3,24 +3,16 @@
 
 //! Sibling unit tests for `index_entry.rs`.
 //!
-//! Network-dependent paths (pre-expose `kpar_digest` check,
-//! post-download digest drift, `.project.json`/`.meta.json` fetch error
-//! mapping) live in `core/src/env/index_tests.rs` because they need
-//! mockito to drive the HTTP side. These tests pin the network-free
-//! contracts on the advertised tier — the module docs promise that
-//! `version_async`/`usage_async` and, before any download,
-//! `checksum_canonical_hex_async` return advertised fields without
-//! I/O, and the only way to regress that silently is to add an
-//! `fetched_project_async` call into one of those methods. A sibling
-//! test is the natural place to lock that contract in.
+//! These tests pin the network-free contracts on the advertised tier:
+//! advertised fields are returned without I/O, and before any download the
+//! checksum is too.
 
 use std::sync::Arc;
 
 use crate::{
     auth::Unauthenticated,
     context::ProjectContext,
-    env::index::{AdvertisedVersion, Sha256HexDigest},
-    index::model::VersionStatus,
+    index::model::{AdvertisedVersion, VersionStatus},
     index_location::IndexLocation,
     model::InterchangeProjectUsageRaw,
     project::{ProjectChecksum, ProjectReadAsync as _, index_entry::IndexEntryProject},
@@ -28,12 +20,13 @@ use crate::{
     resolve::net_utils::create_reqwest_client,
 };
 
-/// Construct an `IndexEntryProject` whose advertised tier has known
-/// values and whose archive is never downloaded. The returned project
-/// exposes `archive.is_downloaded_and_verified() == false`, so
-/// advertised-tier reads that honour the "no I/O before download"
-/// contract must succeed without touching the network (which the
-/// unreachable mock URL would otherwise error on).
+fn digest(hex: &str) -> crate::utils::Sha256HexDigest {
+    crate::utils::Sha256HexDigest::parse(hex.to_owned()).unwrap()
+}
+
+/// Construct an `IndexEntryProject` whose advertised tier has known values and
+/// whose archive is never downloaded, so advertised-tier reads must succeed
+/// without touching the (unreachable) mock URL.
 fn make_fixture() -> IndexEntryProject<Unauthenticated> {
     // `test.invalid` is reserved by RFC 2606; any accidental fetch
     // fails DNS resolution rather than hitting a live host.
@@ -43,10 +36,7 @@ fn make_fixture() -> IndexEntryProject<Unauthenticated> {
 fn make_fixture_with_kpar_url(kpar_url: reqwest::Url) -> IndexEntryProject<Unauthenticated> {
     // Two distinct 64-hex digests so a test that confuses them fails
     // loudly rather than passing on equality.
-    let kpar_digest = Sha256HexDigest::try_from(
-        "sha256:2222222222222222222222222222222222222222222222222222222222222222",
-    )
-    .expect("fixture kpar_digest must be valid sha256 hex");
+    let kpar_digest = digest("2222222222222222222222222222222222222222222222222222222222222222");
 
     let advertised = AdvertisedVersion {
         version: semver::Version::parse("1.2.3").unwrap(),
@@ -69,9 +59,7 @@ fn make_fixture_with_kpar_url(kpar_url: reqwest::Url) -> IndexEntryProject<Unaut
         advertised,
         create_reqwest_client().expect("reqwest client builder succeeds"),
         Arc::new(Unauthenticated {}),
-        None,
     )
-    .expect("IndexEntryProject::new has no fallible steps given a temp dir")
 }
 
 fn block_on<F: Future>(f: F) -> F::Output {
@@ -83,42 +71,36 @@ fn block_on<F: Future>(f: F) -> F::Output {
 }
 
 #[test]
-fn version_async_returns_advertised_without_fetch() {
+fn version_and_usage_async_returns_advertised_without_fetch() {
     let project = make_fixture();
-    let version = block_on(project.version_async()).unwrap();
-    assert_eq!(version.as_deref(), Some("1.2.3"));
-    assert!(
-        !project.archive.is_downloaded_and_verified(),
-        "version_async must not trigger a download"
-    );
-}
-
-#[test]
-fn usage_async_returns_advertised_without_fetch() {
-    let project = make_fixture();
-    let usage = block_on(project.usage_async())
+    let read = block_on(project.version_and_usage_async())
         .unwrap()
-        .expect("advertised usage is Some");
-    assert_eq!(usage.len(), 1);
+        .expect("the advertised version and usages");
+    assert_eq!(read.version.to_string(), "1.2.3");
     assert_eq!(
-        usage[0],
-        InterchangeProjectUsageRaw::Resource {
+        read.usage,
+        [InterchangeProjectUsageRaw::Resource {
             resource: format!("{PKG_SYSAND_PREFIX}acme/widget"),
             version_constraint: Some("^1.0".to_owned())
         }
+        .validate()
+        .unwrap()]
     );
-    assert!(!project.archive.is_downloaded_and_verified());
+    assert!(
+        !project.archive.is_downloaded_and_verified(),
+        "version_and_usage_async must not trigger a download"
+    );
 }
 
 #[test]
 fn checksum_canonical_variant_async_returns_advertised_before_download() {
     let project = make_fixture();
-    let digest = block_on(project.checksum_canonical_variant_async()).unwrap();
+    let checksum = block_on(project.checksum_canonical_variant_async()).unwrap();
     assert_eq!(
-        digest,
-        ProjectChecksum::Kpar(
-            "2222222222222222222222222222222222222222222222222222222222222222".to_owned()
-        ),
+        checksum,
+        ProjectChecksum::Kpar(digest(
+            "2222222222222222222222222222222222222222222222222222222222222222"
+        )),
         "pre-download, checksum_canonical_variant_async must return the advertised kpar digest verbatim \
          (no archive download, no kpar-side computation)"
     );
@@ -128,8 +110,7 @@ fn checksum_canonical_variant_async_returns_advertised_before_download() {
     );
 }
 
-/// `sources_async` for a kpar under the index root `root`, built the way
-/// `IndexEnvironment` builds it (`ResolvedEndpoints::kpar_url`).
+/// `sources_async` for a kpar under the index root `root`.
 fn index_kpar_sources(root: &str) {
     let kpar_url = IndexLocation::parse(root)
         .expect("index root is a valid URL")
@@ -146,12 +127,6 @@ fn index_kpar_sources(root: &str) {
 #[should_panic(expected = "called `Result::unwrap()` on an `Err` value")]
 fn sources_async_panics_on_index_root_with_pipe() {
     index_kpar_sources("https://test.invalid/a|b/");
-}
-
-#[test]
-#[should_panic(expected = "called `Result::unwrap()` on an `Err` value")]
-fn sources_async_panics_on_index_root_with_caret() {
-    index_kpar_sources("https://test.invalid/a^b/");
 }
 
 #[test]

@@ -13,11 +13,14 @@ def exclude(
     project_dir: Path | str,
     src_path: str | Path,
 ) -> None:
-    """Exclude a source file from the ``.meta.json`` of the project in
-    ``project_dir``.
+    """Exclude a source file from the project in ``project_dir``: from the
+    ``.meta.json`` of a json project, or from the ``sources`` of a
+    ``model.toml`` project. A Syside-metamodel project lists no ``sources``
+    and is refused.
 
     Args:
-        project_dir: The project directory, the one holding ``.meta.json``.
+        project_dir: The project directory, the one holding its manifest. A
+            directory inside a project is refused.
         src_path: The file to exclude, relative to ``project_dir``, with
             ``/`` as separator. It is not normalized.
     """

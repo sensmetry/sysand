@@ -3,9 +3,9 @@
 
 use crate::env::WriteEnvironment;
 
-pub fn do_env_uninstall<S: AsRef<str>, Q: AsRef<str>, E: WriteEnvironment>(
+pub fn do_env_uninstall<S: AsRef<str>, E: WriteEnvironment>(
     uri: S,
-    version: Option<Q>,
+    version: Option<&semver::Version>,
     env: &mut E,
 ) -> Result<(), E::WriteError> {
     let uninstalling = "Uninstalling";

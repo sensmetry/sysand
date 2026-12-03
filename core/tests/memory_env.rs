@@ -10,9 +10,9 @@ use fluent_uri::Iri;
 use indexmap::IndexMap;
 use semver::Version;
 use sysand_core::{
-    commands::env::do_env_memory,
     env::{
         ReadEnvironment as _, WriteEnvironment as _,
+        memory::MemoryStorageEnvironment,
         utils::{CloneError, clone_project},
     },
     info::do_info,
@@ -26,18 +26,27 @@ use sysand_core::{
 };
 use typed_path::Utf8UnixPath;
 
+/// The json project the documents are.
+fn json_project(
+    info: &sysand_core::model::InterchangeProjectInfoRaw,
+    meta: &sysand_core::model::InterchangeProjectMetadataRaw,
+) -> sysand_core::project::ManifestSnapshot {
+    sysand_core::project::ManifestSnapshot::from_definition(
+        sysand_core::project::JsonDefinition::new(info.clone(), meta.clone())
+            .expect("valid documents"),
+    )
+}
+
 #[test]
-fn env_basic() -> Result<(), Box<dyn std::error::Error>> {
-    let memory_environment = do_env_memory()?;
+fn env_basic() {
+    let memory_environment = MemoryStorageEnvironment::<InMemoryProject>::new();
 
     assert!(memory_environment.projects.is_empty());
-
-    Ok(())
 }
 
 #[test]
 fn env_manual_install() -> Result<(), Box<dyn std::error::Error>> {
-    let mut memory_environment = do_env_memory()?;
+    let mut memory_environment = MemoryStorageEnvironment::<InMemoryProject>::new();
     let iri = Iri::parse("urn:sysand_test:1").unwrap().to_owned();
 
     let info = InterchangeProjectInfo {
@@ -60,7 +69,9 @@ fn env_manual_install() -> Result<(), Box<dyn std::error::Error>> {
     );
 
     let meta = InterchangeProjectMetadata {
-        index,
+        index: Some(index),
+        root: None,
+        exports: None,
         created: jiff::Timestamp::new(1, 2).unwrap(),
         metamodel: None,
         includes_derived: None,
@@ -71,20 +82,24 @@ fn env_manual_install() -> Result<(), Box<dyn std::error::Error>> {
 
     let mut source_project = InMemoryProject::default();
 
-    source_project.put_project(&info, &meta, true)?;
+    source_project.put_manifest(
+        &json_project(&info, &meta),
+        sysand_core::project::JsonDocuments::Both,
+        true,
+    )?;
 
     let source_path = Utf8UnixPath::new("SomePackage.sysml");
     let source_code = "package SomePackage;";
 
     source_project.write_source(source_path, &mut Cursor::new(source_code), true)?;
 
-    memory_environment.put_project(iri.as_str(), "1.2.3", None, |p| {
+    memory_environment.put_project(iri.as_str(), &"1.2.3".parse().unwrap(), None, |p| {
         clone_project(&source_project, p, true)?;
 
         Ok::<(), CloneError<InMemoryError, InMemoryError>>(())
     })?;
 
-    let target_project = memory_environment.get_project(iri.as_str(), "1.2.3")?;
+    let target_project = memory_environment.get_project(iri.as_str(), &"1.2.3".parse().unwrap())?;
 
     assert_eq!(target_project.info, Some(info.clone()));
     assert_eq!(target_project.meta, Some(meta.clone()));
@@ -107,7 +122,7 @@ fn env_manual_install() -> Result<(), Box<dyn std::error::Error>> {
 
     let resolved_project = do_info(&iri, &resolver)?;
 
-    assert_eq!(resolved_project, (info, meta));
+    assert_eq!(resolved_project.into_json(), Some((info, meta)));
 
     Ok(())
 }

@@ -17,9 +17,12 @@ import json
 from pathlib import Path
 
 import pytest
+from conftest import write_json_project
 from mockindex import MockIndex, usage
 
 import sysand
+
+SYSML = "https://www.omg.org/spec/SysML/20250201"
 
 IRI = "urn:kpar:defaults_probe"
 NO_INDEX = sysand.Resolution(use_index=False)
@@ -27,7 +30,8 @@ NO_INDEX = sysand.Resolution(use_index=False)
 
 def project(root: Path, name: str = "proj") -> Path:
     root.mkdir(parents=True)
-    sysand.init(project_dir=root, name=name, publisher="acme", version="1.0.0")
+    Path(root).mkdir(parents=True, exist_ok=True)
+    write_json_project(Path(root), "acme", name, "1.0.0")
     return root
 
 
@@ -46,7 +50,7 @@ def test_info_and_versions_default_to_the_configured_indexes(
     inside.mkdir()
     monkeypatch.chdir(inside)
 
-    info, _meta = sysand.info(iri=IRI)
+    info = sysand.info(iri=IRI)["kpar_info"]
     assert info["version"] == "1.1.0"
     assert sysand.versions(iri=IRI)["versions"] == ["1.1.0", "1.0.0"]
 
@@ -66,7 +70,7 @@ def test_info_and_versions_apply_configured_overrides(
     )
     monkeypatch.chdir(root)
 
-    info, _meta = sysand.info(iri="urn:kpar:over", resolution=NO_INDEX)
+    info = sysand.info(iri="urn:kpar:over", resolution=NO_INDEX)["kpar_info"]
     assert info["name"] == "over"
     assert sysand.versions(iri="urn:kpar:over", resolution=NO_INDEX)["versions"] == [
         "1.0.0"
@@ -90,7 +94,7 @@ def test_info_reads_the_project_environment(
     )
 
     monkeypatch.chdir(root)
-    info, _meta = sysand.info(iri="urn:kpar:installed", resolution=NO_INDEX)
+    info = sysand.info(iri="urn:kpar:installed", resolution=NO_INDEX)["kpar_info"]
     assert info["name"] == "installed"
 
     # Outside the project its environment is not consulted.

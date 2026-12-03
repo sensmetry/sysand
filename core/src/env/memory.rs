@@ -3,20 +3,21 @@
 
 use crate::{
     env::{PutProjectError, ReadEnvironment, WriteEnvironment, utils::ErrorBound},
-    project::{ProjectChecksum, ProjectMut, ProjectRead},
+    project::{ProjectChecksum, ProjectMut, ProjectRead, VersionAndUsage},
 };
 use std::{
     collections::{HashMap, hash_map::Entry},
     fmt::Debug,
 };
 
+use semver::Version;
 use thiserror::Error;
 
 use super::ProjectChecksumResult;
 
 #[derive(Debug)]
 pub struct MemoryStorageEnvironment<Project: Clone> {
-    pub projects: HashMap<String, HashMap<String, Project>>,
+    pub projects: HashMap<String, HashMap<Version, Project>>,
 }
 
 impl<Project: Clone> Default for MemoryStorageEnvironment<Project> {
@@ -35,9 +36,11 @@ impl<Project: ProjectRead + Clone> MemoryStorageEnvironment<Project> {
     pub fn try_from_iter<T: IntoIterator<Item = (String, Project)>>(
         iter: T,
     ) -> Result<Self, TryFromError<Project>> {
-        let mut map = HashMap::<String, HashMap<String, Project>>::new();
+        let mut map = HashMap::<String, HashMap<Version, Project>>::new();
         for (iri, project) in iter {
-            if let Some(version) = project.version().map_err(TryFromError::Read)? {
+            if let Some(VersionAndUsage { version, usage: _ }) =
+                project.version_and_usage().map_err(TryFromError::Read)?
+            {
                 map.entry(iri).or_default().insert(version, project);
             } else {
                 return Err(TryFromError::MissingVersion(iri));
@@ -75,22 +78,22 @@ pub enum TryFromError<Project: ProjectRead> {
 /// # use sysand_core::env::memory::MemoryStorageEnvironment;
 /// # use sysand_core::env::ReadEnvironment;
 /// # use sysand_core::project::memory::InMemoryProject;
-/// let project1 = do_init_memory("First", "a", "0.0.1", None).unwrap();
-/// let project2 = do_init_memory("First", "b", "0.1.0", None).unwrap();
+/// # use sysand_core::project::ProjectRead;
+/// # let sysml = || "https://www.omg.org/spec/SysML/20250201".to_owned();
+/// let project1 = do_init_memory("First", "acme", "0.0.1", None, sysml()).unwrap();
+/// let project2 = do_init_memory("First", "bravo", "0.1.0", None, sysml()).unwrap();
 /// let env = MemoryStorageEnvironment::<InMemoryProject>::try_from([
 ///     ("urn:kpar:first".into(), project1.clone()),
 ///     ("urn:kpar:first".into(), project2.clone()),
 /// ])
 /// .unwrap();
 ///
-/// assert_eq!(
-///     project1,
-///     env.get_project("urn:kpar:first", "0.0.1").unwrap()
-/// );
-/// assert_eq!(
-///     project2,
-///     env.get_project("urn:kpar:first", "0.1.0").unwrap()
-/// );
+/// let fetched = env.get_project("urn:kpar:first", &"0.0.1".parse().unwrap()).unwrap();
+/// let definition = fetched.get_project().unwrap().unwrap();
+/// assert_eq!(definition.publisher(), Some("acme"));
+/// let fetched = env.get_project("urn:kpar:first", &"0.1.0".parse().unwrap()).unwrap();
+/// let definition = fetched.get_project().unwrap().unwrap();
+/// assert_eq!(definition.publisher(), Some("bravo"));
 /// ```
 impl<Project: ProjectRead + Clone, const N: usize> TryFrom<[(String, Project); N]>
     for MemoryStorageEnvironment<Project>
@@ -122,22 +125,22 @@ impl<Project: ProjectRead + Clone, const N: usize> TryFrom<[(String, Project); N
 /// # use sysand_core::env::memory::MemoryStorageEnvironment;
 /// # use sysand_core::env::ReadEnvironment;
 /// # use sysand_core::project::memory::InMemoryProject;
-/// let project1 = do_init_memory("First", "a", "0.0.1", None).unwrap();
-/// let project2 = do_init_memory("First", "b", "0.1.0", None).unwrap();
+/// # use sysand_core::project::ProjectRead;
+/// # let sysml = || "https://www.omg.org/spec/SysML/20250201".to_owned();
+/// let project1 = do_init_memory("First", "acme", "0.0.1", None, sysml()).unwrap();
+/// let project2 = do_init_memory("First", "bravo", "0.1.0", None, sysml()).unwrap();
 /// let env = MemoryStorageEnvironment::<InMemoryProject>::try_from(vec![
 ///     ("urn:kpar:first".into(), project1.clone()),
 ///     ("urn:kpar:first".into(), project2.clone()),
 /// ])
 /// .unwrap();
 ///
-/// assert_eq!(
-///     project1,
-///     env.get_project("urn:kpar:first", "0.0.1").unwrap()
-/// );
-/// assert_eq!(
-///     project2,
-///     env.get_project("urn:kpar:first", "0.1.0").unwrap()
-/// );
+/// let fetched = env.get_project("urn:kpar:first", &"0.0.1".parse().unwrap()).unwrap();
+/// let definition = fetched.get_project().unwrap().unwrap();
+/// assert_eq!(definition.publisher(), Some("acme"));
+/// let fetched = env.get_project("urn:kpar:first", &"0.1.0".parse().unwrap()).unwrap();
+/// let definition = fetched.get_project().unwrap().unwrap();
+/// assert_eq!(definition.publisher(), Some("bravo"));
 /// ```
 impl<Project: ProjectRead + Clone> TryFrom<Vec<(String, Project)>>
     for MemoryStorageEnvironment<Project>
@@ -149,11 +152,11 @@ impl<Project: ProjectRead + Clone> TryFrom<Vec<(String, Project)>>
     }
 }
 
-impl<Project: ProjectRead + Clone> FromIterator<(String, String, Project)>
+impl<Project: ProjectRead + Clone> FromIterator<(String, Version, Project)>
     for MemoryStorageEnvironment<Project>
 {
-    fn from_iter<T: IntoIterator<Item = (String, String, Project)>>(iter: T) -> Self {
-        let mut map = HashMap::<String, HashMap<String, Project>>::new();
+    fn from_iter<T: IntoIterator<Item = (String, Version, Project)>>(iter: T) -> Self {
+        let mut map = HashMap::<String, HashMap<Version, Project>>::new();
         for (iri, version, project) in iter {
             map.entry(iri).or_default().insert(version, project);
         }
@@ -177,28 +180,28 @@ impl<Project: ProjectRead + Clone> FromIterator<(String, String, Project)>
 /// # use sysand_core::env::memory::MemoryStorageEnvironment;
 /// # use sysand_core::env::ReadEnvironment;
 /// # use sysand_core::project::memory::InMemoryProject;
-/// let version1 = "0.0.1".to_string();
-/// let version2 = "0.1.0".to_string();
-/// let project1 = do_init_memory("First", "a", &version1, None).unwrap();
-/// let project2 = do_init_memory("First", "b", &version2, None).unwrap();
+/// # use sysand_core::project::ProjectRead;
+/// let version1 = semver::Version::new(0, 0, 1);
+/// let version2 = semver::Version::new(0, 1, 0);
+/// # let sysml = || "https://www.omg.org/spec/SysML/20250201".to_owned();
+/// let project1 = do_init_memory("First", "acme", &version1.to_string(), None, sysml()).unwrap();
+/// let project2 = do_init_memory("First", "bravo", &version2.to_string(), None, sysml()).unwrap();
 /// let env = MemoryStorageEnvironment::<InMemoryProject>::from([
 ///     ("urn:kpar:first".into(), version1.clone(), project1.clone()),
 ///     ("urn:kpar:first".into(), version2.clone(), project2.clone()),
 /// ]);
 ///
-/// assert_eq!(
-///     project1,
-///     env.get_project("urn:kpar:first", version1).unwrap()
-/// );
-/// assert_eq!(
-///     project2,
-///     env.get_project("urn:kpar:first", version2).unwrap()
-/// );
+/// let fetched = env.get_project("urn:kpar:first", &version1).unwrap();
+/// let definition = fetched.get_project().unwrap().unwrap();
+/// assert_eq!(definition.publisher(), Some("acme"));
+/// let fetched = env.get_project("urn:kpar:first", &version2).unwrap();
+/// let definition = fetched.get_project().unwrap().unwrap();
+/// assert_eq!(definition.publisher(), Some("bravo"));
 /// ```
-impl<Project: ProjectRead + Clone, const N: usize> From<[(String, String, Project); N]>
+impl<Project: ProjectRead + Clone, const N: usize> From<[(String, Version, Project); N]>
     for MemoryStorageEnvironment<Project>
 {
-    fn from(value: [(String, String, Project); N]) -> Self {
+    fn from(value: [(String, Version, Project); N]) -> Self {
         Self::from_iter(value)
     }
 }
@@ -219,41 +222,43 @@ impl<Project: ProjectRead + Clone, const N: usize> From<[(String, String, Projec
 /// # use sysand_core::env::memory::MemoryStorageEnvironment;
 /// # use sysand_core::env::ReadEnvironment;
 /// # use sysand_core::project::memory::InMemoryProject;
-/// let version1 = "0.0.1".to_string();
-/// let version2 = "0.1.0".to_string();
-/// let project1 = do_init_memory("First", "a", &version1, None).unwrap();
-/// let project2 = do_init_memory("First", "b", &version2, None).unwrap();
+/// # use sysand_core::project::ProjectRead;
+/// let version1 = semver::Version::new(0, 0, 1);
+/// let version2 = semver::Version::new(0, 1, 0);
+/// # let sysml = || "https://www.omg.org/spec/SysML/20250201".to_owned();
+/// let project1 = do_init_memory("First", "acme", &version1.to_string(), None, sysml()).unwrap();
+/// let project2 = do_init_memory("First", "bravo", &version2.to_string(), None, sysml()).unwrap();
 /// let env = MemoryStorageEnvironment::<InMemoryProject>::from(vec![
 ///     ("urn:kpar:first".into(), version1.clone(), project1.clone()),
 ///     ("urn:kpar:first".into(), version2.clone(), project2.clone()),
 /// ]);
 ///
-/// assert_eq!(
-///     project1,
-///     env.get_project("urn:kpar:first", version1).unwrap()
-/// );
-/// assert_eq!(
-///     project2,
-///     env.get_project("urn:kpar:first", version2).unwrap()
-/// );
+/// let fetched = env.get_project("urn:kpar:first", &version1).unwrap();
+/// let definition = fetched.get_project().unwrap().unwrap();
+/// assert_eq!(definition.publisher(), Some("acme"));
+/// let fetched = env.get_project("urn:kpar:first", &version2).unwrap();
+/// let definition = fetched.get_project().unwrap().unwrap();
+/// assert_eq!(definition.publisher(), Some("bravo"));
 /// ```
-impl<Project: ProjectRead + Clone> From<Vec<(String, String, Project)>>
+impl<Project: ProjectRead + Clone> From<Vec<(String, Version, Project)>>
     for MemoryStorageEnvironment<Project>
 {
-    fn from(value: Vec<(String, String, Project)>) -> Self {
+    fn from(value: Vec<(String, Version, Project)>) -> Self {
         Self::from_iter(value)
     }
 }
 
-impl<Project: ProjectMut + Clone + Default> WriteEnvironment for MemoryStorageEnvironment<Project> {
+impl<Project: ProjectMut + Clone + Default + Debug> WriteEnvironment
+    for MemoryStorageEnvironment<Project>
+{
     type WriteError = !;
 
     type InterchangeProjectMut = Project;
 
-    fn put_project<S: AsRef<str>, T: AsRef<str>, F, E>(
+    fn put_project<S: AsRef<str>, F, E>(
         &mut self,
         uri: S,
-        version: T,
+        version: &Version,
         // TODO: change env structure to store this somewhere
         _checksum: Option<ProjectChecksum>,
         write_project: F,
@@ -268,20 +273,32 @@ impl<Project: ProjectMut + Clone + Default> WriteEnvironment for MemoryStorageEn
         self.projects
             .entry(uri.as_ref().to_owned())
             .or_default()
-            .insert(version.as_ref().to_owned(), tentative_project.clone());
+            .insert(version.clone(), tentative_project.clone());
 
         // TODO: Maybe we should not be returning this (so as to avoid clone)?
         Ok(tentative_project)
     }
 
-    fn del_project_version<S: AsRef<str>, T: AsRef<str>>(
+    /// Every project here is a copy.
+    fn is_installed<S: AsRef<str>>(
+        &self,
+        uri: S,
+        version: &Version,
+    ) -> Result<bool, Self::WriteError> {
+        Ok(self
+            .projects
+            .get(uri.as_ref())
+            .is_some_and(|versions| versions.contains_key(version)))
+    }
+
+    fn del_project_version<S: AsRef<str>>(
         &mut self,
         uri: S,
-        version: T,
+        version: &Version,
     ) -> Result<(), Self::WriteError> {
         match &mut self.projects.entry(uri.as_ref().to_owned()) {
             Entry::Occupied(occupied_entry) => {
-                occupied_entry.get_mut().remove(version.as_ref());
+                occupied_entry.get_mut().remove(version);
                 if occupied_entry.get().is_empty() {
                     self.projects.remove(uri.as_ref());
                 }
@@ -295,80 +312,20 @@ impl<Project: ProjectMut + Clone + Default> WriteEnvironment for MemoryStorageEn
         self.projects.remove(uri.as_ref());
         Ok(())
     }
-}
 
-#[derive(Error, Debug)]
-pub enum MemoryReadError<PRE: ErrorBound> {
-    #[error("missing project with IRI `{0}`")]
-    MissingProject(String),
-    #[error("missing project with IRI `{0}` version `{1}`")]
-    MissingVersion(String, String),
-    #[error("failed to get checksum for project `{0}`")]
-    Checksum(String, #[source] PRE),
-}
-
-impl<Project: ProjectRead + Clone + Debug> ReadEnvironment for MemoryStorageEnvironment<Project> {
-    type ReadError = MemoryReadError<Project::Error>;
-
-    type UriIter = Vec<Result<String, Self::ReadError>>;
-
-    fn uris(&self) -> Result<Self::UriIter, Self::ReadError> {
-        let uri_vec: Vec<Result<String, Self::ReadError>> =
-            self.projects.keys().map(|x| Ok(x.to_owned())).collect();
-
-        Ok(uri_vec)
-    }
-
-    type VersionIter = Vec<Result<String, Self::ReadError>>;
-
-    fn versions<S: AsRef<str>>(&self, uri: S) -> Result<Self::VersionIter, Self::ReadError> {
-        let version_vec: Vec<Result<String, Self::ReadError>> = self
-            .projects
-            .get(uri.as_ref())
-            .ok_or_else(|| MemoryReadError::MissingProject(uri.as_ref().to_owned()))?
-            .keys()
-            .map(|x| Ok(x.to_owned()))
-            .collect();
-
-        Ok(version_vec)
-    }
-
-    type InterchangeProjectRead = Project;
-
-    fn get_project<S: AsRef<str>, T: AsRef<str>>(
+    /// Never returns `Ok(ProjectChecksumResult::ChecksumNotPresent)`.
+    fn has_version_verified<S: AsRef<str>>(
         &self,
         uri: S,
-        version: T,
-    ) -> Result<Self::InterchangeProjectRead, Self::ReadError> {
-        Ok(self
-            .projects
-            .get(uri.as_ref())
-            .ok_or_else(|| MemoryReadError::MissingProject(uri.as_ref().to_owned()))?
-            .get(version.as_ref())
-            .ok_or_else(|| {
-                MemoryReadError::MissingVersion(
-                    uri.as_ref().to_owned(),
-                    version.as_ref().to_owned(),
-                )
-            })?
-            .clone())
-    }
-
-    /// Will never return `Ok(ProjectChecksumResult::ChecksumNotPresent)`
-    /// because the hashing is cheap (at least for `InMemoryProject`)
-    fn has_version_verified<S: AsRef<str>, V: AsRef<str>>(
-        &self,
-        uri: S,
-        version: V,
+        version: &Version,
         checksum: &ProjectChecksum,
     ) -> Result<ProjectChecksumResult, Self::ReadError> {
-        let version = version.as_ref();
         let Some(versions) = self.projects.get(uri.as_ref()) else {
             return Ok(ProjectChecksumResult::VersionNotFound);
         };
 
-        match versions.iter().find(|p| p.0 == version) {
-            Some((_, p)) => {
+        match versions.get(version) {
+            Some(p) => {
                 let pc = p
                     .checksum_canonical_variant()
                     .map_err(|e| MemoryReadError::Checksum(uri.as_ref().to_owned(), e))?;
@@ -389,6 +346,65 @@ impl<Project: ProjectRead + Clone + Debug> ReadEnvironment for MemoryStorageEnvi
             }
             None => Ok(ProjectChecksumResult::VersionNotFound),
         }
+    }
+}
+
+#[derive(Error, Debug)]
+pub enum MemoryReadError<PRE: ErrorBound> {
+    #[error("missing project with IRI `{0}`")]
+    MissingProject(String),
+    #[error("missing project with IRI `{0}` version `{1}`")]
+    MissingVersion(String, Version),
+    #[error("failed to get checksum for project `{0}`")]
+    Checksum(String, #[source] PRE),
+}
+
+impl<Project: ProjectRead + Clone + Debug> ReadEnvironment for MemoryStorageEnvironment<Project> {
+    type ReadError = MemoryReadError<Project::Error>;
+
+    type UriIter = Vec<Result<String, Self::ReadError>>;
+
+    fn uris(&self) -> Result<Self::UriIter, Self::ReadError> {
+        let uri_vec: Vec<Result<String, Self::ReadError>> =
+            self.projects.keys().map(|x| Ok(x.to_owned())).collect();
+
+        Ok(uri_vec)
+    }
+
+    fn has<S: AsRef<str>>(&self, uri: S) -> Result<bool, Self::ReadError> {
+        Ok(self.projects.contains_key(uri.as_ref()))
+    }
+
+    type VersionIter = Vec<Result<Version, Self::ReadError>>;
+
+    fn versions<S: AsRef<str>>(&self, uri: S) -> Result<Self::VersionIter, Self::ReadError> {
+        let version_vec: Vec<Result<Version, Self::ReadError>> = self
+            .projects
+            .get(uri.as_ref())
+            .ok_or_else(|| MemoryReadError::MissingProject(uri.as_ref().to_owned()))?
+            .keys()
+            .map(|x| Ok(x.clone()))
+            .collect();
+
+        Ok(version_vec)
+    }
+
+    type InterchangeProjectRead = Project;
+
+    fn get_project<S: AsRef<str>>(
+        &self,
+        uri: S,
+        version: &Version,
+    ) -> Result<Self::InterchangeProjectRead, Self::ReadError> {
+        Ok(self
+            .projects
+            .get(uri.as_ref())
+            .ok_or_else(|| MemoryReadError::MissingProject(uri.as_ref().to_owned()))?
+            .get(version)
+            .ok_or_else(|| {
+                MemoryReadError::MissingVersion(uri.as_ref().to_owned(), version.clone())
+            })?
+            .clone())
     }
 }
 

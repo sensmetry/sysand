@@ -10,7 +10,8 @@ use std::{
 use url::Url;
 
 use crate::{
-    auth::Unauthenticated,
+    auth::{HTTPAuthentication, Unauthenticated},
+    cancel::CancellationToken,
     context::ProjectContext,
     lock::Source,
     project::{
@@ -22,6 +23,18 @@ use crate::{
 };
 
 use super::ReqwestRemoteKparDownloadedProject;
+
+fn digest(hex: &str) -> crate::utils::Sha256HexDigest {
+    crate::utils::Sha256HexDigest::parse(hex.to_owned()).unwrap()
+}
+
+impl<Policy: HTTPAuthentication> ReqwestRemoteKparDownloadedProject<Policy> {
+    /// True iff the archive has been downloaded and verified against the
+    /// expected digest and size (if present).
+    fn is_downloaded_and_verified(&self) -> bool {
+        self.downloaded_verified.initialized()
+    }
+}
 
 #[test]
 fn basic_download_request() -> Result<(), Box<dyn std::error::Error>> {
@@ -37,7 +50,7 @@ fn basic_download_request() -> Result<(), Box<dyn std::error::Error>> {
         zip.start_file("some_root_dir/.project.json", options)?;
         zip.write_all(br#"{"name":"basic_download_request","version":"1.2.3"}"#)?;
         zip.start_file("some_root_dir/.meta.json", options)?;
-        zip.write_all(br#"{"index":{},"created":"123"}"#)?;
+        zip.write_all(br#"{"index":{},"created":"2000-01-01T00:00:00Z"}"#)?;
         zip.start_file("some_root_dir/test.sysml", options)?;
         zip.write_all(b"package Test;")?;
 
@@ -49,7 +62,6 @@ fn basic_download_request() -> Result<(), Box<dyn std::error::Error>> {
 
     let mut server = mockito::Server::new();
 
-    //let host = server.host_with_port();
     let url = Url::parse(&server.url()).unwrap();
 
     let get_kpar = server
@@ -61,24 +73,31 @@ fn basic_download_request() -> Result<(), Box<dyn std::error::Error>> {
         .create();
 
     let project = ReqwestRemoteKparDownloadedProject::new_guess_root(
-        format!("{url}basic_download_request.kpar"),
+        Url::parse(&format!("{url}basic_download_request.kpar"))?,
         create_reqwest_client()?,
         Arc::new(Unauthenticated {}),
         None,
-    )?
-    .to_tokio_sync(Arc::new(
-        tokio::runtime::Builder::new_current_thread()
-            .enable_all()
-            .build()
-            .unwrap(),
-    ));
+    )
+    .to_tokio_sync(
+        Arc::new(
+            tokio::runtime::Builder::new_current_thread()
+                .enable_all()
+                .build()
+                .unwrap(),
+        ),
+        CancellationToken::new(),
+    );
 
-    let (Some(info), Some(meta)) = project.get_project()? else {
+    let (Some(info), Some(meta)) = project
+        .get_project()?
+        .and_then(crate::project::ProjectDefinition::into_json)
+        .unzip()
+    else {
         panic!()
     };
 
     assert_eq!(info.name, "basic_download_request");
-    assert_eq!(meta.created, "123");
+    assert_eq!(meta.created, "2000-01-01T00:00:00Z");
 
     let mut src = String::new();
     project
@@ -92,20 +111,12 @@ fn basic_download_request() -> Result<(), Box<dyn std::error::Error>> {
     Ok(())
 }
 
-/// Two concurrent `ensure_downloaded_verified` calls on the same
-/// project must fan in to a single download. Without the per-project
-/// download lock, both tasks open the destination archive path (which
-/// `wrapfs::File::create` truncates), and interleave writes — each
-/// task's hasher passes against its own stream but the file on disk is
-/// corrupt.
+/// Two concurrent `ensure_downloaded_verified` calls on the same project must
+/// fan in to a single download.
 ///
-/// This test serializes through a real `reqwest`/`mockito` round-trip, so
-/// both futures race through the same code paths a real caller would hit.
-/// We assert:
-///   - both futures resolve `Ok(())`,
-///   - the server observed exactly one kpar fetch (`expect(1)`),
-///   - the archive on disk parses and exposes the expected project —
-///     i.e. the bytes weren't interleaved.
+/// Asserts that both futures resolve `Ok(())`, the server saw exactly one
+/// kpar fetch, and the downloaded archive parses and exposes the expected
+/// project.
 #[test]
 fn concurrent_downloads_fan_in_to_single_fetch() -> Result<(), Box<dyn std::error::Error>> {
     let kpar_bytes = {
@@ -117,7 +128,7 @@ fn concurrent_downloads_fan_in_to_single_fetch() -> Result<(), Box<dyn std::erro
         zip.start_file(".project.json", options)?;
         zip.write_all(br#"{"name":"concurrent","version":"1.0.0"}"#)?;
         zip.start_file(".meta.json", options)?;
-        zip.write_all(br#"{"index":{},"created":"x"}"#)?;
+        zip.write_all(br#"{"index":{},"created":"2000-01-01T00:00:00Z"}"#)?;
         zip.finish().unwrap();
         cursor.flush()?;
         cursor.into_inner()
@@ -138,22 +149,21 @@ fn concurrent_downloads_fan_in_to_single_fetch() -> Result<(), Box<dyn std::erro
         .create();
 
     let project = Arc::new(ReqwestRemoteKparDownloadedProject::new_guess_root(
-        format!("{url}concurrent.kpar"),
+        Url::parse(&format!("{url}concurrent.kpar"))?,
         create_reqwest_client()?,
         Arc::new(Unauthenticated {}),
         Some(KparMeta {
             size_bytes: NonZeroU64::new(kpar_bytes.len() as u64).unwrap(),
-            sha256_hex: expected_digest,
+            sha256_hex: digest(&expected_digest),
         }),
-    )?);
+    ));
 
     let runtime = tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()?;
 
-    // Two futures on the same runtime enter `ensure_downloaded_verified`
-    // together. `OnceCell` must fan them into one download; without that,
-    // both would proceed into the direct-to-destination write path.
+    // Two futures enter `ensure_downloaded_verified` together; the `OnceCell`
+    // must fan them into one download.
     let p1 = Arc::clone(&project);
     let p2 = Arc::clone(&project);
     let (r1, r2) = runtime.block_on(futures::future::join(
@@ -165,12 +175,11 @@ fn concurrent_downloads_fan_in_to_single_fetch() -> Result<(), Box<dyn std::erro
 
     get_kpar.assert();
 
-    // The installed archive must parse — a corrupted interleaved write
-    // would fail here or return garbage.
-    let (Some(info), Some(_meta)) = runtime.block_on(project.get_project_async())? else {
+    // The downloaded archive must parse.
+    let Some(definition) = runtime.block_on(project.get_project_async())? else {
         panic!("installed archive failed to expose project");
     };
-    assert_eq!(info.name, "concurrent");
+    assert_eq!(definition.name(), "concurrent");
 
     Ok(())
 }
@@ -186,7 +195,7 @@ fn expected_size_mismatch_rejects_download() -> Result<(), Box<dyn std::error::E
         zip.start_file(".project.json", options)?;
         zip.write_all(br#"{"name":"size-mismatch","version":"1.0.0"}"#)?;
         zip.start_file(".meta.json", options)?;
-        zip.write_all(br#"{"index":{},"created":"x"}"#)?;
+        zip.write_all(br#"{"index":{},"created":"2000-01-01T00:00:00Z"}"#)?;
         zip.finish().unwrap();
         cursor.flush()?;
         cursor.into_inner()
@@ -206,14 +215,14 @@ fn expected_size_mismatch_rejects_download() -> Result<(), Box<dyn std::error::E
         .create();
 
     let project = ReqwestRemoteKparDownloadedProject::new_guess_root(
-        format!("{url}size-mismatch.kpar"),
+        Url::parse(&format!("{url}size-mismatch.kpar"))?,
         create_reqwest_client()?,
         Arc::new(Unauthenticated {}),
         Some(KparMeta {
             size_bytes: wrong_size,
-            sha256_hex: expected_digest,
+            sha256_hex: digest(&expected_digest),
         }),
-    )?;
+    );
 
     let runtime = tokio::runtime::Builder::new_current_thread()
         .enable_all()
@@ -253,8 +262,8 @@ fn index_kpar_source_roundtrips_digest_and_size() -> Result<(), Box<dyn std::err
         create_reqwest_client()?,
         Arc::new(Unauthenticated {}),
         index_kpar_size,
-        index_kpar_digest.clone(),
-    )?;
+        digest(&index_kpar_digest),
+    );
 
     let runtime = tokio::runtime::Builder::new_current_thread()
         .enable_all()
@@ -266,7 +275,7 @@ fn index_kpar_source_roundtrips_digest_and_size() -> Result<(), Box<dyn std::err
         vec![Source::IndexKpar {
             index_kpar: fluent_uri::Iri::parse(index_kpar).unwrap().into(),
             kpar_size: index_kpar_size,
-            kpar_digest: index_kpar_digest,
+            kpar_digest: digest(&index_kpar_digest),
         }]
     );
 
@@ -274,9 +283,8 @@ fn index_kpar_source_roundtrips_digest_and_size() -> Result<(), Box<dyn std::err
 }
 
 /// Userinfo in a remote kpar URL is kept verbatim in the lockfile source.
-/// Intended: the URL (password included) is exactly what the user wrote in
-/// `.project.json` or `sysand.toml`, which are not secret, and sysand's own
-/// credentials are sent as headers, never put into URLs.
+/// Intended: the URL (password included) is what the user wrote in
+/// `.project.json` or `sysand.toml`, which are not secret.
 #[test]
 fn remote_kpar_sources_keep_userinfo_verbatim() -> Result<(), Box<dyn std::error::Error>> {
     let remote_kpar = "https://user:pass@example.com/project.kpar";
@@ -284,14 +292,14 @@ fn remote_kpar_sources_keep_userinfo_verbatim() -> Result<(), Box<dyn std::error
     let kpar_digest = "a".repeat(64);
 
     let project = ReqwestRemoteKparDownloadedProject::new_guess_root(
-        remote_kpar,
+        Url::parse(remote_kpar)?,
         create_reqwest_client()?,
         Arc::new(Unauthenticated {}),
         Some(KparMeta {
             size_bytes: kpar_size,
-            sha256_hex: kpar_digest.clone(),
+            sha256_hex: digest(&kpar_digest),
         }),
-    )?;
+    );
 
     let sources = tokio::runtime::Builder::new_current_thread()
         .enable_all()
@@ -303,7 +311,7 @@ fn remote_kpar_sources_keep_userinfo_verbatim() -> Result<(), Box<dyn std::error
         vec![Source::RemoteKpar {
             remote_kpar: fluent_uri::Iri::parse(remote_kpar).unwrap().into(),
             kpar_size,
-            kpar_digest,
+            kpar_digest: digest(&kpar_digest),
         }]
     );
     Ok(())
