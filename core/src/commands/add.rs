@@ -12,6 +12,7 @@ use crate::{
         edit::TomlEdit,
         usage::{MemberUsage, Usage},
     },
+    model::InterchangeProjectUsageRaw,
     project::{
         JsonDocuments, JsonEdit,
         local_src::{LocalSrcError, LocalSrcProject},
@@ -20,10 +21,7 @@ use crate::{
 use crate::{
     env::ReadEnvironment,
     manifest::{edit::EditError, kpar_view},
-    model::{
-        IndexName, IndexPublisher, InterchangeProjectUsage, InterchangeProjectUsageRaw,
-        InterchangeProjectValidationError,
-    },
+    model::{IndexName, IndexPublisher, InterchangeProjectUsage},
     project::{ProjectRead, ValidatedDependencies, utils::Identifier},
     utils::SP,
 };
@@ -32,8 +30,6 @@ use crate::{
 pub enum AddError<ProjectError> {
     #[error(transparent)]
     Project(ProjectError),
-    #[error(transparent)]
-    Validation(#[from] InterchangeProjectValidationError),
     #[error("missing project information: {0}")]
     MissingInfo(&'static str),
     /// The project is already declared by a usage of a *different* kind with
@@ -306,7 +302,7 @@ fn declared<'a>(
 }
 
 /// Why a usage of the project `identifier`, of `kind` (with an article, see
-/// [`InterchangeProjectUsageRaw::kind_with_article`]) and, if typed, spelled
+/// [`crate::model::InterchangeProjectUsageRaw::kind_with_article`]) and, if typed, spelled
 /// `spelling`, cannot be added where `existing` already declares the project
 /// and the two are not merged: spelled differently if they are of the same
 /// kind, or the same project declared twice, from two sources, otherwise.
@@ -342,7 +338,7 @@ pub enum IndexUsageToAdd {
     AlreadyPresent,
     /// A complete usage, for [`do_add`]: spelled as declared, with the
     /// constraint given, which replaces the declared one
-    Ready(InterchangeProjectUsageRaw),
+    Ready(InterchangeProjectUsage),
     /// Not declared yet: its spelling, if normalized (see
     /// [`IndexPublisher::is_normalized`]), and its constraint, if missing,
     /// have to be settled by the caller
@@ -398,10 +394,10 @@ pub fn index_usage_to_add<E>(
             );
             IndexUsageToAdd::AlreadyPresent
         }
-        Some(version_constraint) => IndexUsageToAdd::Ready(InterchangeProjectUsageRaw::Index {
-            publisher: declared_publisher.as_str().to_owned(),
-            name: declared_name.as_str().to_owned(),
-            version_constraint: version_constraint.to_string(),
+        Some(version_constraint) => IndexUsageToAdd::Ready(InterchangeProjectUsage::Index {
+            publisher: declared_publisher.clone(),
+            name: declared_name.clone(),
+            version_constraint,
         }),
     })
 }
@@ -464,16 +460,12 @@ pub struct AddUsage {
 
 #[cfg(feature = "filesystem")]
 impl AddUsage {
-    // TODO: take non-raw, CLI has it
-    pub fn new(
-        usage_raw: &InterchangeProjectUsageRaw,
-    ) -> Result<Self, InterchangeProjectValidationError> {
-        let usage = usage_raw.validate()?;
-
+    pub fn new(usage: InterchangeProjectUsage) -> Self {
         let adding = "Adding";
         let header = crate::style::get_style_config().header;
-        log::info!("{header}{adding:>12}{header:#} usage: {usage_raw}");
-        Ok(Self { usage })
+        let shown = InterchangeProjectUsageRaw::from(usage.clone());
+        log::info!("{header}{adding:>12}{header:#} usage: {shown}");
+        Self { usage }
     }
 }
 

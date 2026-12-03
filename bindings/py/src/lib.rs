@@ -1267,8 +1267,7 @@ fn do_build_py(
         Err(err) => Err({
             let e = format_err(&err);
             match err {
-                KParBuildError::Validation { name: _, source: _ }
-                | KParBuildError::Symbols(_)
+                KParBuildError::Symbols(_)
                 | KParBuildError::MissingInfo
                 | KParBuildError::MissingInfoMeta
                 | KParBuildError::LocalTargetMissing { usage: _, path: _ }

@@ -1125,16 +1125,15 @@ pub fn prepare_publish_payload(path: &Utf8Path) -> Result<PublishPreparation, Pu
     }
 
     // Publisher
-    let publisher = info
+    let publisher = validated_info
         .publisher
-        .as_deref()
+        .as_ref()
         .ok_or(PublishError::MissingPublisher)?;
-    let normalized_publisher = IndexPublisher::parse(publisher.to_owned())
+    let normalized_publisher = IndexPublisher::try_from(publisher)
         .map_err(|e| PublishError::InvalidPublisher(e.value.into()))?
         .normalized();
 
-    let name = &info.name;
-    let normalized_name = IndexName::parse(name.clone())
+    let normalized_name = IndexName::try_from(&validated_info.name)
         .map_err(|e| PublishError::InvalidName(e.value.into()))?
         .normalized();
 

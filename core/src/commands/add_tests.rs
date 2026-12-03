@@ -14,8 +14,10 @@ use std::assert_matches;
 fn do_add(
     project: &mut InMemoryProject,
     usage: &InterchangeProjectUsageRaw,
-) -> Result<bool, AddError<std::convert::Infallible>> {
-    let validated = usage.validate()?;
+) -> Result<bool, AddError<!>> {
+    let validated = usage
+        .validate()
+        .unwrap_or_else(|error| panic!("a valid usage: {error}"));
     edit_in_memory(
         project,
         |edit| add_toml(edit, &validated),
@@ -505,7 +507,8 @@ mod index_usage_to_add {
         spelling: (&str, &str),
         constraint: Option<&str>,
     ) -> Result<IndexUsageToAdd, AddError<!>> {
-        let (publisher, name) = crate::model::parse_index_usage_spelling(spelling.0, spelling.1)?;
+        let (publisher, name) =
+            crate::model::parse_index_usage_spelling(spelling.0, spelling.1).unwrap();
         let usages: Vec<_> = usages
             .iter()
             .map(|usage| usage.validate().unwrap())
@@ -559,7 +562,7 @@ mod index_usage_to_add {
         for spelling in [("Acme Labs", "My Lib"), ("acme-labs", "my-lib")] {
             assert_eq!(
                 to_add(&declared, spelling, Some("^2")).unwrap(),
-                IndexUsageToAdd::Ready(index("Acme Labs", "My Lib", "^2"))
+                IndexUsageToAdd::Ready(index("Acme Labs", "My Lib", "^2").validate().unwrap())
             );
         }
     }
@@ -596,8 +599,13 @@ mod index_usage_to_add {
     #[test]
     fn a_spelling_no_index_usage_can_have_is_refused() {
         assert_matches!(
-            to_add(&[], ("A", "My Lib"), Some("^1")),
-            Err(AddError::Validation(_))
+            crate::model::parse_index_usage_spelling("A", "My Lib"),
+            Err(
+                crate::model::InterchangeProjectValidationError::InvalidIndexUsagePublisher {
+                    publisher: _,
+                    name: _
+                }
+            )
         );
     }
 }

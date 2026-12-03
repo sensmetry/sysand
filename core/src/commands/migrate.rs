@@ -29,13 +29,13 @@ use crate::{
         usage::{MemberUsage, Usage, UsageEntry as _, duplicate_message, duplicate_pairs},
     },
     model::{
-        IndexName, IndexPublisher, InterchangeProjectInfo, InterchangeProjectInfoRaw,
-        InterchangeProjectMetadata, InterchangeProjectMetadataRaw, InterchangeProjectUsage,
-        KnownMetamodel, Metamodel, PROJECT_JSON_FILE,
+        IndexName, IndexPublisher, InterchangeProjectInfo, InterchangeProjectMetadata,
+        InterchangeProjectMetadataRaw, InterchangeProjectUsage, KnownMetamodel, Metamodel,
+        PROJECT_JSON_FILE,
     },
+    project::JsonDefinition,
     purl::parse_sysand_purl,
     symbols::Language,
-    utils::format_err,
 };
 #[cfg(feature = "networking")]
 use gix::discover::upwards;
@@ -84,27 +84,14 @@ pub struct MigrateOptions {
 
 /// Convert a json project's documents into a `model.toml` manifest.
 ///
-/// Only a valid json project migrates: each document that is invalid is
-/// reported with its first problem. Of a valid project, every rule of
-/// `model.toml` it breaks is collected, so a project with three such
-/// mistakes is reported once.
+/// Every rule of `model.toml` the project breaks is collected, so a project
+/// with three such mistakes is reported once.
 pub fn migrate_project(
-    raw_info: &InterchangeProjectInfoRaw,
-    raw_meta: &InterchangeProjectMetadataRaw,
+    project: JsonDefinition,
     options: &MigrateOptions,
     target: TargetLookup<'_>,
 ) -> Result<Validated<ModelToml>, Diagnostics> {
-    let (info, meta) = match (raw_info.validate(), raw_meta.validate()) {
-        (Ok(info), Ok(meta)) => (info, meta),
-        (info, meta) => {
-            return Err(info
-                .err()
-                .into_iter()
-                .chain(meta.err())
-                .map(|error| Diagnostic::error(format_err(error)))
-                .collect());
-        }
-    };
+    let (_raw_info, raw_meta, info, meta) = project.into_parts();
     let mut report = Diagnostics::new();
 
     let name = parse_or_report(IndexName::try_from(&info.name), "name", &mut report);
@@ -137,7 +124,7 @@ pub fn migrate_project(
             }
         })
         .collect();
-    warn_discarded(raw_meta, syside, &mut report);
+    warn_discarded(&raw_meta, syside, &mut report);
 
     // Every value is built before this point, so the report holds every
     // problem.

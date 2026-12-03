@@ -163,14 +163,15 @@ name = "lib"
     let mut ctx = member_context(&dir, "lib");
     let before = std::fs::read_to_string(dir.path().join("lib/model.toml")).unwrap();
 
-    let result = ctx.edit(
-        AddUsage::new(&InterchangeProjectUsageRaw::Directory {
+    let result = ctx.edit(AddUsage::new(
+        InterchangeProjectUsageRaw::Directory {
             dir: "../app".to_owned(),
             publisher: "acme".to_owned(),
             name: "app".to_owned(),
-        })
+        }
+        .validate()
         .unwrap(),
-    );
+    ));
     assert_matches!(result, Err(EditError::Edit(ManifestStep::Workspace(_))));
     assert_eq!(
         std::fs::read_to_string(dir.path().join("lib/model.toml")).unwrap(),
@@ -549,22 +550,24 @@ fn successive_json_edits_keep_unknown_keys() {
     let (dir, mut ctx) = preserving_context();
 
     // Replaces the constraint of an existing usage.
-    ctx.edit(
-        AddUsage::new(&InterchangeProjectUsageRaw::Resource {
+    ctx.edit(AddUsage::new(
+        InterchangeProjectUsageRaw::Resource {
             resource: "https://example.com/a.kpar".to_owned(),
             version_constraint: Some("^3".to_owned()),
-        })
+        }
+        .validate()
         .unwrap(),
-    )
+    ))
     .unwrap();
     // Appends a usage.
-    ctx.edit(
-        AddUsage::new(&InterchangeProjectUsageRaw::Resource {
+    ctx.edit(AddUsage::new(
+        InterchangeProjectUsageRaw::Resource {
             resource: "https://example.com/c.kpar".to_owned(),
             version_constraint: None,
-        })
+        }
+        .validate()
         .unwrap(),
-    )
+    ))
     .unwrap();
     // Drops the first usage's neighbour.
     let removed = ctx

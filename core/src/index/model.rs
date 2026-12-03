@@ -63,6 +63,8 @@ pub(crate) struct VersionsJson {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub(crate) struct VersionEntry {
+    /// Held as written, so that an entry whose version is not a valid
+    /// SemVer can still be yanked or removed from a local index.
     pub(crate) version: String,
     /// Required so the solver can run on `versions.json` alone, without
     /// fetching each candidate's `.project.json`.

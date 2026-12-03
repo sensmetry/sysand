@@ -100,10 +100,6 @@ pub fn command_index_add<I: AsRef<str>, P: AsRef<Utf8Path>, R: AsRef<Utf8Path>>(
             }
             | IndexAddError::InvalidIri(_)
             | IndexAddError::DuplicateProject { iri: _ }
-            | IndexAddError::InvalidProject {
-                kpar_path: _,
-                source: _,
-            }
             | IndexAddError::InconsistentlySpelled {
                 iri: _,
                 spellings: _,

@@ -55,9 +55,9 @@ pub(crate) fn remove_toml<E>(
     let not_found = || RemoveError::UsageNotFound(usage.to_string().into_boxed_str());
     let identity = match usage {
         UsageRef::Typed(publisher, name) => {
-            let publisher = IndexPublisher::parse(publisher.as_str())
-                .map_err(|_not_an_identity| not_found())?;
-            let name = IndexName::parse(name.as_str()).map_err(|_not_an_identity| not_found())?;
+            let publisher =
+                IndexPublisher::try_from(*publisher).map_err(|_not_an_identity| not_found())?;
+            let name = IndexName::try_from(*name).map_err(|_not_an_identity| not_found())?;
             normalized_identity(&publisher, &name)
         }
         UsageRef::Resource(iri) => match NormalizedIdentity::from_purl(iri.as_str()) {

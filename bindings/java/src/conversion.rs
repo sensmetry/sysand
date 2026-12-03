@@ -922,12 +922,6 @@ pub(crate) fn handle_build_error(env: &mut Env<'_>, error: &KParBuildError<Local
         KParBuildError::Io(_) => {
             env.throw_exception(ExceptionKind::SysandException, format!("IO error: {e}"));
         }
-        KParBuildError::Validation { name: _, source: _ } => {
-            env.throw_exception(
-                ExceptionKind::SysandException,
-                format!("Validation error: {e}"),
-            );
-        }
         KParBuildError::Symbols(SymbolsError::Extract(..)) => {
             env.throw_exception(
                 ExceptionKind::SysandException,

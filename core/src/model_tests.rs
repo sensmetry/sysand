@@ -857,6 +857,73 @@ fn a_dependency_declared_twice_is_refused() {
     }
 }
 
+/// Usage identities are compared normalized: `Acme/Lib` and `acme/lib`
+/// are one dependency.
+#[test]
+fn a_dependency_declared_twice_in_different_spellings_is_refused() {
+    use crate::model::{InterchangeProjectUsageRaw, InterchangeProjectValidationError};
+
+    let dir = |dir: &str, publisher: &str, name: &str| InterchangeProjectUsageRaw::Directory {
+        dir: dir.to_owned(),
+        publisher: publisher.to_owned(),
+        name: name.to_owned(),
+    };
+    let info = InterchangeProjectInfoRaw {
+        name: "app".to_owned(),
+        publisher: None,
+        description: None,
+        version: "1.0.0".to_owned(),
+        license: None,
+        maintainer: vec![],
+        website: None,
+        topic: vec![],
+        usage: vec![dir("../lib", "acme", "lib"), dir("../other", "Acme", "Lib")],
+    };
+    assert_matches!(
+        info.validate(),
+        Err(InterchangeProjectValidationError::DuplicateUsage(_))
+    );
+}
+
+#[test]
+fn a_version_that_is_not_semver_is_refused() {
+    let info = InterchangeProjectInfoRaw {
+        name: "app".to_owned(),
+        publisher: None,
+        description: None,
+        version: "2023-11".to_owned(),
+        license: None,
+        maintainer: vec![],
+        website: None,
+        topic: vec![],
+        usage: vec![],
+    };
+    let error = info.validate().expect_err("an invalid version");
+    assert!(
+        error
+            .to_string()
+            .contains("invalid Semantic Version `2023-11`"),
+        "{error}"
+    );
+}
+
+/// A `pkg:sysand` PURL names a publisher and a name; the error says
+/// which part is missing.
+#[test]
+fn a_malformed_sysand_purl_usage_reports_why() {
+    use crate::model::InterchangeProjectUsageRaw;
+
+    let usage = InterchangeProjectUsageRaw::Resource {
+        resource: "pkg:sysand/acme".to_owned(),
+        version_constraint: Some("^1.0.0".to_owned()),
+    };
+    let error = usage.validate().expect_err("a malformed PURL");
+    assert!(
+        crate::utils::format_err(&error).contains("expected exactly two `/`-separated segments"),
+        "{error}"
+    );
+}
+
 #[test]
 fn urn_sysand_resource_usage_is_rejected() {
     use crate::model::{InterchangeProjectUsageRaw, InterchangeProjectValidationError};

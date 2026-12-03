@@ -84,7 +84,7 @@ pub fn command_migrate<Policy: HTTPAuthentication>(
     let ProjectDefinition::Json(json) = definition else {
         bail!("`{dir}` is already a `model.toml` project");
     };
-    let (info, meta) = (json.info(), json.meta());
+    let declares_publisher = json.validated_info().publisher.is_some();
 
     // Before anything is written: the json manifests are deleted, so the
     // user needs a way back.
@@ -159,9 +159,7 @@ pub fn command_migrate<Policy: HTTPAuthentication>(
     // error.
     let publisher = match publisher {
         Some(publisher) => Some(publisher),
-        None if info.publisher.is_none() && std::io::stdin().is_terminal() => {
-            prompt_for_publisher()?
-        }
+        None if !declares_publisher && std::io::stdin().is_terminal() => prompt_for_publisher()?,
         None => None,
     };
     let metamodel = metamodel
@@ -169,8 +167,7 @@ pub fn command_migrate<Policy: HTTPAuthentication>(
         .map(crate::commands::check_metamodel)
         .transpose()?;
     let validated = migrate_project(
-        info,
-        meta,
+        json.clone(),
         &MigrateOptions {
             publisher,
             metamodel,

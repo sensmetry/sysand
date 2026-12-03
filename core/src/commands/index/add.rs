@@ -24,9 +24,7 @@ use crate::{
             IndexJson, IndexProject, ProjectStatus, VersionEntry, VersionStatus, VersionsJson,
         },
     },
-    model::{
-        IndexName, IndexPublisher, InterchangeProjectInfoRaw, InterchangeProjectValidationError,
-    },
+    model::{IndexName, IndexPublisher, InterchangeProjectInfoRaw, ProjectPublisher},
     project::{
         CanonicalizationError, ProjectDefinition, ProjectRead as _,
         local_kpar::{LocalKParError, LocalKParProjectRaw},
@@ -69,12 +67,6 @@ pub enum IndexAddError {
     ProjectDigest(#[from] CanonicalizationError<LocalKParError>),
     #[error(transparent)]
     ProjectRead(#[from] LocalKParError),
-    #[error("KPAR `{kpar_path}` is invalid")]
-    InvalidProject {
-        kpar_path: Utf8PathBuf,
-        #[source]
-        source: InterchangeProjectValidationError,
-    },
     #[error(
         "version {version} is not allowed to have build metadata in (from {INFO_FILE_NAME} in KPAR `{kpar_path}`)"
     )]
@@ -207,19 +199,10 @@ pub fn do_index_add<I: AsRef<str>, P: AsRef<Utf8Path>, R: AsRef<Utf8Path>>(
             root_in_kpar: p.as_str().into(),
         });
     }
-    let Some((info, meta)) = local_project
-        .get_project()?
-        .and_then(ProjectDefinition::into_json)
-    else {
+    let Some(ProjectDefinition::Json(json)) = local_project.get_project()? else {
         return Err(IndexAddError::MissingInfo(kpar_path_abs));
     };
-
-    let map_invalid_project_err = |e| IndexAddError::InvalidProject {
-        kpar_path: kpar_path.into(),
-        source: e,
-    };
-    let validated_info = info.validate().map_err(map_invalid_project_err)?;
-    let _validated_meta = meta.validate().map_err(map_invalid_project_err)?;
+    let (info, meta, validated_info, _validated_meta) = json.into_parts();
 
     let version = &info.version;
     let semver = &validated_info.version;
@@ -233,19 +216,19 @@ pub fn do_index_add<I: AsRef<str>, P: AsRef<Utf8Path>, R: AsRef<Utf8Path>>(
 
     // The project's publisher and name, which must be spelled as an index
     // spells them
-    let index_publisher = |publisher: &str| {
-        IndexPublisher::parse(publisher).map_err(|e| IndexAddError::InvalidPublisherInProject {
+    let index_publisher = |publisher: &ProjectPublisher| {
+        IndexPublisher::try_from(publisher).map_err(|e| IndexAddError::InvalidPublisherInProject {
             publisher: e.value,
             kpar_path: kpar_path.into(),
         })
     };
     let index_name = || {
-        IndexName::parse(info.name.clone()).map_err(|e| IndexAddError::InvalidNameInProject {
+        IndexName::try_from(&validated_info.name).map_err(|e| IndexAddError::InvalidNameInProject {
             name: e.value,
             kpar_path: kpar_path.into(),
         })
     };
-    let parsed_iri = match (iri, &info.publisher) {
+    let parsed_iri = match (iri, &validated_info.publisher) {
         (Some(iri), publisher) => {
             let iri = iri.as_ref();
             let parsed_iri = parse_iri(iri)?;

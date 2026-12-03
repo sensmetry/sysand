@@ -601,6 +601,14 @@ impl ProjectDefinition {
         }
     }
 
+    /// The license, validated when the project was read.
+    pub fn validated_license(&self) -> Option<spdx::Expression> {
+        match self {
+            Self::Toml(project) => project.license.clone(),
+            Self::Json(json) => json.validated_info().license.clone(),
+        }
+    }
+
     /// The usages, validated when the project was read.
     pub fn validated_usages(&self) -> Vec<InterchangeProjectUsage> {
         match self {

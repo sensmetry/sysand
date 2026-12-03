@@ -8,7 +8,7 @@ use thiserror::Error;
 
 use std::{
     collections::{HashMap, HashSet},
-    fs,
+    debug_assert_matches, fs,
     io::Write as _,
 };
 
@@ -21,8 +21,7 @@ use crate::{
     },
     model::{
         InterchangeProjectChecksumRaw, InterchangeProjectMetadataRaw, InterchangeProjectUsage,
-        InterchangeProjectUsageRaw, InterchangeProjectValidationError, KerMlChecksumAlg,
-        ProjectName, ProjectPublisher,
+        InterchangeProjectUsageRaw, KerMlChecksumAlg, ProjectName, ProjectPublisher,
     },
     project::{
         ProjectDefinition, ProjectOrIOError, ProjectRead,
@@ -141,11 +140,6 @@ pub enum KParBuildError<ProjectReadError: ErrorBound> {
     Unlisted(UnlistedFiles),
     #[error(transparent)]
     Io(#[from] Box<FsIoError>),
-    #[error("project's `.{name}.json` is invalid")]
-    Validation {
-        name: &'static str,
-        source: InterchangeProjectValidationError,
-    },
     #[error(transparent)]
     Symbols(#[from] SymbolsError),
     /// A Syside project's KPAR has no `index` to keep.
@@ -342,13 +336,17 @@ fn do_build_kpar_inner<P: AsRef<Utf8Path>, Pr: ProjectRead>(
     // A `model.toml` project's view reads, hashes and indexes every source,
     // and the contents it read are kept for the archive.
     let mut viewed: Option<HashMap<String, String>> = None;
+    let Some(definition) = definition else {
+        return Err(KParBuildError::MissingInfoMeta);
+    };
+    let usages = definition.validated_usages();
+    let license = definition.validated_license();
     let (mut info, mut meta, manifest) = match definition {
-        None => return Err(KParBuildError::MissingInfoMeta),
-        Some(ProjectDefinition::Json(json)) => {
+        ProjectDefinition::Json(json) => {
             let (info, meta) = json.into_documents();
             (info, meta, None)
         }
-        Some(ProjectDefinition::Toml(manifest)) => {
+        ProjectDefinition::Toml(manifest) => {
             let mut contents = HashMap::new();
             let (info, meta) = kpar_view::view(&manifest, &jiff::Timestamp::now(), |path| {
                 let source = read_project_file_to_string(project, &path)?;
@@ -360,21 +358,15 @@ fn do_build_kpar_inner<P: AsRef<Utf8Path>, Pr: ProjectRead>(
                 ViewError::Symbols(error) => KParBuildError::from(error),
                 ViewError::Unlisted(error) => KParBuildError::Unlisted(error),
             })?;
+            debug_assert_matches!(info.validate(), Ok(_));
+            debug_assert_matches!(meta.validate(), Ok(_));
             viewed = Some(contents);
             (info, meta, Some(manifest))
         }
     };
-    let info_valid = info.validate().map_err(|e| KParBuildError::Validation {
-        name: "project",
-        source: e,
-    })?;
-    meta.validate().map_err(|e| KParBuildError::Validation {
-        name: "meta",
-        source: e,
-    })?;
 
     if allow_path_usage {
-        if let Some(path_usage) = info_valid.usage.iter().find_map(local_path) {
+        if let Some(path_usage) = usages.iter().find_map(local_path) {
             log::warn!(
                 "project includes a path usage of `{path_usage}`,\n\
                 which is unlikely to be available on other computers at the same path"
@@ -385,7 +377,7 @@ fn do_build_kpar_inner<P: AsRef<Utf8Path>, Pr: ProjectRead>(
         // archive as the target's portable usage. A `file:` resource names
         // no project, so it has no portable form.
         let root = project.project_root();
-        for (validated, raw) in info_valid.usage.iter().zip(info.usage.iter_mut()) {
+        for (validated, raw) in usages.iter().zip(info.usage.iter_mut()) {
             match validated {
                 InterchangeProjectUsage::Directory {
                     dir,
@@ -536,7 +528,7 @@ fn do_build_kpar_inner<P: AsRef<Utf8Path>, Pr: ProjectRead>(
     if let Some(content) = read_optional_project_file(project_root, "CHANGELOG.md", "changelog")? {
         extra_files.push(("CHANGELOG.md".to_owned(), content));
     }
-    if let Some(expression) = &info_valid.license {
+    if let Some(expression) = &license {
         for stem in license_file_stems(expression) {
             let relative = format!("LICENSES/{stem}.txt");
             match read_optional_project_file(project_root, &relative, "license")? {

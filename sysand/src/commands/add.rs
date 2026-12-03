@@ -23,10 +23,7 @@ use sysand_core::{
     context::{BackupError, ManifestBackup, ProjectContext},
     lock::{Lock, Lockfile},
     manifest::common::normalized_identity,
-    model::{
-        IndexName, IndexPublisher, InterchangeProjectUsage, InterchangeProjectUsageRaw,
-        ProjectName, ProjectPublisher,
-    },
+    model::{IndexName, IndexPublisher, InterchangeProjectUsage, InterchangeProjectUsageRaw},
     project::{
         ProjectDefinition, ProjectRead as _,
         local_kpar::{KparInnerPath, LocalKParProject},
@@ -91,13 +88,12 @@ pub fn command_add<Policy: HTTPAuthentication>(
             let Some(current) = ctx.current_definition() else {
                 return Err(anyhow!(CliError::MissingProjectCurrentDir).into());
             };
-            let index_usage = |publisher, name, version_constraint: &VersionReq| {
-                InterchangeProjectUsageRaw::Index {
+            let index_usage =
+                |publisher, name, version_constraint| InterchangeProjectUsage::Index {
                     publisher,
                     name,
-                    version_constraint: version_constraint.to_string(),
-                }
-            };
+                    version_constraint,
+                };
             // Refused, already present or settled by what is declared, before
             // anything is resolved or looked up
             match index_usage_to_add::<!>(
@@ -134,11 +130,7 @@ pub fn command_add<Policy: HTTPAuthentication>(
                             ),
                             err => err.into(),
                         })?;
-                    UsageToAdd::Ready(index_usage(
-                        publisher.into_string(),
-                        name.into_string(),
-                        &version_constraint,
-                    ))
+                    UsageToAdd::Ready(index_usage(publisher, name, version_constraint))
                 }
                 IndexUsageToAdd::New {
                     publisher,
@@ -147,11 +139,7 @@ pub fn command_add<Policy: HTTPAuthentication>(
                     normalized: false,
                 } => {
                     // Locking checks the spelling
-                    UsageToAdd::Ready(index_usage(
-                        publisher.into_string(),
-                        name.into_string(),
-                        &version_constraint,
-                    ))
+                    UsageToAdd::Ready(index_usage(publisher, name, version_constraint))
                 }
                 IndexUsageToAdd::New {
                     publisher,
@@ -185,20 +173,14 @@ pub fn command_add<Policy: HTTPAuthentication>(
             let definition = project
                 .get_project()?
                 .ok_or_else(|| CliError::MissingProject(project.root_path().to_string()))?;
-            let publisher = definition.publisher().ok_or_else(|| {
+            let publisher = definition.validated_publisher().ok_or_else(|| {
                 CliError::MissingPublisherForUsage(project.root_path().to_string())
             })?;
-            let (publisher, name) = parse_project_spelling(
-                publisher.to_owned(),
-                definition.name().to_owned(),
-                project.root_path().as_str(),
-            )?;
-            let usage = InterchangeProjectUsage::Directory {
+            UsageToAdd::Ready(InterchangeProjectUsage::Directory {
                 dir: relative,
                 publisher,
-                name,
-            };
-            UsageToAdd::Ready(usage.into())
+                name: definition.validated_name(),
+            })
         }
         AddProjectLocatorArgs {
             identifier: None,
@@ -216,19 +198,13 @@ pub fn command_add<Policy: HTTPAuthentication>(
                 .get_project()?
                 .ok_or_else(|| CliError::MissingProject(abs_path.to_string()))?;
             let publisher = definition
-                .publisher()
+                .validated_publisher()
                 .ok_or_else(|| CliError::MissingPublisherForUsage(abs_path.to_string()))?;
-            let (publisher, name) = parse_project_spelling(
-                publisher.to_owned(),
-                definition.name().to_owned(),
-                abs_path.as_str(),
-            )?;
-            let usage = InterchangeProjectUsage::KparPath {
+            UsageToAdd::Ready(InterchangeProjectUsage::KparPath {
                 kpar_path: relative,
                 publisher,
-                name,
-            };
-            UsageToAdd::Ready(usage.into())
+                name: definition.validated_name(),
+            })
         }
         AddProjectLocatorArgs {
             identifier: None,
@@ -248,11 +224,10 @@ pub fn command_add<Policy: HTTPAuthentication>(
             }
             let iri = iri_or_path_to_iri(iri, iri_path)?;
             pending_override = Some((source_overrides, iri.clone()));
-            let usage = InterchangeProjectUsage::Resource {
+            UsageToAdd::Ready(InterchangeProjectUsage::Resource {
                 resource: iri,
                 version_constraint,
-            };
-            UsageToAdd::Ready(usage.into())
+            })
         }
         _ => unreachable!(),
     };
@@ -263,7 +238,7 @@ pub fn command_add<Policy: HTTPAuthentication>(
 
     if no_lock {
         let added = match usage {
-            UsageToAdd::Ready(usage) => add_usage(&mut ctx, &usage)?,
+            UsageToAdd::Ready(usage) => add_usage(&mut ctx, usage)?,
             UsageToAdd::AlreadyPresent => false,
             UsageToAdd::PendingIndex(_) => {
                 unreachable!("without locking, an index usage is settled from the environment")
@@ -288,7 +263,7 @@ pub fn command_add<Policy: HTTPAuthentication>(
     }
 
     let provided_iris = resolution_opts.provided_iris(ProvidedProjects::default());
-    if let UsageToAdd::Ready(InterchangeProjectUsageRaw::Resource {
+    if let UsageToAdd::Ready(InterchangeProjectUsage::Resource {
         resource,
         version_constraint: _,
     }) = &usage
@@ -306,13 +281,13 @@ pub fn command_add<Policy: HTTPAuthentication>(
     // Even when nothing is added, lock and sync, since the environment may
     // be missing or stale
     let (added, pending) = match usage {
-        UsageToAdd::Ready(usage) => (add_usage(&mut ctx, &usage)?, None),
+        UsageToAdd::Ready(usage) => (add_usage(&mut ctx, usage)?, None),
         UsageToAdd::AlreadyPresent => (false, None),
         // Added as given, and settled once locked
         UsageToAdd::PendingIndex(pending) => {
             let placeholder = pending.placeholder();
             (
-                add_usage(&mut ctx, &placeholder)?,
+                add_usage(&mut ctx, placeholder.clone())?,
                 Some((placeholder, pending)),
             )
         }
@@ -380,7 +355,7 @@ pub fn command_add<Policy: HTTPAuthentication>(
 /// The usage `add` adds, the index usage it is yet to settle, or nothing to
 /// add, as the usage is already present
 enum UsageToAdd {
-    Ready(InterchangeProjectUsageRaw),
+    Ready(InterchangeProjectUsage),
     PendingIndex(PendingIndexUsage),
     AlreadyPresent,
 }
@@ -394,8 +369,8 @@ fn backup_manifest(ctx: &ProjectContext) -> Result<ManifestBackup> {
 }
 
 /// Add `usage` to the current project.
-fn add_usage(ctx: &mut ProjectContext, usage: &InterchangeProjectUsageRaw) -> Result<bool> {
-    Ok(ctx.edit(AddUsage::new(usage)?)?)
+fn add_usage(ctx: &mut ProjectContext, usage: InterchangeProjectUsage) -> Result<bool> {
+    Ok(ctx.edit(AddUsage::new(usage))?)
 }
 
 /// Record the source override `pending` carries, if any, in the
@@ -550,21 +525,6 @@ fn process_overrides<Policy: HTTPAuthentication>(
     Ok(())
 }
 
-/// The publisher and name of the project at `path`, which a directory or KPAR
-/// usage of it spells
-fn parse_project_spelling(
-    publisher: String,
-    name: String,
-    path: &str,
-) -> Result<(ProjectPublisher, ProjectName)> {
-    let publisher = ProjectPublisher::parse(publisher).map_err(|(publisher, e)| {
-        anyhow!("project `{path}` has an invalid publisher `{publisher}`: {e}")
-    })?;
-    let name = ProjectName::parse(name)
-        .map_err(|(name, e)| anyhow!("project `{path}` has an invalid name `{name}`: {e}"))?;
-    Ok((publisher, name))
-}
-
 /// An index usage that `add` settles from the lock (see [`settle_from_lock`])
 struct PendingIndexUsage {
     publisher: IndexPublisher,
@@ -579,14 +539,11 @@ struct PendingIndexUsage {
 impl PendingIndexUsage {
     /// The usage as given, added before locking: an unconstrained one
     /// accepts any release
-    fn placeholder(&self) -> InterchangeProjectUsageRaw {
-        InterchangeProjectUsageRaw::Index {
-            publisher: self.publisher.as_str().to_owned(),
-            name: self.name.as_str().to_owned(),
-            version_constraint: self
-                .version_constraint
-                .as_ref()
-                .map_or_else(|| "*".to_owned(), ToString::to_string),
+    fn placeholder(&self) -> InterchangeProjectUsage {
+        InterchangeProjectUsage::Index {
+            publisher: self.publisher.clone(),
+            name: self.name.clone(),
+            version_constraint: self.version_constraint.clone().unwrap_or(VersionReq::STAR),
         }
     }
 
@@ -605,7 +562,7 @@ impl PendingIndexUsage {
 fn settle_from_lock(
     ctx: &mut ProjectContext,
     lock: &Lock,
-    placeholder: &InterchangeProjectUsageRaw,
+    placeholder: &InterchangeProjectUsage,
     pending: PendingIndexUsage,
 ) -> Result<()> {
     let PendingIndexUsage {
@@ -643,19 +600,20 @@ fn settle_from_lock(
         Some(version_constraint) => version_constraint,
         None => sysand_core::model::caret_requirement(&locked.version),
     };
-    let settled = InterchangeProjectUsageRaw::Index {
-        publisher: publisher.as_str().to_owned(),
-        name: name.as_str().to_owned(),
-        version_constraint: version_constraint.to_string(),
+    let settled = InterchangeProjectUsage::Index {
+        publisher: publisher.clone(),
+        name: name.clone(),
+        version_constraint: version_constraint.clone(),
     };
     let settling = "Settled";
     let header = sysand_core::style::get_style_config().header;
-    log::info!("{header}{settling:>12}{header:#} usage: {settled}");
+    let shown = InterchangeProjectUsageRaw::from(settled.clone());
+    log::info!("{header}{settling:>12}{header:#} usage: {shown}");
     if settled == *placeholder {
         return Ok(());
     }
     ctx.edit(SettleUsage {
-        placeholder: placeholder.clone(),
+        placeholder: placeholder.clone().into(),
         placeholder_identity,
         publisher,
         name,

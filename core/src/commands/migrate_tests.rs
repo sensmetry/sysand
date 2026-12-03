@@ -5,6 +5,7 @@ use indexmap::IndexMap;
 
 use super::{MigrateOptions, Target, migrate_project};
 use crate::model::KnownMetamodel;
+use crate::project::JsonDefinition;
 use crate::{
     manifest::{
         ModelToml,
@@ -25,6 +26,12 @@ fn no_targets(target: Target<'_>) -> Result<Usage, String> {
         "no test fixture should resolve a target, but `{}` was looked up",
         target.iri()
     )
+}
+
+/// The json project of `info` and `meta`, which must be valid.
+fn json(info: &InterchangeProjectInfoRaw, meta: &InterchangeProjectMetadataRaw) -> JsonDefinition {
+    JsonDefinition::new(info.clone(), meta.clone())
+        .unwrap_or_else(|error| panic!("valid json documents: {error}"))
 }
 
 fn info(name: &str, publisher: Option<&str>, version: &str) -> InterchangeProjectInfoRaw {
@@ -80,7 +87,7 @@ fn migrated(
     info: &InterchangeProjectInfoRaw,
     meta: &InterchangeProjectMetadataRaw,
 ) -> ProjectManifest {
-    let validated = migrate_project(info, meta, &MigrateOptions::default(), &no_targets)
+    let validated = migrate_project(json(info, meta), &MigrateOptions::default(), &no_targets)
         .unwrap_or_else(|report| panic!("the conversion succeeds:\n{report:?}"));
     match validated.value {
         ModelToml::Project(project) => *project,
@@ -93,7 +100,9 @@ fn errors(
     meta: &InterchangeProjectMetadataRaw,
     options: &MigrateOptions,
 ) -> String {
-    messages(migrate_project(info, meta, options, &no_targets).expect_err("the conversion fails"))
+    messages(
+        migrate_project(json(info, meta), options, &no_targets).expect_err("the conversion fails"),
+    )
 }
 
 /// A conversion's diagnostics carry no position: their messages, one per
@@ -184,34 +193,6 @@ fn a_value_that_never_had_to_satisfy_the_manifests_rules_is_an_error() {
     assert!(rendered.contains("`name`"), "{rendered}");
 }
 
-/// An invalid json project is refused with the json validation error.
-#[test]
-fn a_non_semver_version_is_an_error() {
-    let rendered = errors(
-        &info("widgets", Some("acme"), "2023-11"),
-        &meta(),
-        &MigrateOptions::default(),
-    );
-    assert!(
-        rendered.contains("invalid Semantic Version `2023-11`"),
-        "{rendered}"
-    );
-}
-
-/// Each invalid document is reported.
-#[test]
-fn both_invalid_documents_are_reported() {
-    let mut m = meta();
-    m.created = "yesterday".to_owned();
-    let rendered = errors(
-        &info("widgets", Some("acme"), "2023-11"),
-        &m,
-        &MigrateOptions::default(),
-    );
-    assert!(rendered.contains("invalid Semantic Version"), "{rendered}");
-    assert!(rendered.contains("`yesterday`"), "{rendered}");
-}
-
 /// A json maintainer is free text; a manifest maintainer is not.
 #[test]
 fn a_bad_maintainer_is_an_error() {
@@ -283,22 +264,13 @@ fn a_project_with_no_metamodel_is_refused() {
     assert!(rendered.contains("pass `--metamodel <url>`"), "{rendered}");
 }
 
-/// A value that is not an IRI makes the json project invalid.
-#[test]
-fn a_metamodel_that_is_not_an_iri_is_invalid() {
-    let rendered = errors(
-        &info("widgets", Some("acme"), "1.0.0"),
-        &with_metamodel(Some("not an iri")),
-        &MigrateOptions::default(),
-    );
-    assert!(rendered.contains("invalid metamodel"), "{rendered}");
-}
-
 #[test]
 fn the_metamodel_option_supplies_a_missing_one() {
     let validated = migrate_project(
-        &info("widgets", Some("acme"), "1.0.0"),
-        &with_metamodel(None),
+        json(
+            &info("widgets", Some("acme"), "1.0.0"),
+            &with_metamodel(None),
+        ),
         &supplying(SYSML),
         &no_targets,
     )
@@ -320,8 +292,10 @@ fn the_metamodel_option_supplies_a_missing_one() {
 #[test]
 fn the_metamodel_option_replaces_an_unrecognized_one() {
     let validated = migrate_project(
-        &info("widgets", Some("acme"), "1.0.0"),
-        &with_metamodel(Some("https://example.com/spec/SysML/20251201")),
+        json(
+            &info("widgets", Some("acme"), "1.0.0"),
+            &with_metamodel(Some("https://example.com/spec/SysML/20251201")),
+        ),
         &supplying(SYSML),
         &no_targets,
     )
@@ -335,8 +309,10 @@ fn the_metamodel_option_replaces_an_unrecognized_one() {
 fn a_declared_metamodel_beats_the_option() {
     let kerml = "https://www.omg.org/spec/KerML/20250201";
     let validated = migrate_project(
-        &info("widgets", Some("acme"), "1.0.0"),
-        &with_metamodel(Some(kerml)),
+        json(
+            &info("widgets", Some("acme"), "1.0.0"),
+            &with_metamodel(Some(kerml)),
+        ),
         &supplying(SYSML),
         &no_targets,
     )
@@ -449,8 +425,7 @@ fn no_publisher_anywhere_is_an_error() {
 #[test]
 fn the_publisher_comes_from_options_when_the_file_has_none() {
     let manifest = match migrate_project(
-        &info("widgets", None, "1.0.0"),
-        &meta(),
+        json(&info("widgets", None, "1.0.0"), &meta()),
         &MigrateOptions {
             publisher: Some("acme".to_owned()),
             ..MigrateOptions::default()
@@ -474,8 +449,7 @@ fn the_publisher_comes_from_options_when_the_file_has_none() {
 #[test]
 fn the_files_publisher_wins_over_the_option() {
     let manifest = match migrate_project(
-        &info("widgets", Some("fromfile"), "1.0.0"),
-        &meta(),
+        json(&info("widgets", Some("fromfile"), "1.0.0"), &meta()),
         &MigrateOptions {
             publisher: Some("fromoption".to_owned()),
             ..MigrateOptions::default()
@@ -504,8 +478,7 @@ fn the_discarded_metadata_warns() {
     m.includes_derived = Some(true);
     m.includes_implied = Some(false);
     let validated = migrate_project(
-        &info("widgets", Some("acme"), "1.0.0"),
-        &m,
+        json(&info("widgets", Some("acme"), "1.0.0"), &m),
         &MigrateOptions::default(),
         &no_targets,
     )
@@ -603,35 +576,6 @@ fn a_local_path_is_written_as_declared() {
     );
 }
 
-/// A json path outside the form a usage path takes makes the json project
-/// invalid.
-#[test]
-fn a_local_path_outside_the_normal_form_is_an_error() {
-    for raw in [
-        InterchangeProjectUsageRaw::Directory {
-            dir: "./dep/".to_owned(),
-            publisher: "acme".to_owned(),
-            name: "dep".to_owned(),
-        },
-        InterchangeProjectUsageRaw::Directory {
-            dir: "dep/..".to_owned(),
-            publisher: "acme".to_owned(),
-            name: "dep".to_owned(),
-        },
-        InterchangeProjectUsageRaw::KparPath {
-            kpar_path: "./dep.kpar".to_owned(),
-            publisher: "acme".to_owned(),
-            name: "dep".to_owned(),
-        },
-    ] {
-        let rendered = usage_error(raw.clone());
-        assert!(
-            rendered.contains("references an invalid path"),
-            "{raw:?}: {rendered}"
-        );
-    }
-}
-
 #[test]
 fn a_typed_usage_with_an_invalid_publisher_is_an_error() {
     let rendered = usage_error(InterchangeProjectUsageRaw::Directory {
@@ -641,18 +585,6 @@ fn a_typed_usage_with_an_invalid_publisher_is_an_error() {
     });
     assert!(
         rendered.contains("a `model.toml` usage cannot name it"),
-        "{rendered}"
-    );
-}
-
-#[test]
-fn a_malformed_sysand_purl_usage_reports_why() {
-    let rendered = usage_error(InterchangeProjectUsageRaw::Resource {
-        resource: "pkg:sysand/acme".to_owned(),
-        version_constraint: Some("^1.0.0".to_owned()),
-    });
-    assert!(
-        rendered.contains("expected exactly two `/`-separated segments"),
         "{rendered}"
     );
 }
@@ -688,7 +620,7 @@ fn a_constrained_purl_usage_becomes_an_index_usage() {
             version_constraint: semver::VersionReq::parse("^9.9.9").expect("a requirement"),
         })
     };
-    let validated = migrate_project(&raw, &meta(), &MigrateOptions::default(), &lookup)
+    let validated = migrate_project(json(&raw, &meta()), &MigrateOptions::default(), &lookup)
         .expect("the purl resolves");
     let ModelToml::Project(manifest) = validated.value else {
         panic!("a project");
@@ -723,7 +655,7 @@ fn an_unconstrained_purl_usage_reaches_the_lookup() {
             version_constraint: semver::VersionReq::parse("^1.2.0").expect("a requirement"),
         })
     };
-    let validated = migrate_project(&raw, &meta(), &MigrateOptions::default(), &lookup)
+    let validated = migrate_project(json(&raw, &meta()), &MigrateOptions::default(), &lookup)
         .expect("the purl resolves");
     let ModelToml::Project(manifest) = validated.value else {
         panic!("a project");
@@ -745,7 +677,7 @@ fn an_http_usage_reaches_the_lookup() {
             version_constraint: None,
         }];
         let lookup = |_: Target<'_>| Ok(resolves_to("../dep", "acme", "dep"));
-        migrate_project(&raw, &meta(), &MigrateOptions::default(), &lookup)
+        migrate_project(json(&raw, &meta()), &MigrateOptions::default(), &lookup)
             .unwrap_or_else(|e| panic!("{resource} resolves: {e:?}"));
     }
 }
@@ -950,33 +882,6 @@ fn dir_usage(dir: &str, publisher: &str, name: &str) -> InterchangeProjectUsageR
     }
 }
 
-fn usage_errors(usages: Vec<InterchangeProjectUsageRaw>) -> String {
-    let mut raw = info("widgets", Some("acme"), "1.0.0");
-    raw.usage = usages;
-    errors(&raw, &meta(), &MigrateOptions::default())
-}
-
-/// Two usages of one identity make the json project invalid.
-#[test]
-fn two_usages_of_one_identity_are_refused() {
-    let rendered = usage_errors(vec![
-        dir_usage("../dep", "acme", "dep"),
-        dir_usage("../other", "acme", "dep"),
-    ]);
-    assert!(rendered.contains("is listed more than once"), "{rendered}");
-}
-
-/// The identities are normalized, so `Acme/Dep` collides with
-/// `acme/dep`. Literal comparison lets this through.
-#[test]
-fn a_duplicate_is_normalized_not_literal() {
-    let rendered = usage_errors(vec![
-        dir_usage("../dep", "acme", "dep"),
-        dir_usage("../other", "Acme", "Dep"),
-    ]);
-    assert!(rendered.contains("is listed more than once"), "{rendered}");
-}
-
 /// The report for `file:` usages, the `i`th resolving to the `i`th
 /// `(publisher, name)`. A valid json project has no two usages of one
 /// identity, so only resolved targets can collide in the manifest.
@@ -996,7 +901,7 @@ fn resolved_usage_errors(targets: &[(&str, &str)]) -> String {
         Ok(resolves_to(&format!("../{i}"), publisher, name))
     };
     messages(
-        migrate_project(&raw, &meta(), &MigrateOptions::default(), &lookup)
+        migrate_project(json(&raw, &meta()), &MigrateOptions::default(), &lookup)
             .expect_err("the conversion fails"),
     )
 }
@@ -1066,7 +971,7 @@ fn a_file_usage_resolves_from_the_target() {
     raw.usage = vec![file_resource("file:///srv/dep")];
     let lookup = |_: Target<'_>| Ok(resolves_to("../dep", "acme", "dep"));
 
-    let validated = migrate_project(&raw, &meta(), &MigrateOptions::default(), &lookup)
+    let validated = migrate_project(json(&raw, &meta()), &MigrateOptions::default(), &lookup)
         .expect("the target resolves");
     let ModelToml::Project(manifest) = validated.value else {
         panic!("a project");
@@ -1081,7 +986,7 @@ fn a_file_usage_whose_target_cannot_be_read_is_refused() {
     let lookup = |_: Target<'_>| Err("`/srv/dep` declares no `publisher`".to_owned());
 
     let rendered = messages(
-        migrate_project(&raw, &meta(), &MigrateOptions::default(), &lookup)
+        migrate_project(json(&raw, &meta()), &MigrateOptions::default(), &lookup)
             .expect_err("the target cannot be read"),
     );
     assert!(rendered.contains("declares no `publisher`"), "{rendered}");
@@ -1098,7 +1003,7 @@ fn two_file_usages_of_one_target_are_a_duplicate() {
     let lookup = |_: Target<'_>| Ok(resolves_to("../dep", "acme", "dep"));
 
     let rendered = messages(
-        migrate_project(&raw, &meta(), &MigrateOptions::default(), &lookup)
+        migrate_project(json(&raw, &meta()), &MigrateOptions::default(), &lookup)
             .expect_err("both name `acme/dep`"),
     );
     assert!(rendered.contains("name the same project"), "{rendered}");
@@ -1115,7 +1020,7 @@ fn an_http_usage_discards_its_constraint_with_a_warning() {
         version_constraint: Some("^1.0.0".to_owned()),
     }];
     let lookup = |_: Target<'_>| Ok(resolves_to("../dep", "acme", "dep"));
-    let validated = migrate_project(&raw, &meta(), &MigrateOptions::default(), &lookup)
+    let validated = migrate_project(json(&raw, &meta()), &MigrateOptions::default(), &lookup)
         .expect("the usage resolves; the constraint is only discarded");
     let text = validated
         .warnings
@@ -1236,8 +1141,7 @@ fn a_syside_json_project_migrates_to_its_root() {
     ]));
 
     let validated = migrate_project(
-        &info("widgets", Some("acme"), "1.0.0"),
-        &meta,
+        json(&info("widgets", Some("acme"), "1.0.0"), &meta),
         &MigrateOptions::default(),
         &no_targets,
     )
