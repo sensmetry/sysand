@@ -144,13 +144,13 @@ repos:
 
   # Autoformat: toml
   - repo: https://github.com/tombi-toml/tombi-pre-commit
-    rev: v1.11.2
+    rev: v1.11.3
     hooks:
       - id: tombi-format
 
   # Autoformat: python
   - repo: https://github.com/astral-sh/ruff-pre-commit
-    rev: v0.17.5
+    rev: v0.17.6
     hooks:
       - id: ruff-check
         args: [--fix]
@@ -173,7 +173,7 @@ repos:
 
   # Lint: javascript
   - repo: https://github.com/pre-commit/mirrors-eslint
-    rev: v10.15.0
+    rev: v10.16.0
     hooks:
       - id: eslint
         # Renovate updates `additional_dependencies` only when `language` is
@@ -189,7 +189,7 @@ repos:
 
   # Security: github actions security checks
   - repo: https://github.com/zizmorcore/zizmor-pre-commit
-    rev: v1.32.0
+    rev: v1.33.1
     hooks:
       - id: zizmor
         args:
