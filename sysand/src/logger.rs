@@ -11,6 +11,9 @@ use crate::style::{self, GOOD};
 pub fn init(level: LevelFilter) -> Result<(), SetLoggerError> {
     Builder::new()
         .filter_module("pubgrub", LevelFilter::Warn)
+        .filter_module("zbus", LevelFilter::Warn)
+        // `tracing` logs field-less spans, such as zbus's, under this target
+        .filter_module("tracing::span", LevelFilter::Warn)
         .filter_level(level)
         .format(format)
         .target(Target::Stderr)
